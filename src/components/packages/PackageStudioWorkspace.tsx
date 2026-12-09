@@ -5,8 +5,29 @@ import React, {
   useRef,
   useState,
 } from "react";
-import katex from "katex";
-import "katex/dist/katex.min.css";
+type KatexModule = typeof import("katex").default;
+
+let loadedKatex: KatexModule | null = null;
+let katexLoadPromise: Promise<KatexModule> | null = null;
+
+function loadKatex(): Promise<KatexModule> {
+  if (loadedKatex) return Promise.resolve(loadedKatex);
+  if (!katexLoadPromise) {
+    katexLoadPromise = Promise.all([
+      import("katex"),
+      import("katex/dist/katex.min.css"),
+    ])
+      .then(([mod]) => {
+        loadedKatex = mod.default;
+        return mod.default;
+      })
+      .catch((err) => {
+        katexLoadPromise = null;
+        throw err;
+      });
+  }
+  return katexLoadPromise;
+}
 import {
   Alert,
   ActionIcon,
@@ -17,6 +38,7 @@ import {
   ColorInput,
   Group,
   Loader,
+  NativeSelect,
   NumberInput,
   Paper,
   Select,
@@ -54,6 +76,7 @@ import {
   faPlus,
   faLayerGroup,
   faListOl,
+  faPen,
   faSquareRootAlt,
   faTable,
   faTrash,
@@ -85,11 +108,14 @@ import {
   listMathImports,
   listBuilderOptions,
   listPackageBuilders,
+  listPackagePresets,
   planGraphicsDocumentEdit,
   planGraphicsDrawingInsert,
   planGraphicsTikzpictureEdit,
   prepareGraphicsNewDrawing,
   prepareGraphicsTikzpicture,
+  savePackagePreset,
+  deletePackagePreset,
   selectGraphicsTikzpictureFromFocus,
   type BuilderOutput,
   type BuilderConfigurationDraft,
@@ -113,6 +139,7 @@ import {
   type BuilderSupportLevel,
   type PackageDiagnostic,
   type PackageEditPlan,
+  type PackagePreset,
   type PackageStudioEditReview,
   type PackageStudioHostFileActionResult,
   type PackageStudioHostSaveAsPickRequest,
@@ -371,11 +398,56 @@ const LazyStoicheiaPackageStudio = React.lazy(() =>
 );
 
 const inputValue = (
-  event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+  event: React.ChangeEvent<
+    HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+  >,
 ) => event.currentTarget?.value ?? "";
 
 const inputChecked = (event: React.ChangeEvent<HTMLInputElement>) =>
   event.currentTarget?.checked ?? false;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value && typeof value === "object" && !Array.isArray(value));
+
+const clonePresetObject = (value: object): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+
+const buildBuilderPresetPayload = (request: object): Record<string, unknown> => ({
+  kind: "builderRequest",
+  request: clonePresetObject(request),
+});
+
+const extractBuilderPresetRequest = (
+  preset: PackagePreset,
+): Record<string, unknown> | null => {
+  if (isRecord(preset.payload.request)) return preset.payload.request;
+  return isRecord(preset.payload) ? preset.payload : null;
+};
+
+const mergeBuilderPresetRequest = <TRequest extends object>(
+  defaults: TRequest,
+  payload: Record<string, unknown>,
+): TRequest => ({
+  ...defaults,
+  ...payload,
+});
+
+const uniquePackageIds = (packageIds: readonly string[]) =>
+  Array.from(
+    new Set(
+      packageIds
+        .map((packageId) => packageId.trim())
+        .filter((packageId) => packageId.length > 0),
+    ),
+  );
+
+const requiredPackagesFromOutput = (
+  output: BuilderOutput | null,
+  fallback: readonly string[],
+) =>
+  uniquePackageIds(
+    output?.requirements.map((requirement) => requirement.packageId) ?? fallback,
+  );
 
 const DEFAULT_GEOMETRY_REQUEST: GeometryBuilderRequest = {
   enabled: true,
@@ -564,6 +636,9 @@ const DEFAULT_TABLE_REQUEST: TableBuilderRequest = {
   ],
   columnAlignments: ["l", "c", "r"],
   columnWeights: ["", "", ""],
+  fontSize: "normalsize",
+  rowStretch: 1,
+  theme: "",
   hlines: true,
   vlines: false,
   useTableEnvironment: true,
@@ -728,6 +803,8 @@ const SIUNITX_SNIPPET_MODES = [
 
 const SIUNITX_PREFIXES = [
   { value: "", label: "none · 10⁰" },
+  { value: "\\quecto", label: "quecto · q · 10⁻³⁰" },
+  { value: "\\ronto", label: "ronto · r · 10⁻²⁷" },
   { value: "\\yocto", label: "yocto · y · 10⁻²⁴" },
   { value: "\\zepto", label: "zepto · z · 10⁻²¹" },
   { value: "\\atto", label: "atto · a · 10⁻¹⁸" },
@@ -748,6 +825,8 @@ const SIUNITX_PREFIXES = [
   { value: "\\exa", label: "exa · E · 10¹⁸" },
   { value: "\\zetta", label: "zetta · Z · 10²¹" },
   { value: "\\yotta", label: "yotta · Y · 10²⁴" },
+  { value: "\\ronna", label: "ronna · R · 10²⁷" },
+  { value: "\\quetta", label: "quetta · Q · 10³⁰" },
 ];
 
 const SIUNITX_UNITS = [
@@ -892,6 +971,23 @@ const TABLE_MODES = [
   { value: "booktabs", label: "Booktabs · professional" },
   { value: "tabularray", label: "Tabularray · modern" },
   { value: "standard", label: "Standard tabular" },
+];
+
+const TABLE_FONT_SIZES = [
+  "tiny",
+  "scriptsize",
+  "footnotesize",
+  "small",
+  "normalsize",
+  "large",
+  "Large",
+];
+
+const TABULARRAY_THEMES = [
+  { value: AUTO_OPTION_VALUE, label: "No theme" },
+  { value: "booktabs", label: "Booktabs" },
+  { value: "conference", label: "Conference" },
+  { value: "scientific", label: "Scientific" },
 ];
 
 const TABLE_PLACEMENTS = [
@@ -1218,8 +1314,15 @@ const CODE_SNIPPET_SAMPLE = [
   "    return x ** 2 + 1",
 ].join("\n");
 
-const codeLanguageOptions = (engine: string) =>
-  LANGUAGES_DB.filter((language) =>
+const codeLanguageOptionsCache = new Map<
+  string,
+  Array<{ value: string; label: string }>
+>();
+
+const codeLanguageOptions = (engine: string) => {
+  const cached = codeLanguageOptionsCache.get(engine);
+  if (cached) return cached;
+  const computed = LANGUAGES_DB.filter((language) =>
     engine === "listings" ? Boolean(language.listings) : true,
   ).map((language) => ({
     value: language.value,
@@ -1228,6 +1331,9 @@ const codeLanguageOptions = (engine: string) =>
         ? `${language.label} · ${language.listings}`
         : `${language.label} · ${language.minted}`,
   }));
+  codeLanguageOptionsCache.set(engine, computed);
+  return computed;
+};
 
 const ensureSupportedCodeLanguage = (engine: string, languageValue: string) => {
   const options = codeLanguageOptions(engine);
@@ -1235,6 +1341,187 @@ const ensureSupportedCodeLanguage = (engine: string, languageValue: string) => {
     ? languageValue
     : options[0]?.value || "python";
 };
+
+const DEFAULT_HOST_LATEX_ENGINE_PATHS: LatexEnginePaths = {
+  lualatex: "lualatex",
+  pdflatex: "pdflatex",
+  xelatex: "xelatex",
+};
+
+const NATIVE_BUILDER_IDS = new Set([
+  "geometry",
+  "code-highlighting",
+  "xcolor",
+  "fancyhdr",
+  "enumitem",
+  "graphicx",
+  "tables",
+  "math",
+  "siunitx",
+]);
+
+/**
+ * Returns `true` once `ref`'s element has been near the viewport (or right away
+ * on platforms without IntersectionObserver), so heavy lazy renderers such as
+ * the KaTeX preview chunk only load when their panel is actually reachable.
+ */
+function useNearViewportOnce(
+  ref: React.RefObject<HTMLElement | null>,
+  rootMargin = "200px",
+): boolean {
+  const [reached, setReached] = useState(
+    () => typeof IntersectionObserver === "undefined",
+  );
+  useEffect(() => {
+    if (reached) return;
+    const element = ref.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setReached(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setReached(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [reached, ref, rootMargin]);
+  return reached;
+}
+
+/** Returns `value` only after it has been stable for `delayMs`. */
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/**
+ * Runs `generator(request)` immediately on first mount (avoiding a 90 ms dead
+ * wait + extra loading-state commit) and debounces subsequent updates by 90 ms.
+ */
+function useDebouncedGenerate<TRequest, TOutput>(
+  generator: (request: TRequest) => Promise<TOutput>,
+  request: TRequest,
+  errorLabel: string,
+) {
+  const [output, setOutput] = useState<TOutput | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const hasTriggeredRef = useRef(false);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const seq = ++requestSeqRef.current;
+
+    const build = async () => {
+      if (hasTriggeredRef.current) {
+        setLoading(true);
+      }
+      hasTriggeredRef.current = true;
+      setError(null);
+      try {
+        const generated = await generator(request);
+        if (mounted && requestSeqRef.current === seq) {
+          setOutput(generated);
+        }
+      } catch (caught) {
+        if (!mounted || requestSeqRef.current !== seq) return;
+        console.error(errorLabel, caught);
+        setError(String(caught));
+      } finally {
+        if (mounted && requestSeqRef.current === seq) {
+          setLoading(false);
+        }
+      }
+    };
+
+    if (!hasTriggeredRef.current) {
+      void build();
+      return () => {
+        mounted = false;
+      };
+    }
+
+    const timeoutId = window.setTimeout(() => void build(), 90);
+    return () => {
+      mounted = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [generator, request, errorLabel]);
+
+  return { output, loading, error };
+}
+
+type ActiveBuilderSubscription = {
+  getActiveId: () => string | null;
+  subscribe: (listener: () => void) => () => void;
+};
+
+const ActiveBuilderSubscriptionContext =
+  React.createContext<ActiveBuilderSubscription>({
+    getActiveId: () => null,
+    subscribe: () => () => {},
+  });
+
+/**
+ * Triggers document import only when this builder is active AND the document
+ * key (`path + content`) has changed since the last completed import.
+ */
+function useActiveDocumentImport(
+  builderId: string,
+  activeFilePath: string | undefined,
+  activeFileContent: string | undefined,
+  runImport: (isStillCurrent: () => boolean) => Promise<unknown> | void,
+) {
+  const { getActiveId, subscribe } = React.useContext(
+    ActiveBuilderSubscriptionContext,
+  );
+  const lastImportedKeyRef = useRef<string | null>(null);
+  const runImportRef = useRef(runImport);
+  runImportRef.current = runImport;
+
+  const tryImport = useCallback(
+    (isStillCurrent: () => boolean) => {
+      if (
+        getActiveId() !== builderId ||
+        !activeFilePath ||
+        !activeFileContent
+      ) {
+        return;
+      }
+      const importKey = `${activeFilePath}\0${activeFileContent}`;
+      if (lastImportedKeyRef.current === importKey) return;
+      lastImportedKeyRef.current = importKey;
+      Promise.resolve(runImportRef.current(isStillCurrent)).catch(() => {
+        if (lastImportedKeyRef.current === importKey) {
+          lastImportedKeyRef.current = null;
+        }
+      });
+    },
+    [activeFileContent, activeFilePath, builderId, getActiveId],
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    const isStillCurrent = () => mounted;
+    tryImport(isStillCurrent);
+    const unsubscribe = subscribe(() => tryImport(isStillCurrent));
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [subscribe, tryImport]);
+}
 
 export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   activeBuilderId,
@@ -1260,15 +1547,14 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   hostTheme = "dark",
   hostLanguage,
   hostLatexCompiler = "pdflatex",
-  hostLatexEnginePaths = {
-    lualatex: "lualatex",
-    pdflatex: "pdflatex",
-    xelatex: "xelatex",
-  },
+  hostLatexEnginePaths = DEFAULT_HOST_LATEX_ENGINE_PATHS,
   hostDvisvgmPath = "dvisvgm",
   onOpenHostSettings,
 }) => {
   const { t } = useTranslation();
+  // Content settles 400ms after the last keystroke before expensive backend
+  // chains (graphics sha256 → discover → prepare) run.
+  const debouncedFileContent = useDebouncedValue(activeFileContent, 400);
   const [stoicheiaWorkspaceSessionId] = useState(
     nextStoicheiaWorkspaceSessionId,
   );
@@ -1431,6 +1717,10 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     }
   }, [activeBuilderId, builders, onSelectBuilder]);
 
+  // Last source string actually sent to the backend; skips redundant invokes
+  // when the effect re-runs without the content having changed.
+  const lastAnalyzedSourceRef = useRef<string | null>(null);
+
   useEffect(() => {
     let mounted = true;
     const source = activeFileContent || "";
@@ -1439,36 +1729,96 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
       setAnalysis(null);
       setAnalysisError(null);
       setAnalysisLoading(false);
+      lastAnalyzedSourceRef.current = null;
       return;
     }
 
-    const analyze = async () => {
-      setAnalysisLoading(true);
-      setAnalysisError(null);
-      try {
-        const result = await analyzeLatexPackages(source, Date.now());
-        if (mounted) setAnalysis(result);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to analyze active document packages:", caught);
-        setAnalysisError(String(caught));
-      } finally {
-        if (mounted) setAnalysisLoading(false);
-      }
-    };
+    if (source === lastAnalyzedSourceRef.current) {
+      return;
+    }
 
-    void analyze();
+    // Debounce: analyze once the user stops typing instead of per keystroke.
+    const timer = window.setTimeout(() => {
+      const analyze = async () => {
+        lastAnalyzedSourceRef.current = source;
+        setAnalysisLoading(true);
+        setAnalysisError(null);
+        try {
+          const result = await analyzeLatexPackages(source, Date.now());
+          if (mounted) setAnalysis(result);
+        } catch (caught) {
+          if (!mounted) return;
+          console.error("Failed to analyze active document packages:", caught);
+          setAnalysisError(String(caught));
+        } finally {
+          if (mounted) setAnalysisLoading(false);
+        }
+      };
+
+      void analyze();
+    }, 400);
 
     return () => {
       mounted = false;
+      window.clearTimeout(timer);
     };
   }, [activeFileContent, activeFilePath]);
 
-  const activeBuilder =
-    builders.find((builder) => builder.id === activeBuilderId) ??
-    builders[0] ??
-    null;
+  const activeBuilder = useMemo(
+    () =>
+      builders.find((builder) => builder.id === activeBuilderId) ??
+      builders[0] ??
+      null,
+    [activeBuilderId, builders],
+  );
+  // Computed here so `CompactBuilderContext` (memo) keeps identity-stable props
+  // while the editor is typed in; it only needs the boolean, not the source.
+  const activeBuilderHasGeneratedBlock = useMemo(
+    () => hasGeneratedBlock(activeBuilder?.id, activeFileContent),
+    [activeBuilder?.id, activeFileContent],
+  );
   graphicsBuilderIdRef.current = activeBuilder?.id ?? null;
+
+  const activeBuilderIdRef = useRef<string | null>(activeBuilder?.id ?? null);
+  activeBuilderIdRef.current = activeBuilder?.id ?? null;
+  const activeBuilderSubscribersRef = useRef<Set<() => void>>(new Set());
+  const activeBuilderSubscription = useMemo<ActiveBuilderSubscription>(
+    () => ({
+      getActiveId: () => activeBuilderIdRef.current,
+      subscribe: (listener) => {
+        activeBuilderSubscribersRef.current.add(listener);
+        return () => {
+          activeBuilderSubscribersRef.current.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
+  useEffect(() => {
+    for (const listener of activeBuilderSubscribersRef.current) {
+      listener();
+    }
+  }, [activeBuilder?.id]);
+
+  // Defer mounting off-screen builder panels until first visit so initial
+  // workspace open only mounts the active panel and avoids 9x DOM + IPC fan-out.
+  const [visitedBuilders, setVisitedBuilders] = useState<Set<string>>(() =>
+    activeBuilderId && NATIVE_BUILDER_IDS.has(activeBuilderId)
+      ? new Set([activeBuilderId])
+      : new Set(),
+  );
+  useEffect(() => {
+    const id = activeBuilder?.id;
+    if (!id || !NATIVE_BUILDER_IDS.has(id)) return;
+    setVisitedBuilders((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, [activeBuilder?.id]);
+  const isBuilderMounted = (id: string) =>
+    activeBuilder?.id === id || visitedBuilders.has(id);
 
   const exactGraphicsEditorFocus =
     activeFilePath &&
@@ -1520,7 +1870,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     if (activeBuilder?.id !== "graphics-studio") return;
 
     const documentId = activeFilePath;
-    const source = activeFileContent;
+    const source = debouncedFileContent;
     const requestId = ++graphicsTargetRequestRef.current;
     queuedGraphicsActionRef.current = null;
     if (pendingGraphicsApplyRef.current) {
@@ -1646,7 +1996,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     };
   }, [
     activeBuilder?.id,
-    activeFileContent,
+    debouncedFileContent,
     activeFileFocus,
     activeFilePath,
     onDismissPendingEditPlan,
@@ -2535,7 +2885,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
       }}
     >
       <Group
-        h={58}
+        h={56}
         px="md"
         justify="space-between"
         wrap="nowrap"
@@ -2546,7 +2896,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
         }}
       >
         <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-          <ThemeIcon size={34} radius="md" variant="light" color="blue">
+          <ThemeIcon size={32} radius="md" variant="light" color="blue">
             <FontAwesomeIcon icon={faBoxOpen} />
           </ThemeIcon>
           <Box style={{ minWidth: 0 }}>
@@ -2564,12 +2914,16 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
           </Box>
         </Group>
         <Group gap="xs" wrap="nowrap">
-          <Badge variant="light" color="blue">
+          <Text
+            size="xs"
+            c="dimmed"
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
             {builders.length}{" "}
             {t("packageStudio.builders", {
               defaultValue: "builders",
             })}
-          </Badge>
+          </Text>
           <Button
             size="xs"
             variant="light"
@@ -2613,7 +2967,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
               <>
                 <Box
                   px="sm"
-                  py={7}
+                  py={8}
                   data-graphics-target-mode={graphicsSessionMode.kind}
                   style={{
                     flexShrink: 0,
@@ -2690,16 +3044,19 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                         align="flex-end"
                         data-new-drawing-insertion-settings
                       >
-                        <Select
+                        <NativeSelect
                           size="xs"
                           label="Insert"
                           data={graphicsInsertionChoices}
                           value={newDrawingInsertionTarget.kind}
-                          onChange={handleNewDrawingInsertionKindChange}
-                          allowDeselect={false}
+                          onChange={(event) =>
+                            handleNewDrawingInsertionKindChange(
+                              inputValue(event),
+                            )
+                          }
                           style={{ minWidth: 220 }}
                         />
-                        <Select
+                        <NativeSelect
                           size="xs"
                           label="Container"
                           data={[
@@ -2707,14 +3064,14 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                             { value: "figure", label: "Figure environment" },
                           ]}
                           value={newDrawingWrapperKind}
-                          onChange={(value) => {
+                          onChange={(event) => {
+                            const value = inputValue(event);
                             if (value !== "inline" && value !== "figure") {
                               return;
                             }
                             invalidateNewDrawingReview();
                             setNewDrawingWrapperKind(value);
                           }}
-                          allowDeselect={false}
                           style={{ minWidth: 170 }}
                         />
                         {newDrawingWrapperKind === "figure" && (
@@ -2882,7 +3239,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                       <Stack gap="md">
                         <Group justify="space-between" gap="md">
                           <Box>
-                            <Text fw={700}>Create a new TikZ drawing</Text>
+                            <Text fw={600}>Create a new TikZ drawing</Text>
                             <Text size="xs" c="dimmed">
                               Start on a clean live canvas, then review its
                               insertion into {activeFilePath}.
@@ -2893,15 +3250,18 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                           </Badge>
                         </Group>
                         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                          <Select
+                          <NativeSelect
                             label="Insertion point"
                             description="Captured before Package Studio opened"
                             data={graphicsInsertionChoices}
                             value={newDrawingInsertionTarget.kind}
-                            onChange={handleNewDrawingInsertionKindChange}
-                            allowDeselect={false}
+                            onChange={(event) =>
+                              handleNewDrawingInsertionKindChange(
+                                inputValue(event),
+                              )
+                            }
                           />
-                          <Select
+                          <NativeSelect
                             label="Container"
                             description="Insert plain TikZ or a floating figure"
                             data={[
@@ -2912,7 +3272,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                               },
                             ]}
                             value={newDrawingWrapperKind}
-                            onChange={(value) => {
+                            onChange={(event) => {
+                              const value = inputValue(event);
                               if (
                                 value !== "inline" &&
                                 value !== "figure"
@@ -2921,7 +3282,6 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                               }
                               setNewDrawingWrapperKind(value);
                             }}
-                            allowDeselect={false}
                           />
                         </SimpleGrid>
                         {newDrawingWrapperKind === "figure" && (
@@ -3005,7 +3365,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                       >
                         <Group justify="space-between" gap="md">
                           <Box>
-                            <Text fw={700}>Create a new drawing</Text>
+                            <Text fw={600}>Create a new drawing</Text>
                             <Text size="xs" c="dimmed">
                               Build it on a clean canvas and insert only the
                               generated TikZ into this document.
@@ -3030,7 +3390,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                           >
                             <Stack gap="xs">
                               <Group justify="space-between" wrap="nowrap">
-                                <Text fw={700} size="sm">
+                                <Text fw={600} size="sm">
                                   {target.label}
                                 </Text>
                                 <Badge variant="outline" color="gray">
@@ -3082,7 +3442,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   ) : graphicsDiscovery ? (
                     <Paper withBorder p="lg" radius="md">
                       <Stack gap="sm">
-                        <Text fw={700}>No TikZ drawing was found</Text>
+                        <Text fw={600}>No TikZ drawing was found</Text>
                         <Text size="sm" c="dimmed">
                           Start with a clean canvas. Graphics Studio will insert
                           one reviewed <code>tikzpicture</code> and any missing
@@ -3109,7 +3469,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   ) : graphicsBaselineSha256 ? (
                     <Paper withBorder p="lg" radius="md">
                       <Stack gap="sm">
-                        <Text fw={700}>
+                        <Text fw={600}>
                           Target discovery could not be completed
                         </Text>
                         <Text size="sm" c="dimmed">
@@ -3253,7 +3613,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                     <CompactBuilderContext
                       activeBuilder={activeBuilder}
                       activeFilePath={activeFilePath}
-                      activeFileContent={activeFileContent}
+                      generatedBlockPresent={activeBuilderHasGeneratedBlock}
                       analysis={analysis}
                       loading={analysisLoading}
                       error={analysisError}
@@ -3271,134 +3631,153 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   />
                 )}
 
-                <Box
-                  style={{
-                    display: activeBuilder.id === "geometry" ? "block" : "none",
-                  }}
+                <ActiveBuilderSubscriptionContext.Provider
+                  value={activeBuilderSubscription}
                 >
-                  <GeometryBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display:
-                      activeBuilder.id === "code-highlighting"
-                        ? "block"
-                        : "none",
-                  }}
-                >
-                  <CodeHighlightingBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onInsertCode={onInsertCode}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "xcolor" ? "block" : "none",
-                  }}
-                >
-                  <XcolorBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onInsertCode={onInsertCode}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "fancyhdr" ? "block" : "none",
-                  }}
-                >
-                  <FancyhdrBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "enumitem" ? "block" : "none",
-                  }}
-                >
-                  <EnumitemBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "graphicx" ? "block" : "none",
-                  }}
-                >
-                  <GraphicxBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onInsertCode={onInsertCode}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "tables" ? "block" : "none",
-                  }}
-                >
-                  <TableBuilderPanel
-                    activeFilePath={activeFilePath}
-                    analysis={analysis}
-                    onInsertCode={onInsertCode}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "math" ? "block" : "none",
-                  }}
-                >
-                  <MathBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onInsertCode={onInsertCode}
-                    onReviewEditPlan={onReviewEditPlan}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                <Box
-                  style={{
-                    display: activeBuilder.id === "siunitx" ? "block" : "none",
-                  }}
-                >
-                  <SiunitxBuilderPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    analysis={analysis}
-                    onInsertCode={onInsertCode}
-                    onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                  />
-                </Box>
-                {![
-                  "geometry",
-                  "code-highlighting",
-                  "xcolor",
-                  "fancyhdr",
-                  "enumitem",
-                  "graphicx",
-                  "tables",
-                  "math",
-                  "siunitx",
-                ].includes(activeBuilder.id) && (
+                  {isBuilderMounted("geometry") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "geometry" ? "block" : "none",
+                      }}
+                    >
+                      <GeometryBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("code-highlighting") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "code-highlighting"
+                            ? "block"
+                            : "none",
+                      }}
+                    >
+                      <CodeHighlightingBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onInsertCode={onInsertCode}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("xcolor") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "xcolor" ? "block" : "none",
+                      }}
+                    >
+                      <XcolorBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onInsertCode={onInsertCode}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("fancyhdr") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "fancyhdr" ? "block" : "none",
+                      }}
+                    >
+                      <FancyhdrBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("enumitem") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "enumitem" ? "block" : "none",
+                      }}
+                    >
+                      <EnumitemBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("graphicx") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "graphicx" ? "block" : "none",
+                      }}
+                    >
+                      <GraphicxBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onInsertCode={onInsertCode}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("tables") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "tables" ? "block" : "none",
+                      }}
+                    >
+                      <TableBuilderPanel
+                        activeFilePath={activeFilePath}
+                        analysis={analysis}
+                        onInsertCode={onInsertCode}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("math") && (
+                    <Box
+                      style={{
+                        display: activeBuilder.id === "math" ? "block" : "none",
+                      }}
+                    >
+                      <MathBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onInsertCode={onInsertCode}
+                        onReviewEditPlan={onReviewEditPlan}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                  {isBuilderMounted("siunitx") && (
+                    <Box
+                      style={{
+                        display:
+                          activeBuilder.id === "siunitx" ? "block" : "none",
+                      }}
+                    >
+                      <SiunitxBuilderPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={debouncedFileContent}
+                        analysis={analysis}
+                        onInsertCode={onInsertCode}
+                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                      />
+                    </Box>
+                  )}
+                </ActiveBuilderSubscriptionContext.Provider>
+                {!NATIVE_BUILDER_IDS.has(activeBuilder.id) && (
                   <Alert variant="light" color="blue">
                     {t("packageStudio.nextStepNote", {
                       defaultValue:
@@ -3424,7 +3803,9 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   );
 };
 
-const BuilderActivationBar: React.FC<{
+const EMPTY_GENERATED_BLOCKS: Array<{ blockId: string; code: string }> = [];
+
+type BuilderActivationBarProps = {
   builderId: string;
   managedPackageIds: string[];
   output: BuilderOutput | null;
@@ -3433,11 +3814,47 @@ const BuilderActivationBar: React.FC<{
   analysis: LatexPackageAnalysis | null;
   loading?: boolean;
   onApply: (configuration: BuilderConfigurationDraft) => void;
-}> = ({
+};
+
+const areBuilderActivationBarPropsEqual = (
+  prev: BuilderActivationBarProps,
+  next: BuilderActivationBarProps,
+) => {
+  if (
+    prev.builderId !== next.builderId ||
+    prev.output !== next.output ||
+    prev.activeFilePath !== next.activeFilePath ||
+    prev.analysis !== next.analysis ||
+    Boolean(prev.loading) !== Boolean(next.loading) ||
+    prev.onApply !== next.onApply
+  ) {
+    return false;
+  }
+  if (prev.managedPackageIds.length !== next.managedPackageIds.length) {
+    return false;
+  }
+  for (let i = 0; i < prev.managedPackageIds.length; i += 1) {
+    if (prev.managedPackageIds[i] !== next.managedPackageIds[i]) return false;
+  }
+  const prevBlocks = prev.generatedBlocks ?? EMPTY_GENERATED_BLOCKS;
+  const nextBlocks = next.generatedBlocks ?? EMPTY_GENERATED_BLOCKS;
+  if (prevBlocks.length !== nextBlocks.length) return false;
+  for (let i = 0; i < prevBlocks.length; i += 1) {
+    if (
+      prevBlocks[i].blockId !== nextBlocks[i].blockId ||
+      prevBlocks[i].code !== nextBlocks[i].code
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const BuilderActivationBar: React.FC<BuilderActivationBarProps> = React.memo(({
   builderId,
   managedPackageIds,
   output,
-  generatedBlocks = [],
+  generatedBlocks = EMPTY_GENERATED_BLOCKS,
   activeFilePath,
   analysis,
   loading = false,
@@ -3494,7 +3911,7 @@ const BuilderActivationBar: React.FC<{
           />
           <Box style={{ minWidth: 0 }}>
             <Group gap={6} wrap="wrap">
-              <Text size="sm" fw={700}>
+              <Text size="sm" fw={600}>
                 {t("packageStudio.activation.title", {
                   defaultValue: "Use in current document",
                 })}
@@ -3513,9 +3930,14 @@ const BuilderActivationBar: React.FC<{
                     })}
               </Badge>
               {installed.map((packageId) => (
-                <Badge key={packageId} size="xs" variant="outline" color="teal">
+                <Text
+                  key={packageId}
+                  size="xs"
+                  c="dimmed"
+                  style={{ fontFamily: "var(--font-mono)" }}
+                >
                   {packageId}
-                </Badge>
+                </Text>
               ))}
             </Group>
             <Text size="xs" c="dimmed" lineClamp={2}>
@@ -3550,7 +3972,320 @@ const BuilderActivationBar: React.FC<{
       </Group>
     </Paper>
   );
+}, areBuilderActivationBarPropsEqual);
+
+type BuilderPresetPanelProps<TRequest extends object> = {
+  builderId: string;
+  builderName: string;
+  currentRequest: TRequest;
+  defaultRequest: TRequest;
+  requiredPackages: readonly string[];
+  onLoadPreset: (request: TRequest) => void;
 };
+
+function BuilderPresetPanelBase<TRequest extends object>({
+  builderId,
+  builderName,
+  currentRequest,
+  defaultRequest,
+  requiredPackages,
+  onLoadPreset,
+}: BuilderPresetPanelProps<TRequest>) {
+  const { t } = useTranslation();
+  const [presets, setPresets] = useState<PackagePreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [presetNameDraft, setPresetNameDraft] = useState(
+    `${builderName} preset`,
+  );
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null);
+  const normalizedRequiredPackages = useMemo(
+    () => uniquePackageIds(requiredPackages),
+    [requiredPackages],
+  );
+  const selectedPreset =
+    presets.find((preset) => preset.id === selectedPresetId) ?? null;
+
+  const loadPresets = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const loaded = await listPackagePresets({
+        builderId,
+        scope: "app",
+      });
+      setPresets(loaded);
+      setSelectedPresetId((current) =>
+        current && loaded.some((preset) => preset.id === current)
+          ? current
+          : loaded[0]?.id ?? null,
+      );
+    } catch (caught) {
+      console.error("Failed to load Package Studio presets:", caught);
+      setError(String(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, [builderId]);
+
+  useEffect(() => {
+    setSelectedPresetId(null);
+    setPresetNameDraft(`${builderName} preset`);
+    setStatus(null);
+    setDeleteArmedId(null);
+    void loadPresets();
+  }, [builderName, loadPresets]);
+
+  useEffect(() => {
+    if (selectedPreset) setPresetNameDraft(selectedPreset.name);
+    setDeleteArmedId(null);
+  }, [selectedPreset]);
+
+  const saveCurrentPreset = async () => {
+    const name = presetNameDraft.trim();
+    if (!name) {
+      setError(
+        t("packageStudio.presets.nameRequired", {
+          defaultValue: "Preset name is required.",
+        }),
+      );
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const saved = await savePackagePreset({
+        id: selectedPreset?.id ?? null,
+        builderId,
+        name,
+        description: `${builderName} builder request`,
+        scope: "app",
+        payload: buildBuilderPresetPayload(currentRequest),
+        requiredPackages: normalizedRequiredPackages,
+      });
+      await loadPresets();
+      setSelectedPresetId(saved.id);
+      setPresetNameDraft(saved.name);
+      setStatus(
+        t("packageStudio.presets.saved", {
+          defaultValue: "Preset saved.",
+        }),
+      );
+    } catch (caught) {
+      console.error("Failed to save Package Studio preset:", caught);
+      setError(String(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const loadSelectedPreset = () => {
+    if (!selectedPreset) return;
+    const payload = extractBuilderPresetRequest(selectedPreset);
+    if (!payload) {
+      setError(
+        t("packageStudio.presets.invalidPayload", {
+          defaultValue: "This preset cannot be loaded.",
+        }),
+      );
+      return;
+    }
+    onLoadPreset(mergeBuilderPresetRequest(defaultRequest, payload));
+    setStatus(
+      t("packageStudio.presets.loaded", {
+        defaultValue: "Preset loaded into the builder.",
+      }),
+    );
+    setError(null);
+  };
+
+  const deleteSelectedPreset = async () => {
+    if (!selectedPreset) return;
+    if (deleteArmedId !== selectedPreset.id) {
+      setDeleteArmedId(selectedPreset.id);
+      setStatus(
+        t("packageStudio.presets.confirmDelete", {
+          defaultValue: "Press delete again to confirm.",
+        }),
+      );
+      return;
+    }
+
+    setDeleting(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await deletePackagePreset(selectedPreset.id);
+      await loadPresets();
+      setStatus(
+        t("packageStudio.presets.deleted", {
+          defaultValue: "Preset deleted.",
+        }),
+      );
+    } catch (caught) {
+      console.error("Failed to delete Package Studio preset:", caught);
+      setError(String(caught));
+    } finally {
+      setDeleting(false);
+      setDeleteArmedId(null);
+    }
+  };
+
+  return (
+    <Paper withBorder p="xs" radius="md">
+      <Stack gap="xs">
+        <Group justify="space-between" gap="xs" wrap="nowrap">
+          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+            <ThemeIcon size="sm" radius="sm" variant="light" color="violet">
+              <FontAwesomeIcon icon={faWandMagicSparkles} />
+            </ThemeIcon>
+            <Box style={{ minWidth: 0 }}>
+              <Group gap={6} wrap="wrap">
+                <Text size="sm" fw={600}>
+                  {t("packageStudio.presets.title", {
+                    defaultValue: "Presets",
+                  })}
+                </Text>
+                <Badge size="xs" variant="light" color="violet">
+                  {presets.length}
+                </Badge>
+                <Badge size="xs" variant="outline" color="gray">
+                  App
+                </Badge>
+              </Group>
+              <Group gap={5} mt={3}>
+                {normalizedRequiredPackages.slice(0, 4).map((packageId) => (
+                  <Badge key={packageId} size="xs" variant="dot" color="blue">
+                    {packageId}
+                  </Badge>
+                ))}
+                {normalizedRequiredPackages.length > 4 && (
+                  <Badge size="xs" variant="light" color="gray">
+                    +{normalizedRequiredPackages.length - 4}
+                  </Badge>
+                )}
+              </Group>
+            </Box>
+          </Group>
+          {loading && <Loader size="xs" />}
+        </Group>
+
+        <Group align="flex-end" gap="xs" wrap="wrap">
+          <Select
+            size="xs"
+            label={t("packageStudio.presets.savedPresets", {
+              defaultValue: "Saved",
+            })}
+            placeholder={t("packageStudio.presets.noPresets", {
+              defaultValue: "No presets yet",
+            })}
+            data={presets.map((preset) => ({
+              value: preset.id,
+              label: preset.name,
+            }))}
+            value={selectedPresetId}
+            onChange={(value) => {
+              setSelectedPresetId(value);
+              setStatus(null);
+              setError(null);
+            }}
+            searchable
+            clearable
+            style={{ flex: "1 1 190px" }}
+          />
+          <TextInput
+            size="xs"
+            label={t("packageStudio.presets.name", {
+              defaultValue: "Name",
+            })}
+            value={presetNameDraft}
+            onChange={(event) => setPresetNameDraft(inputValue(event))}
+            style={{ flex: "1.2 1 210px" }}
+          />
+          <Button
+            size="xs"
+            color="violet"
+            variant="light"
+            leftSection={<FontAwesomeIcon icon={selectedPreset ? faPen : faPlus} />}
+            loading={saving}
+            onClick={() => void saveCurrentPreset()}
+          >
+            {selectedPreset
+              ? t("packageStudio.presets.update", {
+                  defaultValue: "Update",
+                })
+              : t("packageStudio.presets.save", {
+                  defaultValue: "Save",
+                })}
+          </Button>
+          <Button
+            size="xs"
+            variant="light"
+            color="blue"
+            leftSection={<FontAwesomeIcon icon={faCheck} />}
+            disabled={!selectedPreset}
+            onClick={loadSelectedPreset}
+          >
+            {t("packageStudio.presets.load", {
+              defaultValue: "Load",
+            })}
+          </Button>
+          <Button
+            size="xs"
+            variant={deleteArmedId === selectedPreset?.id ? "filled" : "subtle"}
+            color="red"
+            leftSection={<FontAwesomeIcon icon={faTrash} />}
+            disabled={!selectedPreset}
+            loading={deleting}
+            onClick={() => void deleteSelectedPreset()}
+          >
+            {deleteArmedId === selectedPreset?.id
+              ? t("packageStudio.presets.confirm", {
+                  defaultValue: "Confirm",
+                })
+              : t("packageStudio.presets.delete", {
+                  defaultValue: "Delete",
+                })}
+          </Button>
+        </Group>
+
+        {(error || status) && (
+          <Text size="xs" c={error ? "red" : "dimmed"} lineClamp={2}>
+            {error || status}
+          </Text>
+        )}
+      </Stack>
+    </Paper>
+  );
+}
+
+const BuilderPresetPanel = React.memo(
+  BuilderPresetPanelBase,
+  (prev, next) => {
+    if (
+      prev.builderId !== next.builderId ||
+      prev.builderName !== next.builderName ||
+      prev.currentRequest !== next.currentRequest ||
+      prev.defaultRequest !== next.defaultRequest ||
+      prev.onLoadPreset !== next.onLoadPreset
+    ) {
+      return false;
+    }
+    if (prev.requiredPackages.length !== next.requiredPackages.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.requiredPackages.length; i += 1) {
+      if (prev.requiredPackages[i] !== next.requiredPackages[i]) return false;
+    }
+    return true;
+  },
+) as typeof BuilderPresetPanelBase;
 
 type NumericGeometryKey =
   | "marginTop"
@@ -3567,7 +4302,7 @@ type NumericGeometryKey =
   | "hOffset"
   | "vOffset";
 
-const GeometryBuilderPanel: React.FC<{
+const GeometryBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -3582,31 +4317,33 @@ const GeometryBuilderPanel: React.FC<{
   const [request, setRequest] = useState<GeometryBuilderRequest>(
     DEFAULT_GEOMETRY_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { options: geometryOptions } = useBuilderOptions("geometry");
-  const geometryOption = (option: string) =>
-    geometryOptions.find((item) => item.option === option);
+  const geometryOptionByName = useMemo(
+    () => new Map(geometryOptions.map((item) => [item.option, item])),
+    [geometryOptions],
+  );
+  const geometryOption = (option: string) => geometryOptionByName.get(option);
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) return;
-    let mounted = true;
-    void importGeometry(activeFileContent)
-      .then((imported) => {
-        if (!mounted) return;
-        setRequest((current) => ({
-          ...current,
-          ...imported,
-        }));
-      })
-      .catch((caught) => {
-        console.error("Failed to import geometry setup:", caught);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  useActiveDocumentImport(
+    "geometry",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importGeometry(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent()) return;
+          setRequest((current) => ({
+            ...current,
+            ...imported,
+          }));
+        })
+        .catch((caught) => {
+          console.error("Failed to import geometry setup:", caught);
+          throw caught;
+        });
+    },
+  );
 
   useEffect(() => {
     if (!activeFilePath || !analysis || activeFileContent) return;
@@ -3619,33 +4356,13 @@ const GeometryBuilderPanel: React.FC<{
     setRequest((current) =>
       hydrateGeometryFromOptions(current, declaration.options),
     );
-  }, [activeFilePath, analysis]);
+  }, [activeFilePath, activeFileContent, analysis]);
 
-  useEffect(() => {
-    let mounted = true;
-
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateGeometry(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate geometry package code:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const { output, loading, error } = useDebouncedGenerate(
+    generateGeometry,
+    request,
+    "Failed to generate geometry package code:",
+  );
 
   const updateNumber =
     (key: NumericGeometryKey) => (value: string | number) => {
@@ -3681,7 +4398,7 @@ const GeometryBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="indigo">
                 <FontAwesomeIcon icon={faLayerGroup} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.geometry.title", {
                   defaultValue: "Geometry builder",
                 })}
@@ -3721,6 +4438,15 @@ const GeometryBuilderPanel: React.FC<{
           analysis={analysis}
           loading={loading}
           onApply={onApplyBuilderConfiguration}
+        />
+
+        <BuilderPresetPanel
+          builderId="geometry"
+          builderName="Geometry"
+          currentRequest={request}
+          defaultRequest={DEFAULT_GEOMETRY_REQUEST}
+          requiredPackages={requiredPackagesFromOutput(output, ["geometry"])}
+          onLoadPreset={setRequest}
         />
 
         <Group align="stretch" gap="md" style={{ minHeight: 0 }}>
@@ -3796,12 +4522,12 @@ const GeometryBuilderPanel: React.FC<{
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
                 <Paper withBorder p="sm" radius="md">
                   <Stack gap="sm">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.geometry.columns", {
                         defaultValue: "Columns and sidedness",
                       })}
                     </Text>
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.geometry.columnMode", {
                         defaultValue: "Column mode",
@@ -3811,12 +4537,13 @@ const GeometryBuilderPanel: React.FC<{
                         { value: "two", label: "Two columns" },
                       ]}
                       value={request.columns}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setRequest((current) => ({
                           ...current,
                           columns: value || "one",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <NumberInput
                       size="xs"
@@ -3834,7 +4561,7 @@ const GeometryBuilderPanel: React.FC<{
                       value={request.columnSep}
                       onChange={updateNumber("columnSep")}
                     />
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={
                         <OptionControlLabel
@@ -3850,12 +4577,13 @@ const GeometryBuilderPanel: React.FC<{
                         { value: "asymmetric", label: "Asymmetric" },
                       ]}
                       value={request.sidedness}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setRequest((current) => ({
                           ...current,
                           sidedness: value || "oneside",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     {request.sidedness === "twoside" && (
                       <Alert variant="light" color="blue">
@@ -3882,7 +4610,7 @@ const GeometryBuilderPanel: React.FC<{
 
                 <Paper withBorder p="sm" radius="md">
                   <Stack gap="sm">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.geometry.marginNotes", {
                         defaultValue: "Margin notes",
                       })}
@@ -3947,7 +4675,7 @@ const GeometryBuilderPanel: React.FC<{
 
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
-                  <Text size="sm" fw={700}>
+                  <Text size="sm" fw={600}>
                     {t("packageStudio.geometry.headerFooterOffsets", {
                       defaultValue: "Header, footer, and offsets",
                     })}
@@ -4025,7 +4753,7 @@ const GeometryBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.generatedCode", {
                         defaultValue: "Generated code",
                       })}
@@ -4079,7 +4807,7 @@ const GeometryBuilderPanel: React.FC<{
   );
 };
 
-const GeometryPagePreview: React.FC<{ request: GeometryBuilderRequest }> = ({
+const GeometryPagePreview: React.FC<{ request: GeometryBuilderRequest }> = React.memo(({
   request,
 }) => {
   const maxMargin = Math.max(
@@ -4101,7 +4829,7 @@ const GeometryPagePreview: React.FC<{ request: GeometryBuilderRequest }> = ({
     <Paper withBorder p="sm" radius="md">
       <Stack gap="xs">
         <Group justify="space-between">
-          <Text size="sm" fw={700}>
+          <Text size="sm" fw={600}>
             Live layout sketch
           </Text>
           <Badge size="xs" variant="light" color="gray">
@@ -4164,9 +4892,9 @@ const GeometryPagePreview: React.FC<{ request: GeometryBuilderRequest }> = ({
       </Stack>
     </Paper>
   );
-};
+});
 
-const GraphicxBuilderPanel: React.FC<{
+const GraphicxBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -4183,9 +4911,7 @@ const GraphicxBuilderPanel: React.FC<{
   const [request, setRequest] = useState<GraphicxBuilderRequest>(
     DEFAULT_GRAPHICX_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const importFromDocument = async () => {
     if (!activeFileContent) return;
@@ -4197,54 +4923,41 @@ const GraphicxBuilderPanel: React.FC<{
       }));
     } catch (caught) {
       console.error("Failed to import graphicx snippet:", caught);
-      setError(String(caught));
+      setImportError(String(caught));
     }
   };
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) return;
-    let mounted = true;
-    void importGraphicx(activeFileContent)
-      .then((imported) => {
-        if (!mounted) return;
-        setRequest((current) => ({
-          ...current,
-          ...imported,
-        }));
-      })
-      .catch((caught) => {
-        console.error("Failed to import graphicx snippet:", caught);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  useActiveDocumentImport(
+    "graphicx",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importGraphicx(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent()) return;
+          setRequest((current) => ({
+            ...current,
+            ...imported,
+          }));
+        })
+        .catch((caught) => {
+          console.error("Failed to import graphicx snippet:", caught);
+          throw caught;
+        });
+    },
+  );
 
-  useEffect(() => {
-    let mounted = true;
-
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateGraphicx(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate graphicx snippet:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const {
+    output,
+    loading,
+    error: generateError,
+  } = useDebouncedGenerate(
+    generateGraphicx,
+    request,
+    "Failed to generate graphicx snippet:",
+  );
+  const error = importError || generateError;
 
   const updateText =
     (key: keyof Pick<
@@ -4297,7 +5010,7 @@ const GraphicxBuilderPanel: React.FC<{
       }
     } catch (caught) {
       console.error("Failed to open graphicx image dialog:", caught);
-      setError(String(caught));
+      setImportError(String(caught));
     }
   };
 
@@ -4310,7 +5023,7 @@ const GraphicxBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="orange">
                 <FontAwesomeIcon icon={faImage} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.graphicx.title", {
                   defaultValue: "Graphicx figure builder",
                 })}
@@ -4369,7 +5082,7 @@ const GraphicxBuilderPanel: React.FC<{
             <Stack gap="md">
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
-                  <Text size="sm" fw={700}>
+                  <Text size="sm" fw={600}>
                     {t("packageStudio.graphicx.source", {
                       defaultValue: "Image source",
                     })}
@@ -4403,7 +5116,7 @@ const GraphicxBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.graphicx.dimensions", {
                         defaultValue: "Dimensions and transform",
                       })}
@@ -4423,19 +5136,20 @@ const GraphicxBuilderPanel: React.FC<{
                         onChange={updateText("width")}
                         style={{ flex: 1 }}
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label={t("packageStudio.graphicx.unit", {
                           defaultValue: "Unit",
                         })}
                         data={GRAPHICX_WIDTH_UNITS}
                         value={request.widthUnit}
-                        onChange={(value) =>
+                        onChange={(event) => {
+                          const value = inputValue(event);
                           setRequest((current) => ({
                             ...current,
                             widthUnit: value || "\\textwidth",
-                          }))
-                        }
+                          }));
+                        }}
                         w={130}
                       />
                     </Group>
@@ -4449,19 +5163,20 @@ const GraphicxBuilderPanel: React.FC<{
                         onChange={updateText("height")}
                         style={{ flex: 1 }}
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label={t("packageStudio.graphicx.unit", {
                           defaultValue: "Unit",
                         })}
                         data={GRAPHICX_HEIGHT_UNITS}
                         value={request.heightUnit}
-                        onChange={(value) =>
+                        onChange={(event) => {
+                          const value = inputValue(event);
                           setRequest((current) => ({
                             ...current,
                             heightUnit: value || "cm",
-                          }))
-                        }
+                          }));
+                        }}
                         w={130}
                       />
                     </Group>
@@ -4499,7 +5214,7 @@ const GraphicxBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.graphicx.figureWrapper", {
                         defaultValue: "Figure wrapper",
                       })}
@@ -4521,19 +5236,20 @@ const GraphicxBuilderPanel: React.FC<{
                           checked={request.center}
                           onChange={updateBoolean("center")}
                         />
-                        <Select
+                        <NativeSelect
                           size="xs"
                           label={t("packageStudio.graphicx.placement", {
                             defaultValue: "Placement",
                           })}
                           data={GRAPHICX_PLACEMENTS}
                           value={request.placement}
-                          onChange={(value) =>
+                          onChange={(event) => {
+                            const value = inputValue(event);
                             setRequest((current) => ({
                               ...current,
                               placement: value || "ht",
-                            }))
-                          }
+                            }));
+                          }}
                           w={220}
                         />
                       </Group>
@@ -4567,7 +5283,7 @@ const GraphicxBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.graphicx.generatedSnippet", {
                         defaultValue: "Generated body snippet",
                       })}
@@ -4624,7 +5340,260 @@ const GraphicxBuilderPanel: React.FC<{
   );
 };
 
-const TableBuilderPanel: React.FC<{
+const TableGridCell: React.FC<{
+  rowIndex: number;
+  columnIndex: number;
+  value: string;
+  rowSpan: number;
+  colSpan: number;
+  isActive: boolean;
+  isSelected: boolean;
+  bold: boolean;
+  italic: boolean;
+  backgroundColor: string;
+  textColor: string;
+  textAlign: "left" | "center" | "right";
+  onMouseDownCell: (row: number, column: number, shiftKey: boolean) => void;
+  onMouseEnterCell: (row: number, column: number) => void;
+  onFocusCell: (row: number, column: number) => void;
+  onChangeCell: (row: number, column: number, value: string) => void;
+}> = React.memo(({
+  rowIndex,
+  columnIndex,
+  value,
+  rowSpan,
+  colSpan,
+  isActive,
+  isSelected,
+  bold,
+  italic,
+  backgroundColor,
+  textColor,
+  textAlign,
+  onMouseDownCell,
+  onMouseEnterCell,
+  onFocusCell,
+  onChangeCell,
+}) => {
+  const inputStyles = useMemo(
+    () => ({
+      input: {
+        height: rowSpan > 1 ? "100%" : undefined,
+        minHeight: rowSpan > 1 ? 36 * rowSpan : undefined,
+        borderColor: isActive
+          ? "var(--mantine-color-cyan-5)"
+          : isSelected
+            ? "var(--mantine-color-cyan-7)"
+            : undefined,
+        backgroundColor: isSelected
+          ? "color-mix(in srgb, var(--mantine-color-cyan-9), transparent 82%)"
+          : backgroundColor || undefined,
+        color: textColor || undefined,
+        fontWeight: bold || rowIndex === 0 ? 700 : 400,
+        fontStyle: italic ? "italic" : undefined,
+        textAlign,
+      },
+    }),
+    [
+      backgroundColor,
+      bold,
+      isActive,
+      isSelected,
+      italic,
+      rowIndex,
+      rowSpan,
+      textAlign,
+      textColor,
+    ],
+  );
+
+  return (
+    <Box
+      style={{
+        gridColumn: `span ${colSpan}`,
+        gridRow: `span ${rowSpan}`,
+      }}
+      onMouseDown={(event) =>
+        onMouseDownCell(rowIndex, columnIndex, event.shiftKey)
+      }
+      onMouseEnter={() => onMouseEnterCell(rowIndex, columnIndex)}
+    >
+      <TextInput
+        size="xs"
+        aria-label={`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
+        value={value}
+        onFocus={() => onFocusCell(rowIndex, columnIndex)}
+        onChange={(event) =>
+          onChangeCell(rowIndex, columnIndex, inputValue(event))
+        }
+        styles={inputStyles}
+      />
+    </Box>
+  );
+});
+
+/**
+ * A memo boundary per grid row. Cell edits rebuild only the edited row's array
+ * inside `request`, so untouched rows keep their props and bail out instead of
+ * re-creating one element per cell on every keystroke. Renders a fragment so
+ * the cells stay direct children of the CSS grid.
+ */
+const TableGridRow: React.FC<{
+  rowIndex: number;
+  cells: readonly string[];
+  styles?: readonly TableCellStyle[];
+  spans?: readonly TableCellSpan[];
+  columnAlignments: readonly string[];
+  activeRow: number;
+  activeColumn: number;
+  minRow: number;
+  maxRow: number;
+  minColumn: number;
+  maxColumn: number;
+  onMouseDownCell: (row: number, column: number, shiftKey: boolean) => void;
+  onMouseEnterCell: (row: number, column: number) => void;
+  onFocusCell: (row: number, column: number) => void;
+  onChangeCell: (row: number, column: number, value: string) => void;
+}> = React.memo(
+  ({
+    rowIndex,
+    cells,
+    styles,
+    spans,
+    columnAlignments,
+    activeRow,
+    activeColumn,
+    minRow,
+    maxRow,
+    minColumn,
+    maxColumn,
+    onMouseDownCell,
+    onMouseEnterCell,
+    onFocusCell,
+    onChangeCell,
+  }) => (
+    <>
+      {cells.map((cell, columnIndex) => {
+        const span = spans?.[columnIndex] ?? {
+          rowSpan: 1,
+          colSpan: 1,
+          hidden: false,
+        };
+        if (span.hidden) return null;
+        const cellStyle = styles?.[columnIndex];
+        const selected =
+          rowIndex >= minRow &&
+          rowIndex <= maxRow &&
+          columnIndex >= minColumn &&
+          columnIndex <= maxColumn;
+        return (
+          <TableGridCell
+            key={`${rowIndex}-${columnIndex}`}
+            rowIndex={rowIndex}
+            columnIndex={columnIndex}
+            value={cell}
+            rowSpan={span.rowSpan}
+            colSpan={span.colSpan}
+            isActive={
+              activeRow === rowIndex && activeColumn === columnIndex
+            }
+            isSelected={selected}
+            bold={Boolean(cellStyle?.bold)}
+            italic={Boolean(cellStyle?.italic)}
+            backgroundColor={cellStyle?.backgroundColor ?? ""}
+            textColor={cellStyle?.textColor ?? ""}
+            textAlign={tableCssAlign(
+              cellStyle?.alignment || columnAlignments[columnIndex],
+            )}
+            onMouseDownCell={onMouseDownCell}
+            onMouseEnterCell={onMouseEnterCell}
+            onFocusCell={onFocusCell}
+            onChangeCell={onChangeCell}
+          />
+        );
+      })}
+    </>
+  ),
+);
+
+const TABLE_CELL_ALIGNMENT_OPTIONS = [
+  { value: AUTO_OPTION_VALUE, label: "Cell auto" },
+  { value: "l", label: "Left" },
+  { value: "c", label: "Center" },
+  { value: "r", label: "Right" },
+];
+
+const TABLE_CELL_VERTICAL_ALIGNMENT_OPTIONS = [
+  { value: AUTO_OPTION_VALUE, label: "V auto" },
+  { value: "t", label: "Top" },
+  { value: "m", label: "Middle" },
+  { value: "b", label: "Bottom" },
+];
+
+const TableImportCard: React.FC<{
+  tableImportText: string;
+  tableImportSummary: string;
+  onChangeText: (text: string) => void;
+  onImport: () => void;
+}> = React.memo(({
+  tableImportText,
+  tableImportSummary,
+  onChangeText,
+  onImport,
+}) => (
+  <Paper withBorder p="sm" radius="md">
+    <Stack gap="xs">
+      <Group justify="space-between" align="center">
+        <div>
+          <Text size="sm" fw={600}>
+            Paste spreadsheet data
+          </Text>
+          <Text size="xs" c="dimmed">
+            CSV, semicolon CSV, or tab-separated cells from LibreOffice/Excel.
+          </Text>
+        </div>
+        <Badge size="xs" variant="light" color="cyan">
+          CSV · TSV
+        </Badge>
+      </Group>
+      <Textarea
+        size="xs"
+        aria-label="Paste CSV or spreadsheet data"
+        placeholder={"Name\tValue\tNote\nA\t1\tFirst row"}
+        value={tableImportText}
+        onChange={(event) => onChangeText(inputValue(event))}
+        autosize
+        minRows={3}
+        maxRows={6}
+        styles={{
+          input: {
+            fontFamily:
+              "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+            fontSize: 12,
+          },
+        }}
+      />
+      <Group justify="space-between" gap="xs" wrap="wrap">
+        <Text size="xs" c="dimmed">
+          {tableImportSummary ||
+            "Import replaces the grid and resets cell styling/spans."}
+        </Text>
+        <Button
+          size="xs"
+          variant="light"
+          color="cyan"
+          leftSection={<FontAwesomeIcon icon={faFileImport} />}
+          disabled={!tableImportText.trim()}
+          onClick={onImport}
+        >
+          Import grid
+        </Button>
+      </Group>
+    </Stack>
+  </Paper>
+));
+
+const TableBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   analysis: LatexPackageAnalysis | null;
   onInsertCode: (code: string) => void;
@@ -4639,9 +5608,6 @@ const TableBuilderPanel: React.FC<{
   const [request, setRequest] = useState<TableBuilderRequest>(
     DEFAULT_TABLE_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [activeCell, setActiveCell] = useState({ row: 0, column: 0 });
   const [isSelectingCells, setIsSelectingCells] = useState(false);
   const [selection, setSelection] = useState({
@@ -4654,31 +5620,16 @@ const TableBuilderPanel: React.FC<{
   const [tableImportText, setTableImportText] = useState("");
   const [tableImportSummary, setTableImportSummary] = useState("");
 
-  useEffect(() => {
-    let mounted = true;
+  const { output, loading, error } = useDebouncedGenerate(
+    generateTable,
+    request,
+    "Failed to generate table snippet:",
+  );
 
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateTable(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate table snippet:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const handleImportTextChange = useCallback((value: string) => {
+    setTableImportText(value);
+    setTableImportSummary("");
+  }, []);
 
   const resizeGrid = (rows: number, columns: number) => {
     const nextRows = Math.max(1, Math.min(50, rows));
@@ -4911,18 +5862,21 @@ const TableBuilderPanel: React.FC<{
     setTableImportSummary(`Imported ${nextRows}×${nextColumns} cells.`);
   };
 
-  const updateCell = (rowIndex: number, columnIndex: number, value: string) => {
-    setRequest((current) => ({
-      ...current,
-      cells: current.cells.map((row, currentRow) =>
-        currentRow === rowIndex
-          ? row.map((cell, currentColumn) =>
-              currentColumn === columnIndex ? value : cell,
-            )
-          : row,
-      ),
-    }));
-  };
+  const updateCell = useCallback(
+    (rowIndex: number, columnIndex: number, value: string) => {
+      setRequest((current) => ({
+        ...current,
+        cells: current.cells.map((row, currentRow) =>
+          currentRow === rowIndex
+            ? row.map((cell, currentColumn) =>
+                currentColumn === columnIndex ? value : cell,
+              )
+            : row,
+        ),
+      }));
+    },
+    [],
+  );
 
   const updateAlignment = (columnIndex: number, value: string | null) => {
     const nextValue = value || "c";
@@ -4934,7 +5888,7 @@ const TableBuilderPanel: React.FC<{
       columnWeights: Array.from(
         { length: current.columns },
         (_, index) =>
-          index === columnIndex && nextValue !== "X" && nextValue !== "Q"
+          index === columnIndex && !["X", "Q", "p"].includes(nextValue)
             ? ""
             : current.columnWeights?.[index] ?? "",
       ),
@@ -5011,33 +5965,43 @@ const TableBuilderPanel: React.FC<{
     updateTableStyles("selection", createDefaultTableCellStyle);
   };
 
-  const beginCellSelection = (
-    row: number,
-    column: number,
-    extendSelection: boolean,
-  ) => {
+  const beginCellSelection = useCallback(
+    (row: number, column: number, extendSelection: boolean) => {
+      setActiveCell({ row, column });
+      setIsSelectingCells(true);
+      setSelection((current) =>
+        extendSelection
+          ? { ...current, endRow: row, endColumn: column }
+          : {
+              startRow: row,
+              startColumn: column,
+              endRow: row,
+              endColumn: column,
+            },
+      );
+    },
+    [],
+  );
+
+  const extendCellSelection = useCallback(
+    (row: number, column: number) => {
+      if (!isSelectingCells) return;
+      setSelection((current) =>
+        current.endRow === row && current.endColumn === column
+          ? current
+          : { ...current, endRow: row, endColumn: column },
+      );
+    },
+    [isSelectingCells],
+  );
+
+  const focusOnlyTableCell = useCallback((row: number, column: number) => {
     setActiveCell({ row, column });
-    setIsSelectingCells(true);
-    setSelection((current) =>
-      extendSelection
-        ? { ...current, endRow: row, endColumn: column }
-        : {
-            startRow: row,
-            startColumn: column,
-            endRow: row,
-            endColumn: column,
-          },
-    );
-  };
+  }, []);
 
-  const extendCellSelection = (row: number, column: number) => {
-    if (!isSelectingCells) return;
-    setSelection((current) => ({ ...current, endRow: row, endColumn: column }));
-  };
-
-  const endCellSelection = () => {
+  const endCellSelection = useCallback(() => {
     setIsSelectingCells(false);
-  };
+  }, []);
 
   const selectionRange = {
     minRow: Math.min(selection.startRow, selection.endRow),
@@ -5123,7 +6087,7 @@ const TableBuilderPanel: React.FC<{
   const alignmentOptions =
     request.mode === "tabularray"
       ? ["l", "c", "r", "X", "Q"]
-      : ["l", "c", "r"];
+      : ["l", "c", "r", "p"];
   const activeCellStyle =
     request.cellStyles[activeCell.row]?.[activeCell.column] ??
     createDefaultTableCellStyle();
@@ -5137,8 +6101,9 @@ const TableBuilderPanel: React.FC<{
     request.columnAlignments[activeCell.column] ?? "c";
   const activeColumnWeight = request.columnWeights?.[activeCell.column] ?? "";
   const canUseColumnWeight =
-    request.mode === "tabularray" &&
-    (activeColumnAlignment === "X" || activeColumnAlignment === "Q");
+    (request.mode === "tabularray" &&
+      (activeColumnAlignment === "X" || activeColumnAlignment === "Q")) ||
+    (request.mode !== "tabularray" && activeColumnAlignment === "p");
 
   return (
     <Paper
@@ -5155,7 +6120,7 @@ const TableBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="cyan">
                 <FontAwesomeIcon icon={faTable} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.tables.title", {
                   defaultValue: "Table Workbench",
                 })}
@@ -5192,7 +6157,7 @@ const TableBuilderPanel: React.FC<{
             variant="light"
             icon={<FontAwesomeIcon icon={faExclamationTriangle} />}
           >
-            <Text size="sm" fw={700}>
+            <Text size="sm" fw={600}>
               {warning.code}
             </Text>
             <Text size="xs">{warning.message}</Text>
@@ -5218,33 +6183,35 @@ const TableBuilderPanel: React.FC<{
                   <Paper withBorder p="xs" radius="sm">
                     <Stack gap={6}>
                       <Group gap="xs" align="center" wrap="wrap">
-                        <Text size="sm" fw={700} mr="xs">
+                        <Text size="sm" fw={600} mr="xs">
                           {t("packageStudio.tables.grid", {
                             defaultValue: "Table",
                           })}
                         </Text>
-                        <Select
+                        <NativeSelect
                           size="xs"
                           aria-label="Table mode"
                           data={TABLE_MODES}
                           value={request.mode}
-                          allowDeselect={false}
-                          onChange={(value) =>
+                          onChange={(event) => {
+                            const value = inputValue(event) || "booktabs";
                             setRequest((current) => ({
                               ...current,
-                              mode: value || "booktabs",
+                              mode: value,
                               vlines:
                                 value === "booktabs" ? false : current.vlines,
                               columnAlignments: current.columnAlignments.map(
                                 (alignment) =>
                                   value === "tabularray"
-                                    ? alignment
+                                    ? alignment === "p"
+                                      ? "Q"
+                                      : alignment
                                     : alignment === "X" || alignment === "Q"
-                                      ? "c"
+                                      ? "p"
                                       : alignment,
                               ),
-                            }))
-                          }
+                            }));
+                          }}
                           w={220}
                         />
                         <NumberInput
@@ -5329,44 +6296,99 @@ const TableBuilderPanel: React.FC<{
                           onChange={updateBoolean("vlines")}
                         />
                         {request.mode === "tabularray" && (
-                          <Switch
-                            size="sm"
-                            label={t("packageStudio.tables.longTable", {
-                              defaultValue: "Long",
-                            })}
-                            checked={request.longTable}
-                            onChange={updateBoolean("longTable")}
-                          />
+                          <>
+                            <Switch
+                              size="sm"
+                              label={t("packageStudio.tables.longTable", {
+                                defaultValue: "Long",
+                              })}
+                              checked={request.longTable}
+                              onChange={updateBoolean("longTable")}
+                            />
+                            <NativeSelect
+                              size="xs"
+                              aria-label="Tabularray theme"
+                              data={TABULARRAY_THEMES}
+                              value={request.theme || AUTO_OPTION_VALUE}
+                              onChange={(event) => {
+                                const value = inputValue(event);
+                                setRequest((current) => ({
+                                  ...current,
+                                  theme:
+                                    value === AUTO_OPTION_VALUE
+                                      ? ""
+                                      : value || "",
+                                }));
+                              }}
+                              w={130}
+                            />
+                          </>
                         )}
-                        <Switch
-                          size="sm"
-                          label={t("packageStudio.tables.float", {
-                            defaultValue: "Float",
-                          })}
-                          checked={request.useTableEnvironment}
-                          onChange={updateBoolean("useTableEnvironment")}
-                        />
-                        <Switch
-                          size="sm"
-                          label={t("packageStudio.tables.center", {
-                            defaultValue: "Center",
-                          })}
-                          checked={request.center}
-                          onChange={updateBoolean("center")}
-                        />
-                        <Select
-                          size="xs"
-                          aria-label="Table placement"
-                          data={TABLE_PLACEMENTS}
-                          value={request.placement}
-                          onChange={(value) =>
-                            setRequest((current) => ({
-                              ...current,
-                              placement: value || "ht",
-                            }))
-                          }
-                          w={120}
-                        />
+                        {request.mode !== "tabularray" && (
+                          <>
+                            <Switch
+                              size="sm"
+                              label={t("packageStudio.tables.float", {
+                                defaultValue: "Float",
+                              })}
+                              checked={request.useTableEnvironment}
+                              onChange={updateBoolean("useTableEnvironment")}
+                            />
+                            <Switch
+                              size="sm"
+                              label={t("packageStudio.tables.center", {
+                                defaultValue: "Center",
+                              })}
+                              checked={request.center}
+                              onChange={updateBoolean("center")}
+                            />
+                            <NativeSelect
+                              size="xs"
+                              aria-label="Table font size"
+                              data={TABLE_FONT_SIZES}
+                              value={request.fontSize}
+                              onChange={(event) => {
+                                const value = inputValue(event) || "normalsize";
+                                setRequest((current) => ({
+                                  ...current,
+                                  fontSize: value,
+                                }));
+                              }}
+                              w={126}
+                            />
+                            <NumberInput
+                              size="xs"
+                              aria-label="Table row stretch"
+                              min={0.5}
+                              max={3}
+                              step={0.1}
+                              decimalScale={1}
+                              value={request.rowStretch}
+                              onChange={(value) =>
+                                setRequest((current) => ({
+                                  ...current,
+                                  rowStretch: Number(value) || 1,
+                                }))
+                              }
+                              w={92}
+                              prefix="↕ "
+                            />
+                            <NativeSelect
+                              size="xs"
+                              aria-label="Table placement"
+                              data={TABLE_PLACEMENTS}
+                              value={request.placement}
+                              onChange={(event) => {
+                                const value = inputValue(event) || "ht";
+                                setRequest((current) => ({
+                                  ...current,
+                                  placement: value,
+                                }));
+                              }}
+                              w={120}
+                            />
+                          </>
+                        )}
                       </Group>
                       <Group gap="xs" align="center" wrap="wrap">
                         <Badge size="xs" variant="light" color="cyan">
@@ -5377,14 +6399,13 @@ const TableBuilderPanel: React.FC<{
                             {activeCellSpan.rowSpan}×{activeCellSpan.colSpan}
                           </Badge>
                         ) : null}
-                        <Select
+                        <NativeSelect
                           size="xs"
                           aria-label="Active column alignment"
                           data={alignmentOptions}
                           value={activeColumnAlignment}
-                          allowDeselect={false}
-                          onChange={(value) =>
-                            updateAlignment(activeCell.column, value)
+                          onChange={(event) =>
+                            updateAlignment(activeCell.column, inputValue(event))
                           }
                           w={105}
                           leftSection={<Text size="xs">Col</Text>}
@@ -5392,8 +6413,12 @@ const TableBuilderPanel: React.FC<{
                         {canUseColumnWeight && (
                           <TextInput
                             size="xs"
-                            aria-label="Active tabularray column weight"
-                            placeholder="2 or 1.5cm"
+                            aria-label="Active table column width or weight"
+                            placeholder={
+                              activeColumnAlignment === "p"
+                                ? "3cm or 0.4\\linewidth"
+                                : "2 or 1.5cm"
+                            }
                             value={activeColumnWeight}
                             onChange={(event) =>
                               updateColumnWeight(
@@ -5433,50 +6458,40 @@ const TableBuilderPanel: React.FC<{
                         >
                           <FontAwesomeIcon icon={faItalic} />
                         </ActionIcon>
-                        <Select
+                        <NativeSelect
                           size="xs"
                           aria-label="Selected cell alignment"
-                          data={[
-                            { value: AUTO_OPTION_VALUE, label: "Cell auto" },
-                            { value: "l", label: "Left" },
-                            { value: "c", label: "Center" },
-                            { value: "r", label: "Right" },
-                          ]}
+                          data={TABLE_CELL_ALIGNMENT_OPTIONS}
                           value={activeCellStyle.alignment || AUTO_OPTION_VALUE}
-                          allowDeselect={false}
-                          onChange={(value) =>
+                          onChange={(event) => {
+                            const value = inputValue(event);
                             updateActiveCellStyle((style) => ({
                               ...style,
                               alignment:
                                 value === AUTO_OPTION_VALUE ? "" : value || "",
-                            }))
-                          }
+                            }));
+                          }}
                           w={140}
                         />
                         {request.mode === "tabularray" && (
-                          <Select
+                          <NativeSelect
                             size="xs"
                             aria-label="Selected cell vertical alignment"
-                            data={[
-                              { value: AUTO_OPTION_VALUE, label: "V auto" },
-                              { value: "t", label: "Top" },
-                              { value: "m", label: "Middle" },
-                              { value: "b", label: "Bottom" },
-                            ]}
+                            data={TABLE_CELL_VERTICAL_ALIGNMENT_OPTIONS}
                             value={
                               activeCellStyle.verticalAlignment ||
                               AUTO_OPTION_VALUE
                             }
-                            allowDeselect={false}
-                            onChange={(value) =>
+                            onChange={(event) => {
+                              const value = inputValue(event);
                               updateActiveCellStyle((style) => ({
                                 ...style,
                                 verticalAlignment:
                                   value === AUTO_OPTION_VALUE
                                     ? ""
                                     : value || "",
-                              }))
-                            }
+                              }));
+                            }}
                             w={118}
                           />
                         )}
@@ -5580,155 +6595,37 @@ const TableBuilderPanel: React.FC<{
                         minWidth: request.columns * 126,
                       }}
                     >
-                      {request.cells.flatMap((row, rowIndex) =>
-                        row.map((cell, columnIndex) => {
-                          const span =
-                            request.cellSpans[rowIndex]?.[columnIndex] ?? {
-                              rowSpan: 1,
-                              colSpan: 1,
-                              hidden: false,
-                            };
-                          if (span.hidden) return null;
-                          const selected =
-                            rowIndex >= selectionRange.minRow &&
-                            rowIndex <= selectionRange.maxRow &&
-                            columnIndex >= selectionRange.minColumn &&
-                            columnIndex <= selectionRange.maxColumn;
-                          return (
-                            <Box
-                              key={`${rowIndex}-${columnIndex}`}
-                              style={{
-                                gridColumn: `span ${span.colSpan}`,
-                                gridRow: `span ${span.rowSpan}`,
-                              }}
-                              onMouseDown={(event) =>
-                                beginCellSelection(
-                                  rowIndex,
-                                  columnIndex,
-                                  event.shiftKey,
-                                )
-                              }
-                              onMouseEnter={() =>
-                                extendCellSelection(rowIndex, columnIndex)
-                              }
-                            >
-                              <TextInput
-                                size="xs"
-                                aria-label={`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
-                                value={cell}
-                                onFocus={() =>
-                                  setActiveCell({
-                                    row: rowIndex,
-                                    column: columnIndex,
-                                  })
-                                }
-                                onChange={(event) =>
-                                  updateCell(
-                                    rowIndex,
-                                    columnIndex,
-                                    inputValue(event),
-                                  )
-                                }
-                                styles={{
-                                  input: {
-                                    height: span.rowSpan > 1 ? "100%" : undefined,
-                                    minHeight: span.rowSpan > 1 ? 36 * span.rowSpan : undefined,
-                                    borderColor:
-                                      activeCell.row === rowIndex &&
-                                      activeCell.column === columnIndex
-                                        ? "var(--mantine-color-cyan-5)"
-                                        : selected
-                                          ? "var(--mantine-color-cyan-7)"
-                                          : undefined,
-                                    backgroundColor: selected
-                                      ? "color-mix(in srgb, var(--mantine-color-cyan-9), transparent 82%)"
-                                      : request.cellStyles[rowIndex]?.[
-                                          columnIndex
-                                        ]?.backgroundColor || undefined,
-                                    color:
-                                      request.cellStyles[rowIndex]?.[columnIndex]
-                                        ?.textColor || undefined,
-                                    fontWeight:
-                                      request.cellStyles[rowIndex]?.[columnIndex]
-                                        ?.bold || rowIndex === 0
-                                        ? 700
-                                        : 400,
-                                    fontStyle: request.cellStyles[rowIndex]?.[
-                                      columnIndex
-                                    ]?.italic
-                                      ? "italic"
-                                      : undefined,
-                                    textAlign: tableCssAlign(
-                                      request.cellStyles[rowIndex]?.[columnIndex]
-                                        ?.alignment ||
-                                        request.columnAlignments[columnIndex],
-                                    ),
-                                  },
-                                }}
-                              />
-                            </Box>
-                          );
-                        }),
-                      )}
+                      {request.cells.map((row, rowIndex) => (
+                        <TableGridRow
+                          key={`row-${rowIndex}`}
+                          rowIndex={rowIndex}
+                          cells={row}
+                          styles={request.cellStyles[rowIndex]}
+                          spans={request.cellSpans[rowIndex]}
+                          columnAlignments={request.columnAlignments}
+                          activeRow={activeCell.row}
+                          activeColumn={activeCell.column}
+                          minRow={selectionRange.minRow}
+                          maxRow={selectionRange.maxRow}
+                          minColumn={selectionRange.minColumn}
+                          maxColumn={selectionRange.maxColumn}
+                          onMouseDownCell={beginCellSelection}
+                          onMouseEnterCell={extendCellSelection}
+                          onFocusCell={focusOnlyTableCell}
+                          onChangeCell={updateCell}
+                        />
+                      ))}
                     </Box>
                   </Box>
                 </Stack>
               </Paper>
 
-              <Paper withBorder p="sm" radius="md">
-                <Stack gap="xs">
-                  <Group justify="space-between" align="center">
-                    <div>
-                      <Text size="sm" fw={700}>
-                        Paste spreadsheet data
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        CSV, semicolon CSV, or tab-separated cells from
-                        LibreOffice/Excel.
-                      </Text>
-                    </div>
-                    <Badge size="xs" variant="light" color="cyan">
-                      CSV · TSV
-                    </Badge>
-                  </Group>
-                  <Textarea
-                    size="xs"
-                    aria-label="Paste CSV or spreadsheet data"
-                    placeholder={"Name\tValue\tNote\nA\t1\tFirst row"}
-                    value={tableImportText}
-                    onChange={(event) => {
-                      setTableImportText(inputValue(event));
-                      setTableImportSummary("");
-                    }}
-                    autosize
-                    minRows={3}
-                    maxRows={6}
-                    styles={{
-                      input: {
-                        fontFamily:
-                          "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                        fontSize: 12,
-                      },
-                    }}
-                  />
-                  <Group justify="space-between" gap="xs" wrap="wrap">
-                    <Text size="xs" c="dimmed">
-                      {tableImportSummary ||
-                        "Import replaces the grid and resets cell styling/spans."}
-                    </Text>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="cyan"
-                      leftSection={<FontAwesomeIcon icon={faFileImport} />}
-                      disabled={!tableImportText.trim()}
-                      onClick={importDelimitedTable}
-                    >
-                      Import grid
-                    </Button>
-                  </Group>
-                </Stack>
-              </Paper>
+              <TableImportCard
+                tableImportText={tableImportText}
+                tableImportSummary={tableImportSummary}
+                onChangeText={handleImportTextChange}
+                onImport={importDelimitedTable}
+              />
 
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
@@ -5771,7 +6668,7 @@ const TableBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.tables.generatedSnippet", {
                         defaultValue: "Generated table snippet",
                       })}
@@ -5807,16 +6704,30 @@ const TableBuilderPanel: React.FC<{
                         </Badge>
                       ))}
                     </Group>
-                    <Button
-                      size="xs"
-                      leftSection={<FontAwesomeIcon icon={faPlus} />}
-                      disabled={!output?.code.trim()}
-                      onClick={() => output?.code && onInsertCode(output.code)}
-                    >
-                      {t("packageStudio.insertAtCursor", {
-                        defaultValue: "Insert at cursor",
-                      })}
-                    </Button>
+                    <Group gap={6}>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        leftSection={<FontAwesomeIcon icon={faCopy} />}
+                        disabled={!output?.code.trim()}
+                        onClick={() =>
+                          output?.code &&
+                          void navigator.clipboard.writeText(output.code)
+                        }
+                      >
+                        {t("common.copy", { defaultValue: "Copy" })}
+                      </Button>
+                      <Button
+                        size="xs"
+                        leftSection={<FontAwesomeIcon icon={faPlus} />}
+                        disabled={!output?.code.trim()}
+                        onClick={() => output?.code && onInsertCode(output.code)}
+                      >
+                        {t("packageStudio.insertAtCursor", {
+                          defaultValue: "Insert at cursor",
+                        })}
+                      </Button>
+                    </Group>
                   </Group>
                 </Stack>
               </Paper>
@@ -5828,7 +6739,7 @@ const TableBuilderPanel: React.FC<{
   );
 };
 
-const MathBuilderPanel: React.FC<{
+const MathBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -5851,9 +6762,6 @@ const MathBuilderPanel: React.FC<{
   const [request, setRequest] = useState<MathBuilderRequest>(
     DEFAULT_MATH_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [mathImports, setMathImports] = useState<MathImportedSnippet[]>([]);
   const [selectedMathImportId, setSelectedMathImportId] = useState<
     string | null
@@ -5863,67 +6771,61 @@ const MathBuilderPanel: React.FC<{
     if (!activeFilePath || !activeFileContent) {
       setMathImports([]);
       setSelectedMathImportId(null);
-      return;
     }
-    let mounted = true;
-    void listMathImports(activeFileContent)
-      .then((imports) => {
-        if (!mounted) return;
-        setMathImports(imports);
-        const firstImport = imports[0];
-        setSelectedMathImportId(firstImport?.id ?? null);
-        setRequest((current) =>
-          firstImport
-            ? {
-                ...current,
-                ...firstImport.request,
-              }
-            : {
-                ...current,
-                importedSourceRange: null,
-              },
-        );
-      })
-      .catch((caught) => {
-        console.error("Failed to import math setup:", caught);
-        if (mounted) {
-          setMathImports([]);
-          setSelectedMathImportId(null);
-        }
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  }, [activeFileContent, activeFilePath]);
 
-  useEffect(() => {
-    let mounted = true;
-    const timeoutId = window.setTimeout(() => {
-      setLoading(true);
-      setError(null);
-      void generateMath(request)
-        .then((generated) => {
-          if (mounted) setOutput(generated);
+  useActiveDocumentImport(
+    "math",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return listMathImports(activeFileContent)
+        .then((imports) => {
+          if (!isStillCurrent()) return;
+          setMathImports(imports);
+          const firstImport = imports[0];
+          setSelectedMathImportId(firstImport?.id ?? null);
+          setRequest((current) =>
+            firstImport
+              ? {
+                  ...current,
+                  ...firstImport.request,
+                }
+              : {
+                  ...current,
+                  importedSourceRange: null,
+                },
+          );
         })
         .catch((caught) => {
-          if (!mounted) return;
-          console.error("Failed to generate math snippet:", caught);
-          setError(String(caught));
-        })
-        .finally(() => {
-          if (mounted) setLoading(false);
+          console.error("Failed to import math setup:", caught);
+          if (isStillCurrent()) {
+            setMathImports([]);
+            setSelectedMathImportId(null);
+          }
+          throw caught;
         });
-    }, 90);
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+    },
+  );
+
+  const { output, loading, error } = useDebouncedGenerate(
+    generateMath,
+    request,
+    "Failed to generate math snippet:",
+  );
 
   const updateText =
     (key: keyof MathBuilderRequest) =>
     (value: string | null) => {
       setRequest((current) => ({ ...current, [key]: value || "" }));
+    };
+
+  const updateSelect =
+    (key: keyof MathBuilderRequest) =>
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const value = inputValue(event);
+      setRequest((current) => ({ ...current, [key]: value }));
     };
 
   const canReplaceImportedSnippet = Boolean(
@@ -6028,7 +6930,7 @@ const MathBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="teal">
                 <FontAwesomeIcon icon={faSquareRootAlt} />
               </ThemeIcon>
-              <Text fw={700}>AMS Math Tools</Text>
+              <Text fw={600}>AMS Math Tools</Text>
               {loading && <Loader size="xs" />}
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
@@ -6089,7 +6991,7 @@ const MathBuilderPanel: React.FC<{
             variant="light"
             icon={<FontAwesomeIcon icon={faExclamationTriangle} />}
           >
-            <Text size="sm" fw={700}>
+            <Text size="sm" fw={600}>
               {warning.code}
             </Text>
             <Text size="xs">{warning.message}</Text>
@@ -6114,7 +7016,7 @@ const MathBuilderPanel: React.FC<{
                 <Stack gap="sm">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         Builder controls
                       </Text>
                       <Text size="xs" c="dimmed">
@@ -6126,13 +7028,12 @@ const MathBuilderPanel: React.FC<{
                       {request.mode}
                     </Badge>
                   </Group>
-                  <Select
+                  <NativeSelect
                     size="xs"
                     label="Builder mode"
                     data={MATH_MODES}
                     value={request.mode}
-                    allowDeselect={false}
-                    onChange={updateText("mode")}
+                    onChange={updateSelect("mode")}
                   />
 
                   {request.mode === "environment" && (
@@ -6189,13 +7090,12 @@ const MathBuilderPanel: React.FC<{
                   {request.mode === "matrix" && (
                     <Stack gap="sm">
                       <SimpleGrid cols={{ base: 1, md: 4 }} spacing="xs">
-                        <Select
+                        <NativeSelect
                           size="xs"
                           label="Matrix"
                           data={MATH_MATRIX_TYPES}
                           value={request.matrixType}
-                          allowDeselect={false}
-                          onChange={updateText("matrixType")}
+                          onChange={updateSelect("matrixType")}
                         />
                         <NumberInput
                           size="xs"
@@ -6230,7 +7130,7 @@ const MathBuilderPanel: React.FC<{
                         />
                       </SimpleGrid>
                       {request.matrixStarred && (
-                        <Select
+                        <NativeSelect
                           size="xs"
                           label="Column alignment"
                           data={[
@@ -6239,8 +7139,7 @@ const MathBuilderPanel: React.FC<{
                             { value: "r", label: "Right" },
                           ]}
                           value={request.matrixAlignment}
-                          allowDeselect={false}
-                          onChange={updateText("matrixAlignment")}
+                          onChange={updateSelect("matrixAlignment")}
                         />
                       )}
                       <Box
@@ -6273,13 +7172,12 @@ const MathBuilderPanel: React.FC<{
 
                   {request.mode === "tool" && (
                     <Stack gap="sm">
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Mathtools snippet"
                         data={MATHTOOLS_TOOL_TYPES}
                         value={request.toolType}
-                        allowDeselect={false}
-                        onChange={updateText("toolType")}
+                        onChange={updateSelect("toolType")}
                       />
                       {request.toolType === "arrow" && (
                         <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xs">
@@ -6318,13 +7216,12 @@ const MathBuilderPanel: React.FC<{
                       )}
                       {request.toolType === "bracket" && (
                         <Stack gap="xs">
-                          <Select
+                          <NativeSelect
                             size="xs"
                             label="Bracket"
                             data={MATHTOOLS_BRACKETS}
                             value={request.bracketType}
-                            allowDeselect={false}
-                            onChange={updateText("bracketType")}
+                            onChange={updateSelect("bracketType")}
                           />
                           <TextInput
                             size="xs"
@@ -6365,7 +7262,7 @@ const MathBuilderPanel: React.FC<{
                       )}
                       {request.toolType === "split_fraction" && (
                         <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xs">
-                          <Select
+                          <NativeSelect
                             size="xs"
                             label="Type"
                             data={[
@@ -6373,8 +7270,7 @@ const MathBuilderPanel: React.FC<{
                               { value: "splitdfrac", label: "\\splitdfrac" },
                             ]}
                             value={request.splitFractionType}
-                            allowDeselect={false}
-                            onChange={updateText("splitFractionType")}
+                            onChange={updateSelect("splitFractionType")}
                           />
                           <TextInput
                             size="xs"
@@ -6479,13 +7375,12 @@ const MathBuilderPanel: React.FC<{
 
                   {request.mode === "tag" && (
                     <Stack gap="sm">
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Tag action"
                         data={MATHTOOLS_TAG_ACTIONS}
                         value={request.tagAction}
-                        allowDeselect={false}
-                        onChange={updateText("tagAction")}
+                        onChange={updateSelect("tagAction")}
                       />
                       {(request.tagAction === "newtagform" ||
                         request.tagAction === "usetagform") && (
@@ -6566,13 +7461,12 @@ const MathBuilderPanel: React.FC<{
 
                   {request.mode === "delimited" && (
                     <Stack gap="sm">
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Delimiter"
                         data={MATH_DELIMITER_TYPES}
                         value={request.delimiterMathType}
-                        allowDeselect={false}
-                        onChange={updateText("delimiterMathType")}
+                        onChange={updateSelect("delimiterMathType")}
                       />
                       <Textarea
                         size="xs"
@@ -6606,7 +7500,7 @@ const MathBuilderPanel: React.FC<{
                 <Paper withBorder p="sm" radius="md">
                   <Stack gap="xs">
                     <Group justify="space-between">
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         Detected math snippets
                       </Text>
                       <Badge size="xs" variant="light" color="blue">
@@ -6653,7 +7547,7 @@ const MathBuilderPanel: React.FC<{
                                     <Badge size="xs" variant="dot" color="teal">
                                       {snippet.kind}
                                     </Badge>
-                                    <Text size="xs" fw={700} truncate>
+                                    <Text size="xs" fw={600} truncate>
                                       {snippet.label}
                                     </Text>
                                   </Group>
@@ -6683,7 +7577,7 @@ const MathBuilderPanel: React.FC<{
                 <Paper withBorder p="sm" radius="md">
                   <Stack gap={4}>
                     <Group justify="space-between">
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         Detected math snippets
                       </Text>
                       <Badge size="xs" variant="light" color="gray">
@@ -6706,7 +7600,7 @@ const MathBuilderPanel: React.FC<{
                 <Stack gap="xs">
                   <Group justify="space-between">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         Source & actions
                       </Text>
                       <Text size="xs" c="dimmed">
@@ -6791,17 +7685,38 @@ const MathBuilderPanel: React.FC<{
 const MathLatexPreview: React.FC<{
   request: MathBuilderRequest;
   generatedCode: string;
-}> = ({ request, generatedCode }) => {
+}> = React.memo(({ request, generatedCode }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const nearViewport = useNearViewportOnce(containerRef);
+  const [katexInstance, setKatexInstance] = useState<KatexModule | null>(
+    () => loadedKatex,
+  );
+
+  useEffect(() => {
+    if (katexInstance || !nearViewport) return;
+    let mounted = true;
+    void loadKatex()
+      .then((mod) => {
+        if (mounted) setKatexInstance(() => mod);
+      })
+      .catch((caught) => {
+        console.warn("Failed to load KaTeX preview renderer:", caught);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [katexInstance, nearViewport]);
+
   const preview = useMemo(
-    () => renderMathPreview(request, generatedCode),
-    [request, generatedCode],
+    () => renderMathPreview(request, generatedCode, katexInstance),
+    [request, generatedCode, katexInstance],
   );
 
   return (
-    <Paper withBorder p="sm" radius="md">
+    <Paper ref={containerRef} withBorder p="sm" radius="md">
       <Stack gap="xs">
         <Group justify="space-between">
-          <Text size="sm" fw={700}>
+          <Text size="sm" fw={600}>
             Live math preview
           </Text>
           <Group gap={6}>
@@ -6815,17 +7730,20 @@ const MathLatexPreview: React.FC<{
             </Badge>
           </Group>
         </Group>
-        {preview.html ? (
+        {!katexInstance ? (
+          <Group justify="center" style={{ minHeight: 96 }}>
+            <Loader size="xs" />
+          </Group>
+        ) : preview.html ? (
           <Box
             style={{
-              minHeight: 92,
+              minHeight: 96,
               maxHeight: 220,
               overflow: "auto",
               border: "1px solid var(--mantine-color-dark-4)",
               borderRadius: 8,
-              padding: "18px 14px",
-              background:
-                "linear-gradient(135deg, rgba(34, 139, 230, 0.08), rgba(132, 94, 247, 0.07))",
+              padding: "16px 12px",
+              background: "var(--app-panel-bg)",
             }}
           >
             <Box
@@ -6838,7 +7756,7 @@ const MathLatexPreview: React.FC<{
           </Box>
         ) : (
           <Alert color="yellow" variant="light">
-            <Text size="xs" fw={700}>
+            <Text size="xs" fw={600}>
               Preview unavailable
             </Text>
             <Text size="xs">
@@ -6862,7 +7780,7 @@ const MathLatexPreview: React.FC<{
       </Stack>
     </Paper>
   );
-};
+});
 
 type MathPreviewRender = {
   html: string;
@@ -6873,11 +7791,19 @@ type MathPreviewRender = {
 function renderMathPreview(
   request: MathBuilderRequest,
   generatedCode: string,
+  katex: KatexModule | null,
 ): MathPreviewRender {
   const preview = buildMathPreviewExpression(request, generatedCode);
   const katexPreview = normalizeMathPreviewForKatex(preview.expression);
   if (!katexPreview.expression.trim()) {
     return { html: "", source: "", note: "empty" };
+  }
+  if (!katex) {
+    return {
+      html: "",
+      source: preview.expression,
+      note: preview.note || katexPreview.note,
+    };
   }
 
   try {
@@ -7034,25 +7960,26 @@ function buildMathtoolsPreviewExpression(request: MathBuilderRequest): {
   return { expression: "x = y" };
 }
 
+const MATH_PREVIEW_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\\splitd?frac\s*\{([^{}]*)}\s*\{([^{}]*)}/g, "\\frac{\\substack{$1}}{\\substack{$2}}"],
+  [/\\xhookleftarrow/g, "\\xleftarrow"],
+  [/\\xhookrightarrow/g, "\\xrightarrow"],
+  [/\\xleftharpoondown/g, "\\xleftarrow"],
+  [/\\xleftharpoonup/g, "\\xleftarrow"],
+  [/\\xleftrightharpoons/g, "\\xleftrightarrow"],
+  [/\\xrightharpoondown/g, "\\xrightarrow"],
+  [/\\xrightharpoonup/g, "\\xrightarrow"],
+  [/\\xrightleftharpoons/g, "\\xleftrightarrow"],
+  [/\\xlongequal/g, "\\xrightarrow"],
+];
+
 function normalizeMathPreviewForKatex(expression: string): {
   expression: string;
   note?: string;
 } {
   let normalized = expression;
-  const replacements: Array<[RegExp, string]> = [
-    [/\\splitd?frac\s*\{([^{}]*)}\s*\{([^{}]*)}/g, "\\frac{\\substack{$1}}{\\substack{$2}}"],
-    [/\\xhookleftarrow/g, "\\xleftarrow"],
-    [/\\xhookrightarrow/g, "\\xrightarrow"],
-    [/\\xleftharpoondown/g, "\\xleftarrow"],
-    [/\\xleftharpoonup/g, "\\xleftarrow"],
-    [/\\xleftrightharpoons/g, "\\xleftrightarrow"],
-    [/\\xrightharpoondown/g, "\\xrightarrow"],
-    [/\\xrightharpoonup/g, "\\xrightarrow"],
-    [/\\xrightleftharpoons/g, "\\xleftrightarrow"],
-    [/\\xlongequal/g, "\\xrightarrow"],
-  ];
 
-  for (const [pattern, replacement] of replacements) {
+  for (const [pattern, replacement] of MATH_PREVIEW_REPLACEMENTS) {
     normalized = normalized.replace(pattern, replacement);
   }
 
@@ -7088,11 +8015,14 @@ function buildMathTagPreviewExpression(request: MathBuilderRequest): {
   };
 }
 
+const MATH_BEGIN_REGEX = /\\begin\{[^}]+}\s*(?:\[[^\]]+])?/;
+const MATH_END_REGEX = /\\end\{[^}]+}/;
+
 function extractGeneratedMathBody(generatedCode: string): string {
-  const beginMatch = generatedCode.match(/\\begin\{[^}]+}\s*(?:\[[^\]]+])?/);
+  const beginMatch = generatedCode.match(MATH_BEGIN_REGEX);
   if (!beginMatch || beginMatch.index === undefined) return generatedCode;
   const bodyStart = beginMatch.index + beginMatch[0].length;
-  const endMatch = generatedCode.slice(bodyStart).match(/\\end\{[^}]+}/);
+  const endMatch = generatedCode.slice(bodyStart).match(MATH_END_REGEX);
   if (!endMatch || endMatch.index === undefined) {
     return generatedCode.slice(bodyStart);
   }
@@ -7107,7 +8037,7 @@ function stripMathPreviewLabels(value: string): string {
     .trim();
 }
 
-const SiunitxBuilderPanel: React.FC<{
+const SiunitxBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -7124,53 +8054,33 @@ const SiunitxBuilderPanel: React.FC<{
   const [request, setRequest] = useState<SiunitxBuilderRequest>(
     DEFAULT_SIUNITX_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) return;
-    let mounted = true;
-    void importSiunitx(activeFileContent)
-      .then((imported) => {
-        if (!mounted) return;
-        setRequest((current) => ({
-          ...current,
-          ...imported,
-        }));
-      })
-      .catch((caught) => {
-        console.error("Failed to import siunitx setup:", caught);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  useActiveDocumentImport(
+    "siunitx",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importSiunitx(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent()) return;
+          setRequest((current) => ({
+            ...current,
+            ...imported,
+          }));
+        })
+        .catch((caught) => {
+          console.error("Failed to import siunitx setup:", caught);
+          throw caught;
+        });
+    },
+  );
 
-  useEffect(() => {
-    let mounted = true;
-
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateSiunitx(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate siunitx snippet:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const { output, loading, error } = useDebouncedGenerate(
+    generateSiunitx,
+    request,
+    "Failed to generate siunitx snippet:",
+  );
 
   const updateText =
     (key: keyof Pick<
@@ -7186,8 +8096,9 @@ const SiunitxBuilderPanel: React.FC<{
       | "interUnitProduct"
       | "rangePhrase"
     >) =>
-    (value: string | null) => {
-      setRequest((current) => ({ ...current, [key]: value || "" }));
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const value = inputValue(event);
+      setRequest((current) => ({ ...current, [key]: value }));
     };
 
   const updateUnit = (
@@ -7239,7 +8150,7 @@ const SiunitxBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="teal">
                 <FontAwesomeIcon icon={faSquareRootAlt} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.siunitx.title", {
                   defaultValue: "Siunitx Units",
                 })}
@@ -7306,7 +8217,7 @@ const SiunitxBuilderPanel: React.FC<{
             variant="light"
             icon={<FontAwesomeIcon icon={faExclamationTriangle} />}
           >
-            <Text size="sm" fw={700}>
+            <Text size="sm" fw={600}>
               {warning.code}
             </Text>
             <Text size="xs">{warning.message}</Text>
@@ -7331,7 +8242,7 @@ const SiunitxBuilderPanel: React.FC<{
                 <Stack gap="sm">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         Builder controls
                       </Text>
                       <Text size="xs" c="dimmed">
@@ -7343,12 +8254,11 @@ const SiunitxBuilderPanel: React.FC<{
                       {siunitxTarget}
                     </Badge>
                   </Group>
-                  <Select
+                  <NativeSelect
                     size="xs"
                     label="Snippet type"
                     data={SIUNITX_SNIPPET_MODES}
                     value={request.snippetMode}
-                    allowDeselect={false}
                     onChange={updateText("snippetMode")}
                   />
 
@@ -7365,7 +8275,7 @@ const SiunitxBuilderPanel: React.FC<{
                           }))
                         }
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Exponent"
                         data={[
@@ -7375,10 +8285,9 @@ const SiunitxBuilderPanel: React.FC<{
                           { value: "fixed", label: "Fixed" },
                         ]}
                         value={request.exponentMode}
-                        allowDeselect={false}
                         onChange={updateText("exponentMode")}
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Round"
                         data={[
@@ -7388,7 +8297,6 @@ const SiunitxBuilderPanel: React.FC<{
                           { value: "uncertainty", label: "Uncertainty" },
                         ]}
                         value={request.roundMode}
-                        allowDeselect={false}
                         onChange={updateText("roundMode")}
                       />
                     </SimpleGrid>
@@ -7457,23 +8365,21 @@ const SiunitxBuilderPanel: React.FC<{
 
                   {isSetup && (
                     <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xs">
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Per mode"
                         data={["power", "fraction", "symbol"]}
                         value={request.perMode}
-                        allowDeselect={false}
                         onChange={updateText("perMode")}
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Inter-unit product"
                         data={["thin", "tight", "cdot"]}
                         value={request.interUnitProduct}
-                        allowDeselect={false}
                         onChange={updateText("interUnitProduct")}
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label="Range phrase"
                         data={[
@@ -7481,7 +8387,6 @@ const SiunitxBuilderPanel: React.FC<{
                           { value: "--", label: "--" },
                         ]}
                         value={request.rangePhrase}
-                        allowDeselect={false}
                         onChange={updateText("rangePhrase")}
                       />
                     </SimpleGrid>
@@ -7493,17 +8398,22 @@ const SiunitxBuilderPanel: React.FC<{
                 <Paper withBorder p="sm" radius="md">
                   <Stack gap="sm">
                     <Group justify="space-between">
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         Unit builder
                       </Text>
-                      <Select
+                      <NativeSelect
                         size="xs"
-                        placeholder="Preset"
-                        data={SIUNITX_PRESETS.map(({ value, label }) => ({
-                          value,
-                          label,
-                        }))}
-                        onChange={(value) => {
+                        data={[
+                          { value: "", label: "Preset" },
+                          ...SIUNITX_PRESETS.map(({ value, label }) => ({
+                            value,
+                            label,
+                          })),
+                        ]}
+                        value=""
+                        onChange={(event) => {
+                          const value = inputValue(event);
+                          if (!value) return;
                           const preset = SIUNITX_PRESETS.find(
                             (item) => item.value === value,
                           );
@@ -7541,13 +8451,13 @@ const SiunitxBuilderPanel: React.FC<{
                           }
                           style={{ flex: 1 }}
                         />
-                        <Select
+                        <NativeSelect
                           size="xs"
                           label={index === 0 ? "Power" : undefined}
                           data={SIUNITX_POWERS}
                           value={unit.power}
-                          onChange={(value) =>
-                            updateUnit(index, { power: value || "" })
+                          onChange={(event) =>
+                            updateUnit(index, { power: inputValue(event) })
                           }
                           w={86}
                         />
@@ -7589,7 +8499,7 @@ const SiunitxBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       Generated siunitx code
                     </Text>
                     <Badge size="xs" variant="light" color="teal">
@@ -7645,7 +8555,7 @@ const SiunitxBuilderPanel: React.FC<{
 const SiunitxLivePreview: React.FC<{
   request: SiunitxBuilderRequest;
   output: BuilderOutput | null;
-}> = ({ request, output }) => {
+}> = React.memo(({ request, output }) => {
   const isSetup = request.snippetMode === "setup";
   const unitPreview = siunitxUnitPreview(request.units);
   const listValues = request.listContent
@@ -7691,7 +8601,7 @@ const SiunitxLivePreview: React.FC<{
     <Paper withBorder p="sm" radius="md">
       <Stack gap="xs">
         <Group justify="space-between">
-          <Text size="sm" fw={700}>
+          <Text size="sm" fw={600}>
             Live siunitx preview
           </Text>
           <Badge size="xs" variant="light" color="teal">
@@ -7700,10 +8610,10 @@ const SiunitxLivePreview: React.FC<{
         </Group>
         <Paper p="sm" radius="sm" bg="var(--mantine-color-dark-6)">
           <Stack gap={4}>
-            <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+            <Text size="xs" c="dimmed" fw={500}>
               {previewTitle}
             </Text>
-            <Text size="lg" fw={700}>
+            <Text size="lg" fw={600}>
               {previewValue}
             </Text>
             {!isSetup && request.snippetMode !== "num" && (
@@ -7743,12 +8653,22 @@ const SiunitxLivePreview: React.FC<{
       </Stack>
     </Paper>
   );
-};
+});
+
+const SIUNITX_PREFIX_LABEL_MAP = new Map(
+  SIUNITX_PREFIXES.map((item) => [
+    item.value,
+    item.label.split("·")[0].trim(),
+  ]),
+);
+const SIUNITX_UNIT_LABEL_MAP = new Map(
+  SIUNITX_UNITS.map((item) => [item.value, item.label.split("·")[0].trim()]),
+);
 
 const siunitxUnitPreview = (units: SiunitxUnitComponent[]) => {
   const parts = units.map((unit, index) => {
-    const prefix = siunitxLabelPart(SIUNITX_PREFIXES, unit.prefix);
-    const unitLabel = siunitxLabelPart(SIUNITX_UNITS, unit.unit);
+    const prefix = SIUNITX_PREFIX_LABEL_MAP.get(unit.prefix) || unit.prefix;
+    const unitLabel = SIUNITX_UNIT_LABEL_MAP.get(unit.unit) || unit.unit;
     const power = siunitxPowerLabel(unit.power);
     const separator = unit.per ? "/" : index === 0 ? "" : " · ";
     const prefixLabel = prefix && prefix !== "none" ? `${prefix} ` : "";
@@ -7757,16 +8677,13 @@ const siunitxUnitPreview = (units: SiunitxUnitComponent[]) => {
   return parts.join("") || "unit";
 };
 
-const siunitxLabelPart = (
-  data: Array<{ value: string; label: string }>,
-  value: string,
-) => data.find((item) => item.value === value)?.label.split("·")[0].trim() || value;
+const SIUNITX_POWER_REGEX = /^\^\{(.+)\}$/;
 
 const siunitxPowerLabel = (power: string) => {
   if (!power) return "";
   if (power === "\\squared") return "²";
   if (power === "\\cubed") return "³";
-  const match = power.match(/^\^\{(.+)\}$/);
+  const match = power.match(SIUNITX_POWER_REGEX);
   return match ? toSuperscript(match[1]) : power;
 };
 
@@ -7784,13 +8701,80 @@ const toSuperscript = (value: string) =>
     .replace(/8/g, "⁸")
     .replace(/9/g, "⁹");
 
-const TablePreview: React.FC<{ request: TableBuilderRequest }> = ({
+/**
+ * A memo boundary per preview row. Cell edits rebuild only the edited row's
+ * arrays, so untouched preview rows bail out instead of re-creating every
+ * cell's elements on each keystroke. Renders a fragment so the cells stay
+ * direct children of the CSS grid.
+ */
+const TablePreviewRow: React.FC<{
+  rowIndex: number;
+  cells: readonly string[];
+  styles?: readonly TableCellStyle[];
+  spans?: readonly TableCellSpan[];
+  columnAlignments: readonly string[];
+  hlines: boolean;
+  vlines: boolean;
+}> = React.memo(
+  ({ rowIndex, cells, styles, spans, columnAlignments, hlines, vlines }) => (
+    <>
+      {cells.map((cell, columnIndex) => {
+        const span = spans?.[columnIndex] ?? {
+          rowSpan: 1,
+          colSpan: 1,
+          hidden: false,
+        };
+        if (span.hidden) return null;
+        const style = styles?.[columnIndex];
+        const align = tableCssAlign(
+          style?.alignment || columnAlignments[columnIndex],
+        );
+        return (
+          <Box
+            key={`preview-${rowIndex}-${columnIndex}`}
+            p={6}
+            style={{
+              gridColumn: `span ${span.colSpan}`,
+              gridRow: `span ${span.rowSpan}`,
+              borderBottom: hlines
+                ? "1px solid var(--app-border-color)"
+                : undefined,
+              borderRight: vlines
+                ? "1px solid var(--app-border-color)"
+                : undefined,
+              fontWeight: style?.bold || rowIndex === 0 ? 700 : 400,
+              fontStyle: style?.italic ? "italic" : undefined,
+              backgroundColor: style?.backgroundColor || undefined,
+              color: style?.textColor || undefined,
+              textAlign: align,
+              minHeight: 32 * span.rowSpan,
+              display: "flex",
+              alignItems: tableCssVerticalAlign(style?.verticalAlignment),
+              justifyContent:
+                align === "right"
+                  ? "flex-end"
+                  : align === "center"
+                    ? "center"
+                    : "flex-start",
+            }}
+          >
+            <Text size="xs" truncate>
+              {cell || "—"}
+            </Text>
+          </Box>
+        );
+      })}
+    </>
+  ),
+);
+
+const TablePreview: React.FC<{ request: TableBuilderRequest }> = React.memo(({
   request,
 }) => (
   <Paper withBorder p="sm" radius="md">
     <Stack gap="xs">
       <Group justify="space-between">
-        <Text size="sm" fw={700}>
+        <Text size="sm" fw={600}>
           Table sketch
         </Text>
         <Badge size="xs" variant="light" color="cyan">
@@ -7809,73 +8793,18 @@ const TablePreview: React.FC<{ request: TableBuilderRequest }> = ({
             minWidth: request.columns * 76,
           }}
         >
-          {request.cells.flatMap((row, rowIndex) =>
-            row.map((cell, columnIndex) => {
-              const span = request.cellSpans[rowIndex]?.[columnIndex] ?? {
-                rowSpan: 1,
-                colSpan: 1,
-                hidden: false,
-              };
-              if (span.hidden) return null;
-              return (
-                <Box
-                  key={`preview-${rowIndex}-${columnIndex}`}
-                  p={6}
-                  style={{
-                    gridColumn: `span ${span.colSpan}`,
-                    gridRow: `span ${span.rowSpan}`,
-                    borderBottom: request.hlines
-                      ? "1px solid var(--app-border-color)"
-                      : undefined,
-                    borderRight: request.vlines
-                      ? "1px solid var(--app-border-color)"
-                      : undefined,
-                    fontWeight:
-                      request.cellStyles[rowIndex]?.[columnIndex]?.bold ||
-                      rowIndex === 0
-                        ? 700
-                        : 400,
-                    fontStyle: request.cellStyles[rowIndex]?.[columnIndex]?.italic
-                      ? "italic"
-                      : undefined,
-                    backgroundColor:
-                      request.cellStyles[rowIndex]?.[columnIndex]
-                        ?.backgroundColor || undefined,
-                    color:
-                      request.cellStyles[rowIndex]?.[columnIndex]?.textColor ||
-                      undefined,
-                    textAlign: tableCssAlign(
-                      request.cellStyles[rowIndex]?.[columnIndex]?.alignment ||
-                        request.columnAlignments[columnIndex],
-                    ),
-                    minHeight: 32 * span.rowSpan,
-                    display: "flex",
-                    alignItems: tableCssVerticalAlign(
-                      request.cellStyles[rowIndex]?.[columnIndex]
-                        ?.verticalAlignment,
-                    ),
-                    justifyContent:
-                      tableCssAlign(
-                        request.cellStyles[rowIndex]?.[columnIndex]?.alignment ||
-                          request.columnAlignments[columnIndex],
-                      ) === "right"
-                        ? "flex-end"
-                        : tableCssAlign(
-                              request.cellStyles[rowIndex]?.[columnIndex]
-                                ?.alignment ||
-                                request.columnAlignments[columnIndex],
-                            ) === "center"
-                          ? "center"
-                          : "flex-start",
-                  }}
-                >
-                  <Text size="xs" truncate>
-                    {cell || "—"}
-                  </Text>
-                </Box>
-              );
-            }),
-          )}
+          {request.cells.map((row, rowIndex) => (
+            <TablePreviewRow
+              key={`preview-row-${rowIndex}`}
+              rowIndex={rowIndex}
+              cells={row}
+              styles={request.cellStyles[rowIndex]}
+              spans={request.cellSpans[rowIndex]}
+              columnAlignments={request.columnAlignments}
+              hlines={request.hlines}
+              vlines={request.vlines}
+            />
+          ))}
         </Box>
       </Box>
       {(request.caption || request.label) && (
@@ -7886,15 +8815,15 @@ const TablePreview: React.FC<{ request: TableBuilderRequest }> = ({
       )}
     </Stack>
   </Paper>
-);
+));
 
-const GraphicxPreview: React.FC<{ request: GraphicxBuilderRequest }> = ({
+const GraphicxPreview: React.FC<{ request: GraphicxBuilderRequest }> = React.memo(({
   request,
 }) => (
   <Paper withBorder p="sm" radius="md">
     <Stack gap="xs">
       <Group justify="space-between">
-        <Text size="sm" fw={700}>
+        <Text size="sm" fw={600}>
           Figure sketch
         </Text>
         <Badge size="xs" variant="light" color="orange">
@@ -7918,13 +8847,13 @@ const GraphicxPreview: React.FC<{ request: GraphicxBuilderRequest }> = ({
             height: request.height ? 130 : 115,
             borderRadius: 8,
             border: "1px dashed var(--mantine-color-orange-4)",
-            background:
-              "linear-gradient(135deg, rgba(253,126,20,0.22), rgba(34,139,230,0.12))",
+            background: "var(--mantine-color-dark-6)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             transform: request.angle ? `rotate(${request.angle}deg)` : undefined,
-            transition: "width 120ms ease, height 120ms ease, transform 120ms ease",
+            transition:
+              "width 120ms cubic-bezier(0.22, 1, 0.36, 1), height 120ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1)",
           }}
         >
           <Stack gap={2} align="center">
@@ -7942,11 +8871,11 @@ const GraphicxPreview: React.FC<{ request: GraphicxBuilderRequest }> = ({
       )}
     </Stack>
   </Paper>
-);
+));
 
 type ListingsColorKey = keyof CodeHighlightingBuilderRequest["lstColors"];
 
-const CodeHighlightingBuilderPanel: React.FC<{
+const CodeHighlightingBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -7963,41 +8892,46 @@ const CodeHighlightingBuilderPanel: React.FC<{
   const [request, setRequest] = useState<CodeHighlightingBuilderRequest>(
     DEFAULT_CODE_HIGHLIGHTING_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [snippetSource, setSnippetSource] = useState(CODE_SNIPPET_SAMPLE);
   const [snippetOutput, setSnippetOutput] = useState("");
-  const [snippetLoading, setSnippetLoading] = useState(false);
+  const [snippetLoading, setSnippetLoading] = useState(true);
   const [snippetError, setSnippetError] = useState<string | null>(null);
+  const hasGeneratedSnippetRef = useRef(false);
   const { options: codeOptions } = useBuilderOptions("code-highlighting");
+  const codeOptionByKey = useMemo(
+    () =>
+      new Map(
+        codeOptions.map((item) => [`${item.packageId}:${item.option}`, item]),
+      ),
+    [codeOptions],
+  );
   const codeOption = (option: string) =>
-    codeOptions.find(
-      (item) => item.packageId === request.engine && item.option === option,
-    );
+    codeOptionByKey.get(`${request.engine}:${option}`);
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) return;
-    let mounted = true;
-    void importCodeHighlighting(activeFileContent)
-      .then((imported) => {
-        if (!mounted || imported.engine === "none") return;
-        setRequest((current) => ({
-          ...current,
-          ...imported,
-          language: ensureSupportedCodeLanguage(
-            imported.engine,
-            imported.language || current.language,
-          ),
-        }));
-      })
-      .catch((caught) => {
-        console.error("Failed to import code highlighting setup:", caught);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  useActiveDocumentImport(
+    "code-highlighting",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importCodeHighlighting(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent() || imported.engine === "none") return;
+          setRequest((current) => ({
+            ...current,
+            ...imported,
+            language: ensureSupportedCodeLanguage(
+              imported.engine,
+              imported.language || current.language,
+            ),
+          }));
+        })
+        .catch((caught) => {
+          console.error("Failed to import code highlighting setup:", caught);
+          throw caught;
+        });
+    },
+  );
 
   useEffect(() => {
     if (!activeFilePath || !analysis || activeFileContent) return;
@@ -8016,39 +8950,22 @@ const CodeHighlightingBuilderPanel: React.FC<{
         ? current
         : { ...current, engine: installedEngine },
     );
-  }, [activeFilePath, analysis]);
+  }, [activeFilePath, activeFileContent, analysis]);
 
-  useEffect(() => {
-    let mounted = true;
-
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateCodeHighlighting(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate code highlighting setup:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const { output, loading, error } = useDebouncedGenerate(
+    generateCodeHighlighting,
+    request,
+    "Failed to generate code highlighting setup:",
+  );
 
   useEffect(() => {
     let mounted = true;
 
     const buildSnippet = async () => {
-      setSnippetLoading(true);
+      if (hasGeneratedSnippetRef.current) {
+        setSnippetLoading(true);
+      }
+      hasGeneratedSnippetRef.current = true;
       setSnippetError(null);
       try {
         const generated = await generateCodeHighlightingSnippet(
@@ -8064,6 +8981,13 @@ const CodeHighlightingBuilderPanel: React.FC<{
         if (mounted) setSnippetLoading(false);
       }
     };
+
+    if (!hasGeneratedSnippetRef.current) {
+      void buildSnippet();
+      return () => {
+        mounted = false;
+      };
+    }
 
     const timeoutId = window.setTimeout(() => void buildSnippet(), 90);
 
@@ -8105,7 +9029,7 @@ const CodeHighlightingBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="violet">
                 <FontAwesomeIcon icon={faCode} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.codeHighlighting.title", {
                   defaultValue: "Code highlighting builder",
                 })}
@@ -8144,7 +9068,7 @@ const CodeHighlightingBuilderPanel: React.FC<{
             variant="light"
             icon={<FontAwesomeIcon icon={faExclamationTriangle} />}
           >
-            <Text size="sm" fw={700}>
+            <Text size="sm" fw={600}>
               {warning.code}
             </Text>
             <Text size="xs">{warning.message}</Text>
@@ -8164,12 +9088,31 @@ const CodeHighlightingBuilderPanel: React.FC<{
           onApply={onApplyBuilderConfiguration}
         />
 
+        <BuilderPresetPanel
+          builderId="code-highlighting"
+          builderName="Code Highlighting"
+          currentRequest={request}
+          defaultRequest={DEFAULT_CODE_HIGHLIGHTING_REQUEST}
+          requiredPackages={requiredPackagesFromOutput(output, [
+            request.engine === "minted" ? "minted" : "listings",
+          ])}
+          onLoadPreset={(presetRequest) =>
+            setRequest({
+              ...presetRequest,
+              language: ensureSupportedCodeLanguage(
+                presetRequest.engine,
+                presetRequest.language,
+              ),
+            })
+          }
+        />
+
         <Group align="stretch" gap="md" style={{ minHeight: 0 }}>
           <Box style={{ flex: 1.1, minWidth: 360 }}>
             <Stack gap="md">
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
-                  <Select
+                  <NativeSelect
                     size="xs"
                     label={t("packageStudio.codeHighlighting.engine", {
                       defaultValue: "Highlighting engine",
@@ -8183,7 +9126,8 @@ const CodeHighlightingBuilderPanel: React.FC<{
                       { value: "minted", label: "Minted" },
                     ]}
                     value={request.engine}
-                    onChange={(value) =>
+                    onChange={(event) => {
+                      const value = inputValue(event);
                       setRequest((current) => {
                         const engine = value || "listings";
                         return {
@@ -8194,8 +9138,8 @@ const CodeHighlightingBuilderPanel: React.FC<{
                             current.language,
                           ),
                         };
-                      })
-                    }
+                      });
+                    }}
                   />
 
                   {request.engine !== "none" && (
@@ -8278,7 +9222,7 @@ const CodeHighlightingBuilderPanel: React.FC<{
               {request.engine === "listings" && (
                 <Paper withBorder p="sm" radius="md">
                   <Stack gap="sm">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.codeHighlighting.listingsColors", {
                         defaultValue: "Listings colors",
                       })}
@@ -8373,7 +9317,7 @@ const CodeHighlightingBuilderPanel: React.FC<{
                   <Stack gap="xs">
                     <Group justify="space-between" gap="xs">
                       <Box>
-                        <Text size="sm" fw={700}>
+                        <Text size="sm" fw={600}>
                           {t("packageStudio.codeHighlighting.snippetBuilder", {
                             defaultValue: "Body snippet builder",
                           })}
@@ -8466,7 +9410,7 @@ const CodeHighlightingBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.generatedCode", {
                         defaultValue: "Generated code",
                       })}
@@ -8528,7 +9472,7 @@ const CodeHighlightingBuilderPanel: React.FC<{
 
 const CodeHighlightingPreview: React.FC<{
   request: CodeHighlightingBuilderRequest;
-}> = ({ request }) => {
+}> = React.memo(({ request }) => {
   const colors = request.lstColors;
   const isMinted = request.engine === "minted";
 
@@ -8536,7 +9480,7 @@ const CodeHighlightingPreview: React.FC<{
     <Paper withBorder p="sm" radius="md">
       <Stack gap="xs">
         <Group justify="space-between">
-          <Text size="sm" fw={700}>
+          <Text size="sm" fw={600}>
             Live style sketch
           </Text>
           <Badge size="xs" variant="light" color={isMinted ? "orange" : "gray"}>
@@ -8604,7 +9548,7 @@ const CodeHighlightingPreview: React.FC<{
       </Stack>
     </Paper>
   );
-};
+});
 
 type FancyhdrTextKey =
   | "headerOddLeft"
@@ -8891,7 +9835,7 @@ const useBuilderOptions = (builderId: string) => {
 const OptionControlLabel: React.FC<{
   label: React.ReactNode;
   descriptor?: BuilderPackageOptionDescriptor;
-}> = ({ label, descriptor }) => (
+}> = React.memo(({ label, descriptor }) => (
   <Group gap={4} wrap="nowrap">
     <Text span size="xs">
       {label}
@@ -8901,8 +9845,8 @@ const OptionControlLabel: React.FC<{
         multiline
         w={300}
         label={
-          <Stack gap={3}>
-            <Text size="xs" fw={700}>
+          <Stack gap={4}>
+            <Text size="xs" fw={600}>
               {descriptor.label} · {descriptor.option}
             </Text>
             <Text size="xs">{descriptor.description}</Text>
@@ -8928,40 +9872,72 @@ const OptionControlLabel: React.FC<{
       </Tooltip>
     )}
   </Group>
-);
+));
+
+const ACTIONABLE_OPTION_KINDS = new Set([
+  "flag",
+  "choice",
+  "dimension",
+  "keyValue",
+  "color",
+]);
 
 const PackageOptionCatalog: React.FC<{
   builderId: string;
   activePackageId?: string;
   selectedOptions: string[];
   onChangeOptions: (options: string[]) => void;
-}> = ({ builderId, activePackageId, selectedOptions, onChangeOptions }) => {
+}> = React.memo(({ builderId, activePackageId, selectedOptions, onChangeOptions }) => {
   const { t } = useTranslation();
   const { options, loading } = useBuilderOptions(builderId);
 
-  const visibleOptions = activePackageId
-    ? options.filter(
-        (option) =>
-          option.packageId.toLowerCase() === activePackageId.toLowerCase(),
-      )
-    : options;
-  const actionableOptions = visibleOptions.filter((option) =>
-    ["flag", "choice", "dimension", "keyValue", "color"].includes(
-      option.valueKind,
-    ),
-  );
-
-  if (!loading && actionableOptions.length === 0) return null;
-
-  const grouped = actionableOptions.reduce<Record<string, BuilderPackageOptionDescriptor[]>>(
-    (groups, option) => {
+  const groupedEntries = useMemo(() => {
+    const normalizedPackage = activePackageId?.toLowerCase();
+    const groups = new Map<string, BuilderPackageOptionDescriptor[]>();
+    for (const option of options) {
+      if (
+        normalizedPackage &&
+        option.packageId.toLowerCase() !== normalizedPackage
+      ) {
+        continue;
+      }
+      if (!ACTIONABLE_OPTION_KINDS.has(option.valueKind)) {
+        continue;
+      }
       const key = option.group || "Options";
-      groups[key] = groups[key] || [];
-      groups[key].push(option);
-      return groups;
-    },
-    {},
+      const list = groups.get(key);
+      if (list) list.push(option);
+      else groups.set(key, [option]);
+    }
+    return Array.from(groups.entries()).map(([group, groupOptions]) => {
+      const exclusiveByGroup = new Map<
+        string,
+        BuilderPackageOptionDescriptor[]
+      >();
+      const regularOptions: BuilderPackageOptionDescriptor[] = [];
+      for (const item of groupOptions) {
+        if (item.exclusiveGroup) {
+          const list = exclusiveByGroup.get(item.exclusiveGroup);
+          if (list) list.push(item);
+          else exclusiveByGroup.set(item.exclusiveGroup, [item]);
+        } else {
+          regularOptions.push(item);
+        }
+      }
+      return {
+        group,
+        exclusiveGroups: Array.from(exclusiveByGroup.entries()),
+        regularOptions,
+      };
+    });
+  }, [activePackageId, options]);
+
+  const selectedOptionSet = useMemo(
+    () => new Set(selectedOptions),
+    [selectedOptions],
   );
+
+  if (!loading && groupedEntries.length === 0) return null;
 
   const optionMatches = (
     value: string,
@@ -9026,7 +10002,7 @@ const PackageOptionCatalog: React.FC<{
               icon={faWandMagicSparkles}
               style={{ color: "var(--mantine-color-violet-5)", width: 13 }}
             />
-            <Text size="xs" fw={700}>
+            <Text size="xs" fw={600}>
               {t("packageStudio.optionCatalog.title", {
                 defaultValue: "Available package options",
               })}
@@ -9035,24 +10011,15 @@ const PackageOptionCatalog: React.FC<{
           {loading && <Loader size="xs" />}
         </Group>
 
-        {Object.entries(grouped).map(([group, groupOptions]) => (
+        {groupedEntries.map(({ group, exclusiveGroups, regularOptions }) => (
           <Stack key={group} gap={4}>
-            <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+            <Text size="xs" fw={500} c="dimmed">
               {group}
             </Text>
-            {Array.from(
-              new Map(
-                groupOptions
-                  .filter((item) => item.exclusiveGroup)
-                  .map((item) => [item.exclusiveGroup, item.exclusiveGroup]),
-              ).keys(),
-            ).map((exclusiveGroup) => {
-              const exclusiveOptions = groupOptions.filter(
-                (item) => item.exclusiveGroup === exclusiveGroup,
-              );
+            {exclusiveGroups.map(([exclusiveGroup, exclusiveOptions]) => {
               const selectedExclusive =
                 exclusiveOptions.find((item) =>
-                  selectedOptions.includes(item.option),
+                  selectedOptionSet.has(item.option),
                 )?.option || AUTO_OPTION_VALUE;
               return (
                 <Box
@@ -9064,7 +10031,7 @@ const PackageOptionCatalog: React.FC<{
                     borderRadius: "var(--mantine-radius-sm)",
                   }}
                 >
-                  <Select
+                  <NativeSelect
                     size="xs"
                     label={
                       <OptionControlLabel
@@ -9089,7 +10056,8 @@ const PackageOptionCatalog: React.FC<{
                       })),
                     ]}
                     value={selectedExclusive}
-                    onChange={(value) => {
+                    onChange={(event) => {
+                      const value = inputValue(event);
                       const base = removeMatchingOptions(
                         selectedOptions,
                         exclusiveOptions,
@@ -9106,9 +10074,7 @@ const PackageOptionCatalog: React.FC<{
             })}
 
             <SimpleGrid cols={{ base: 1, md: 2 }} spacing={5}>
-              {groupOptions
-                .filter((item) => !item.exclusiveGroup)
-                .map((item) => (
+              {regularOptions.map((item) => (
                   <Box
                     key={`${item.packageId}-${item.option}`}
                     px="xs"
@@ -9127,7 +10093,7 @@ const PackageOptionCatalog: React.FC<{
                             descriptor={item}
                           />
                         }
-                        checked={selectedOptions.includes(item.option)}
+                        checked={selectedOptionSet.has(item.option)}
                         onChange={(event) => {
                           const checked = inputChecked(event);
                           setDescriptorValue(item, checked ? "true" : null);
@@ -9198,7 +10164,7 @@ const PackageOptionCatalog: React.FC<{
       </Stack>
     </Paper>
   );
-};
+});
 
 const buildEnumitemDraftPreview = (
   draft: typeof DEFAULT_ENUMITEM_DRAFT,
@@ -9229,7 +10195,7 @@ const buildEnumitemDraftPreview = (
   return `\\newlist{${name}}{${baseType}}{3}\n\\setlist[${name}]{${options.join(", ")}}`;
 };
 
-const EnumitemBuilderPanel: React.FC<{
+const EnumitemBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -9245,28 +10211,29 @@ const EnumitemBuilderPanel: React.FC<{
     DEFAULT_ENUMITEM_REQUEST,
   );
   const [draft, setDraft] = useState(DEFAULT_ENUMITEM_DRAFT);
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [editingListName, setEditingListName] = useState<string | null>(null);
 
-  useEffect(() => {
-    let mounted = true;
-    if (!activeFilePath || !activeFileContent) return;
-
-    void importEnumitem(activeFileContent)
-      .then((imported) => {
-        if (!mounted) return;
-        setRequest(imported);
-      })
-      .catch((caught) => {
-        console.error("Failed to import enumitem setup:", caught);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, [activeFileContent, activeFilePath]);
+  useActiveDocumentImport(
+    "enumitem",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importEnumitem(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent()) return;
+          setRequest(imported);
+          setDraft(DEFAULT_ENUMITEM_DRAFT);
+          setEditingListName(null);
+          setFormError(null);
+        })
+        .catch((caught) => {
+          console.error("Failed to import enumitem setup:", caught);
+          throw caught;
+        });
+    },
+  );
 
   useEffect(() => {
     if (!activeFilePath || !analysis) return;
@@ -9284,33 +10251,19 @@ const EnumitemBuilderPanel: React.FC<{
     }));
   }, [activeFilePath, analysis]);
 
-  useEffect(() => {
-    let mounted = true;
+  const { output, loading, error } = useDebouncedGenerate(
+    generateEnumitem,
+    request,
+    "Failed to generate enumitem setup:",
+  );
 
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateEnumitem(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate enumitem setup:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
+  const resetCustomListDraft = () => {
+    setDraft(DEFAULT_ENUMITEM_DRAFT);
+    setEditingListName(null);
+    setFormError(null);
+  };
 
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
-
-  const addCustomList = () => {
+  const saveCustomList = () => {
     const name = draft.name.trim();
     if (!/^[A-Za-z]+$/.test(name)) {
       setFormError(
@@ -9322,7 +10275,9 @@ const EnumitemBuilderPanel: React.FC<{
     }
     if (
       request.customLists.some(
-        (list) => list.name.toLowerCase() === name.toLowerCase(),
+        (list) =>
+          list.name.toLowerCase() === name.toLowerCase() &&
+          list.name !== editingListName,
       )
     ) {
       setFormError(
@@ -9339,7 +10294,9 @@ const EnumitemBuilderPanel: React.FC<{
         current.inline ||
         (draft.inline && ["enumerate", "itemize"].includes(draft.baseType)),
       customLists: [
-        ...current.customLists,
+        ...current.customLists.filter(
+          (list) => list.name !== editingListName,
+        ),
         {
           name,
           baseType: draft.baseType,
@@ -9356,7 +10313,27 @@ const EnumitemBuilderPanel: React.FC<{
         },
       ],
     }));
-    setDraft(DEFAULT_ENUMITEM_DRAFT);
+    resetCustomListDraft();
+  };
+
+  const startEditingCustomList = (
+    list: EnumitemBuilderRequest["customLists"][number],
+  ) => {
+    setEditingListName(list.name);
+    setDraft({
+      name: list.name,
+      baseType: list.baseType,
+      inline: list.inline,
+      label: list.label,
+      spacing: list.spacing,
+      wide: list.wide,
+      leftMarginStar: list.leftMarginStar,
+      bold: list.bold,
+      italic: list.italic,
+      align: list.align,
+      resume: list.resume,
+      start: list.start,
+    });
     setFormError(null);
   };
 
@@ -9365,6 +10342,7 @@ const EnumitemBuilderPanel: React.FC<{
       ...current,
       customLists: current.customLists.filter((list) => list.name !== name),
     }));
+    if (editingListName === name) resetCustomListDraft();
   };
 
   return (
@@ -9376,7 +10354,7 @@ const EnumitemBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="indigo">
                 <FontAwesomeIcon icon={faListOl} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.enumitem.title", {
                   defaultValue: "Enumitem list builder",
                 })}
@@ -9396,8 +10374,7 @@ const EnumitemBuilderPanel: React.FC<{
             color="gray"
             onClick={() => {
               setRequest(DEFAULT_ENUMITEM_REQUEST);
-              setDraft(DEFAULT_ENUMITEM_DRAFT);
-              setFormError(null);
+              resetCustomListDraft();
             }}
           >
             {t("packageStudio.reset", { defaultValue: "Reset" })}
@@ -9430,7 +10407,7 @@ const EnumitemBuilderPanel: React.FC<{
                 <Stack gap="sm">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         {t("packageStudio.enumitem.globalSettings", {
                           defaultValue: "Global list settings",
                         })}
@@ -9458,47 +10435,50 @@ const EnumitemBuilderPanel: React.FC<{
                     />
                   </Group>
                   <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xs">
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.enumitem.spacing", {
                         defaultValue: "Spacing",
                       })}
                       data={ENUMITEM_SPACING_OPTIONS}
                       value={request.globalSpacing}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setRequest((current) => ({
                           ...current,
                           globalSpacing: value || "default",
-                        }))
-                      }
+                        }));
+                      }}
                     />
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.enumitem.itemize", {
                         defaultValue: "Itemize label",
                       })}
                       data={ENUMITEM_ITEMIZE_LABELS}
                       value={request.itemizeLabel}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setRequest((current) => ({
                           ...current,
                           itemizeLabel: value || "default",
-                        }))
-                      }
+                        }));
+                      }}
                     />
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.enumitem.enumerate", {
                         defaultValue: "Enumerate label",
                       })}
                       data={ENUMITEM_ENUMERATE_LABELS}
                       value={request.enumerateLabel}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setRequest((current) => ({
                           ...current,
                           enumerateLabel: value || "default",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   </SimpleGrid>
                 </Stack>
@@ -9508,7 +10488,7 @@ const EnumitemBuilderPanel: React.FC<{
                 <Stack gap="sm">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         {t("packageStudio.enumitem.customList", {
                           defaultValue: "Custom list creator",
                         })}
@@ -9521,7 +10501,7 @@ const EnumitemBuilderPanel: React.FC<{
                       </Text>
                     </Box>
                     <Badge size="xs" variant="light" color="indigo">
-                      \newlist
+                      {editingListName ? "Edit" : "\\newlist"}
                     </Badge>
                   </Group>
 
@@ -9550,7 +10530,7 @@ const EnumitemBuilderPanel: React.FC<{
                         }));
                       }}
                     />
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.enumitem.baseType", {
                         defaultValue: "Base type",
@@ -9561,14 +10541,15 @@ const EnumitemBuilderPanel: React.FC<{
                         { value: "description", label: "Description" },
                       ]}
                       value={draft.baseType}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setDraft((current) => ({
                           ...current,
                           baseType: value || "enumerate",
                           label:
                             value === "itemize" ? "\\bullet" : "\\arabic*.",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   </SimpleGrid>
 
@@ -9614,21 +10595,22 @@ const EnumitemBuilderPanel: React.FC<{
                   )}
 
                   <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs">
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.enumitem.listSpacing", {
                         defaultValue: "List spacing",
                       })}
                       data={ENUMITEM_SPACING_OPTIONS}
                       value={draft.spacing}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setDraft((current) => ({
                           ...current,
                           spacing: value || "default",
-                        }))
-                      }
+                        }));
+                      }}
                     />
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.enumitem.align", {
                         defaultValue: "Label alignment",
@@ -9639,12 +10621,13 @@ const EnumitemBuilderPanel: React.FC<{
                         { value: "parleft", label: "Parbox left" },
                       ]}
                       value={draft.align}
-                      onChange={(value) =>
+                      onChange={(event) => {
+                        const value = inputValue(event);
                         setDraft((current) => ({
                           ...current,
                           align: value || "default",
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   </SimpleGrid>
 
@@ -9754,15 +10737,34 @@ const EnumitemBuilderPanel: React.FC<{
                     </SimpleGrid>
                   )}
 
-                  <Button
-                    size="xs"
-                    leftSection={<FontAwesomeIcon icon={faPlus} />}
-                    onClick={addCustomList}
-                  >
-                    {t("packageStudio.enumitem.addList", {
-                      defaultValue: "Add custom list",
-                    })}
-                  </Button>
+                  <Group gap="xs">
+                    <Button
+                      size="xs"
+                      leftSection={
+                        <FontAwesomeIcon
+                          icon={editingListName ? faCheck : faPlus}
+                        />
+                      }
+                      onClick={saveCustomList}
+                    >
+                      {editingListName
+                        ? t("packageStudio.enumitem.saveList", {
+                            defaultValue: "Save changes",
+                          })
+                        : t("packageStudio.enumitem.addList", {
+                            defaultValue: "Add custom list",
+                          })}
+                    </Button>
+                    {editingListName && (
+                      <Button
+                        size="xs"
+                        variant="default"
+                        onClick={resetCustomListDraft}
+                      >
+                        {t("common.cancel", { defaultValue: "Cancel" })}
+                      </Button>
+                    )}
+                  </Group>
                 </Stack>
               </Paper>
             </Stack>
@@ -9772,10 +10774,14 @@ const EnumitemBuilderPanel: React.FC<{
             <Stack gap="md">
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
-                  <Text size="sm" fw={700}>
-                    {t("packageStudio.enumitem.preview", {
-                      defaultValue: "New list preview",
-                    })}
+                  <Text size="sm" fw={600}>
+                    {editingListName
+                      ? t("packageStudio.enumitem.editPreview", {
+                          defaultValue: "Edited list preview",
+                        })
+                      : t("packageStudio.enumitem.preview", {
+                          defaultValue: "New list preview",
+                        })}
                   </Text>
                   <Textarea
                     readOnly
@@ -9795,7 +10801,7 @@ const EnumitemBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.enumitem.activeLists", {
                         defaultValue: "Custom lists",
                       })}
@@ -9816,7 +10822,7 @@ const EnumitemBuilderPanel: React.FC<{
                         <Box
                           key={list.name}
                           px="xs"
-                          py={7}
+                          py={8}
                           style={{
                             border:
                               "1px solid var(--mantine-color-default-border)",
@@ -9825,7 +10831,7 @@ const EnumitemBuilderPanel: React.FC<{
                         >
                           <Group justify="space-between" gap="xs" wrap="nowrap">
                             <Box style={{ minWidth: 0 }}>
-                              <Text size="xs" fw={700} truncate>
+                              <Text size="xs" fw={600} truncate>
                                 {list.name}
                               </Text>
                               <Text size="xs" c="dimmed" truncate>
@@ -9833,17 +10839,47 @@ const EnumitemBuilderPanel: React.FC<{
                                 {list.inline ? "*" : ""} · {list.spacing}
                               </Text>
                             </Box>
-                            <ActionIcon
-                              size="sm"
-                              variant="subtle"
-                              color="red"
-                              aria-label={t("packageStudio.enumitem.removeList", {
-                                defaultValue: "Remove custom list",
-                              })}
-                              onClick={() => removeCustomList(list.name)}
-                            >
-                              <FontAwesomeIcon icon={faTrash} />
-                            </ActionIcon>
+                            <Group gap={2} wrap="nowrap">
+                              <Tooltip
+                                label={t("packageStudio.enumitem.editList", {
+                                  defaultValue: "Edit custom list",
+                                })}
+                              >
+                                <ActionIcon
+                                  size="sm"
+                                  variant={
+                                    editingListName === list.name
+                                      ? "light"
+                                      : "subtle"
+                                  }
+                                  aria-label={t(
+                                    "packageStudio.enumitem.editList",
+                                    { defaultValue: "Edit custom list" },
+                                  )}
+                                  onClick={() => startEditingCustomList(list)}
+                                >
+                                  <FontAwesomeIcon icon={faPen} />
+                                </ActionIcon>
+                              </Tooltip>
+                              <Tooltip
+                                label={t("packageStudio.enumitem.removeList", {
+                                  defaultValue: "Remove custom list",
+                                })}
+                              >
+                                <ActionIcon
+                                  size="sm"
+                                  variant="subtle"
+                                  color="red"
+                                  aria-label={t(
+                                    "packageStudio.enumitem.removeList",
+                                    { defaultValue: "Remove custom list" },
+                                  )}
+                                  onClick={() => removeCustomList(list.name)}
+                                >
+                                  <FontAwesomeIcon icon={faTrash} />
+                                </ActionIcon>
+                              </Tooltip>
+                            </Group>
                           </Group>
                         </Box>
                       ))}
@@ -9855,7 +10891,7 @@ const EnumitemBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.generatedCode", {
                         defaultValue: "Generated code",
                       })}
@@ -9887,7 +10923,7 @@ const EnumitemBuilderPanel: React.FC<{
   );
 };
 
-const FancyhdrBuilderPanel: React.FC<{
+const FancyhdrBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -9902,9 +10938,6 @@ const FancyhdrBuilderPanel: React.FC<{
   const [request, setRequest] = useState<FancyhdrBuilderRequest>(
     DEFAULT_FANCYHDR_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [activeTextKey, setActiveTextKey] =
     useState<FancyhdrTextKey>("headerOddRight");
   const [customOptionDraft, setCustomOptionDraft] = useState("");
@@ -9912,28 +10945,30 @@ const FancyhdrBuilderPanel: React.FC<{
   const [previewZoom, setPreviewZoom] = useState(100);
   const twoSide = request.documentType === "twoside";
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) return;
-    let mounted = true;
-    void importFancyhdr(activeFileContent)
-      .then((imported) => {
-        if (!mounted) return;
-        setRequest((current) => ({
-          ...current,
-          ...imported,
-          packageOptions:
-            imported.packageOptions.length > 0
-              ? imported.packageOptions
-              : current.packageOptions,
-        }));
-      })
-      .catch((caught) => {
-        console.error("Failed to import fancyhdr setup:", caught);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  useActiveDocumentImport(
+    "fancyhdr",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importFancyhdr(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent()) return;
+          setRequest((current) => ({
+            ...current,
+            ...imported,
+            packageOptions:
+              imported.packageOptions.length > 0
+                ? imported.packageOptions
+                : current.packageOptions,
+          }));
+        })
+        .catch((caught) => {
+          console.error("Failed to import fancyhdr setup:", caught);
+          throw caught;
+        });
+    },
+  );
 
   useEffect(() => {
     if (!activeFilePath || !analysis || activeFileContent) return;
@@ -9947,33 +10982,13 @@ const FancyhdrBuilderPanel: React.FC<{
       ...current,
       packageOptions: declaration.options,
     }));
-  }, [activeFilePath, analysis]);
+  }, [activeFilePath, activeFileContent, analysis]);
 
-  useEffect(() => {
-    let mounted = true;
-
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateFancyhdr(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate fancyhdr setup:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const { output, loading, error } = useDebouncedGenerate(
+    generateFancyhdr,
+    request,
+    "Failed to generate fancyhdr setup:",
+  );
 
   const updateText = (key: FancyhdrTextKey) => (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -9992,6 +11007,16 @@ const FancyhdrBuilderPanel: React.FC<{
       }));
     };
 
+  const handleChangeFancyhdrOptions = useCallback(
+    (packageOptions: string[]) => {
+      setRequest((current) => ({
+        ...current,
+        packageOptions,
+      }));
+    },
+    [],
+  );
+
   const applyPreset = (preset: (typeof FANCYHDR_PRESETS)[number]) => {
     setRequest((current) => ({
       ...preset.request,
@@ -10002,16 +11027,37 @@ const FancyhdrBuilderPanel: React.FC<{
     setActiveTextKey("headerOddRight");
   };
 
-  const insertCommandIntoActiveField = (command: string) => {
-    setRequest((current) => {
-      const existing = current[activeTextKey] || "";
-      const separator = existing.trim().length > 0 ? " " : "";
-      return {
-        ...current,
-        [activeTextKey]: `${existing}${separator}${command}`,
-      };
-    });
-  };
+  const insertCommandIntoActiveField = useCallback(
+    (command: string) => {
+      setRequest((current) => {
+        const existing = current[activeTextKey] || "";
+        const separator = existing.trim().length > 0 ? " " : "";
+        return {
+          ...current,
+          [activeTextKey]: `${existing}${separator}${command}`,
+        };
+      });
+    },
+    [activeTextKey],
+  );
+
+  const textHandlers = useMemo(
+    () => ({
+      headerOddLeft: updateText("headerOddLeft"),
+      headerOddCenter: updateText("headerOddCenter"),
+      headerOddRight: updateText("headerOddRight"),
+      footerOddLeft: updateText("footerOddLeft"),
+      footerOddCenter: updateText("footerOddCenter"),
+      footerOddRight: updateText("footerOddRight"),
+      headerEvenLeft: updateText("headerEvenLeft"),
+      headerEvenCenter: updateText("headerEvenCenter"),
+      headerEvenRight: updateText("headerEvenRight"),
+      footerEvenLeft: updateText("footerEvenLeft"),
+      footerEvenCenter: updateText("footerEvenCenter"),
+      footerEvenRight: updateText("footerEvenRight"),
+    }),
+    [],
+  );
 
   const addCustomPackageOption = () => {
     const value = customOptionDraft.trim();
@@ -10039,7 +11085,7 @@ const FancyhdrBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="indigo">
                 <FontAwesomeIcon icon={faFileLines} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.fancyhdr.title", {
                   defaultValue: "Fancyhdr builder",
                 })}
@@ -10091,7 +11137,7 @@ const FancyhdrBuilderPanel: React.FC<{
                 <Stack gap="xs">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         {t("packageStudio.fancyhdr.presets", {
                           defaultValue: "Layout presets",
                         })}
@@ -10121,7 +11167,7 @@ const FancyhdrBuilderPanel: React.FC<{
                         }}
                       >
                         <Box ta="left">
-                          <Text size="xs" fw={700}>
+                          <Text size="xs" fw={600}>
                             {preset.label}
                           </Text>
                           <Text size="xs" c="dimmed" fw={400} truncate>
@@ -10136,7 +11182,7 @@ const FancyhdrBuilderPanel: React.FC<{
 
               <Paper withBorder p="sm" radius="md">
                 <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xs">
-                  <Select
+                  <NativeSelect
                     size="xs"
                     label={t("packageStudio.fancyhdr.documentType", {
                       defaultValue: "Document type",
@@ -10146,12 +11192,13 @@ const FancyhdrBuilderPanel: React.FC<{
                       { value: "twoside", label: "Two side" },
                     ]}
                     value={request.documentType}
-                    onChange={(value) =>
+                    onChange={(event) => {
+                      const value = inputValue(event);
                       setRequest((current) => ({
                         ...current,
                         documentType: value || "oneside",
-                      }))
-                    }
+                      }));
+                    }}
                   />
                   <TextInput
                     size="xs"
@@ -10187,19 +11234,14 @@ const FancyhdrBuilderPanel: React.FC<{
               <PackageOptionCatalog
                 builderId="fancyhdr"
                 selectedOptions={request.packageOptions}
-                onChangeOptions={(packageOptions) =>
-                  setRequest((current) => ({
-                    ...current,
-                    packageOptions,
-                  }))
-                }
+                onChangeOptions={handleChangeFancyhdrOptions}
               />
 
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         {t("packageStudio.fancyhdr.customOptions", {
                           defaultValue: "Advanced package options",
                         })}
@@ -10274,26 +11316,19 @@ const FancyhdrBuilderPanel: React.FC<{
                   defaultValue: "Odd / one-sided page",
                 })}
                 activeField={activeTextKey}
-                fieldKeys={{
-                  headerLeft: "headerOddLeft",
-                  headerCenter: "headerOddCenter",
-                  headerRight: "headerOddRight",
-                  footerLeft: "footerOddLeft",
-                  footerCenter: "footerOddCenter",
-                  footerRight: "footerOddRight",
-                }}
+                fieldKeys={ODD_FANCYHDR_FIELD_KEYS}
                 headerLeft={request.headerOddLeft}
                 headerCenter={request.headerOddCenter}
                 headerRight={request.headerOddRight}
                 footerLeft={request.footerOddLeft}
                 footerCenter={request.footerOddCenter}
                 footerRight={request.footerOddRight}
-                onHeaderLeft={updateText("headerOddLeft")}
-                onHeaderCenter={updateText("headerOddCenter")}
-                onHeaderRight={updateText("headerOddRight")}
-                onFooterLeft={updateText("footerOddLeft")}
-                onFooterCenter={updateText("footerOddCenter")}
-                onFooterRight={updateText("footerOddRight")}
+                onHeaderLeft={textHandlers.headerOddLeft}
+                onHeaderCenter={textHandlers.headerOddCenter}
+                onHeaderRight={textHandlers.headerOddRight}
+                onFooterLeft={textHandlers.footerOddLeft}
+                onFooterCenter={textHandlers.footerOddCenter}
+                onFooterRight={textHandlers.footerOddRight}
                 onFieldFocus={setActiveTextKey}
                 onInsertCommand={insertCommandIntoActiveField}
               />
@@ -10304,26 +11339,19 @@ const FancyhdrBuilderPanel: React.FC<{
                     defaultValue: "Even page",
                   })}
                   activeField={activeTextKey}
-                  fieldKeys={{
-                    headerLeft: "headerEvenLeft",
-                    headerCenter: "headerEvenCenter",
-                    headerRight: "headerEvenRight",
-                    footerLeft: "footerEvenLeft",
-                    footerCenter: "footerEvenCenter",
-                    footerRight: "footerEvenRight",
-                  }}
+                  fieldKeys={EVEN_FANCYHDR_FIELD_KEYS}
                   headerLeft={request.headerEvenLeft}
                   headerCenter={request.headerEvenCenter}
                   headerRight={request.headerEvenRight}
                   footerLeft={request.footerEvenLeft}
                   footerCenter={request.footerEvenCenter}
                   footerRight={request.footerEvenRight}
-                  onHeaderLeft={updateText("headerEvenLeft")}
-                  onHeaderCenter={updateText("headerEvenCenter")}
-                  onHeaderRight={updateText("headerEvenRight")}
-                  onFooterLeft={updateText("footerEvenLeft")}
-                  onFooterCenter={updateText("footerEvenCenter")}
-                  onFooterRight={updateText("footerEvenRight")}
+                  onHeaderLeft={textHandlers.headerEvenLeft}
+                  onHeaderCenter={textHandlers.headerEvenCenter}
+                  onHeaderRight={textHandlers.headerEvenRight}
+                  onFooterLeft={textHandlers.footerEvenLeft}
+                  onFooterCenter={textHandlers.footerEvenCenter}
+                  onFooterRight={textHandlers.footerEvenRight}
                   onFieldFocus={setActiveTextKey}
                   onInsertCommand={insertCommandIntoActiveField}
                 />
@@ -10434,6 +11462,24 @@ const FancyhdrBuilderPanel: React.FC<{
   );
 };
 
+const ODD_FANCYHDR_FIELD_KEYS = {
+  headerLeft: "headerOddLeft",
+  headerCenter: "headerOddCenter",
+  headerRight: "headerOddRight",
+  footerLeft: "footerOddLeft",
+  footerCenter: "footerOddCenter",
+  footerRight: "footerOddRight",
+} as const;
+
+const EVEN_FANCYHDR_FIELD_KEYS = {
+  headerLeft: "headerEvenLeft",
+  headerCenter: "headerEvenCenter",
+  headerRight: "headerEvenRight",
+  footerLeft: "footerEvenLeft",
+  footerCenter: "footerEvenCenter",
+  footerRight: "footerEvenRight",
+} as const;
+
 const HeaderFooterGrid: React.FC<{
   title: string;
   activeField: FancyhdrTextKey;
@@ -10459,7 +11505,7 @@ const HeaderFooterGrid: React.FC<{
   onFooterRight: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onFieldFocus: (key: FancyhdrTextKey) => void;
   onInsertCommand: (command: string) => void;
-}> = ({
+}> = React.memo(({
   title,
   activeField,
   fieldKeys,
@@ -10488,7 +11534,7 @@ const HeaderFooterGrid: React.FC<{
       <Stack gap="xs">
         <Group justify="space-between" gap="xs">
           <Box>
-            <Text size="sm" fw={700}>
+            <Text size="sm" fw={600}>
               {title}
             </Text>
             <Text size="xs" c="dimmed">
@@ -10573,23 +11619,31 @@ const HeaderFooterGrid: React.FC<{
       </Stack>
     </Paper>
   );
-};
+});
+
+const FANCYHDR_THEPAGE_REGEX = /\\thepage/g;
+const FANCYHDR_LEFTMARK_REGEX = /\\leftmark/g;
+const FANCYHDR_RIGHTMARK_REGEX = /\\rightmark/g;
+const FANCYHDR_TODAY_REGEX = /\\today/g;
+const FANCYHDR_AUTHOR_REGEX = /\\@author/g;
+const FANCYHDR_TITLE_REGEX = /\\@title/g;
+
+const formatFancyhdrPreviewValue = (value: string, fallback: string) =>
+  value
+    .replace(FANCYHDR_THEPAGE_REGEX, "7")
+    .replace(FANCYHDR_LEFTMARK_REGEX, "Chapter")
+    .replace(FANCYHDR_RIGHTMARK_REGEX, "Section")
+    .replace(FANCYHDR_TODAY_REGEX, "21/7/2026")
+    .replace(FANCYHDR_AUTHOR_REGEX, "Author")
+    .replace(FANCYHDR_TITLE_REGEX, "Title")
+    .trim() || fallback;
 
 const FancyhdrPreview: React.FC<{
   request: FancyhdrBuilderRequest;
   zoom: number;
-}> = ({ request, zoom }) => {
+}> = React.memo(({ request, zoom }) => {
   const { t } = useTranslation();
-  const display = (value: string, fallback: string) =>
-    value
-      .replace(/\\thepage/g, "7")
-      .replace(/\\leftmark/g, "Chapter")
-      .replace(/\\rightmark/g, "Section")
-      .replace(/\\today/g, "21/7/2026")
-      .replace(/\\@author/g, "Author")
-      .replace(/\\@title/g, "Title")
-      .trim() ||
-    fallback;
+  const display = formatFancyhdrPreviewValue;
   const scale = zoom / 100;
 
   return (
@@ -10690,9 +11744,9 @@ const FancyhdrPreview: React.FC<{
       </Stack>
     </Box>
   );
-};
+});
 
-const XcolorBuilderPanel: React.FC<{
+const XcolorBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   activeFileContent?: string;
   analysis: LatexPackageAnalysis | null;
@@ -10709,9 +11763,6 @@ const XcolorBuilderPanel: React.FC<{
   const [request, setRequest] = useState<XcolorBuilderRequest>(
     DEFAULT_XCOLOR_REQUEST,
   );
-  const [output, setOutput] = useState<BuilderOutput | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [newColor, setNewColor] = useState({
     name: "",
     model: "HTML",
@@ -10730,31 +11781,33 @@ const XcolorBuilderPanel: React.FC<{
   const [snippetFrameColor, setSnippetFrameColor] = useState("black");
   const [snippetText, setSnippetText] = useState("Sample text");
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) return;
-    let mounted = true;
-    void importXcolor(activeFileContent)
-      .then((imported) => {
-        if (!mounted) return;
-        const hasImportedPalette =
-          imported.colors.length > 0 || imported.aliases.length > 0;
-        setRequest((current) => ({
-          ...current,
-          packageOptions:
-            imported.packageOptions.length > 0
-              ? imported.packageOptions
-              : current.packageOptions,
-          colors: hasImportedPalette ? imported.colors : current.colors,
-          aliases: hasImportedPalette ? imported.aliases : current.aliases,
-        }));
-      })
-      .catch((caught) => {
-        console.error("Failed to import xcolor palette:", caught);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeFilePath, activeFileContent]);
+  useActiveDocumentImport(
+    "xcolor",
+    activeFilePath,
+    activeFileContent,
+    (isStillCurrent) => {
+      if (!activeFileContent) return;
+      return void importXcolor(activeFileContent)
+        .then((imported) => {
+          if (!isStillCurrent()) return;
+          const hasImportedPalette =
+            imported.colors.length > 0 || imported.aliases.length > 0;
+          setRequest((current) => ({
+            ...current,
+            packageOptions:
+              imported.packageOptions.length > 0
+                ? imported.packageOptions
+                : current.packageOptions,
+            colors: hasImportedPalette ? imported.colors : current.colors,
+            aliases: hasImportedPalette ? imported.aliases : current.aliases,
+          }));
+        })
+        .catch((caught) => {
+          console.error("Failed to import xcolor palette:", caught);
+          throw caught;
+        });
+    },
+  );
 
   useEffect(() => {
     if (!activeFilePath || !analysis || activeFileContent) return;
@@ -10768,33 +11821,23 @@ const XcolorBuilderPanel: React.FC<{
       ...current,
       packageOptions: declaration.options,
     }));
-  }, [activeFilePath, analysis]);
+  }, [activeFilePath, activeFileContent, analysis]);
 
-  useEffect(() => {
-    let mounted = true;
+  const { output, loading, error } = useDebouncedGenerate(
+    generateXcolor,
+    request,
+    "Failed to generate xcolor palette:",
+  );
 
-    const build = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const generated = await generateXcolor(request);
-        if (mounted) setOutput(generated);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to generate xcolor palette:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    const timeoutId = window.setTimeout(() => void build(), 90);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [request]);
+  const handleChangeXcolorOptions = useCallback(
+    (packageOptions: string[]) => {
+      setRequest((current) => ({
+        ...current,
+        packageOptions,
+      }));
+    },
+    [],
+  );
 
   const updateColor = (
     index: number,
@@ -10954,7 +11997,7 @@ const XcolorBuilderPanel: React.FC<{
               <ThemeIcon size="sm" radius="sm" variant="light" color="blue">
                 <FontAwesomeIcon icon={faImage} />
               </ThemeIcon>
-              <Text fw={700}>
+              <Text fw={600}>
                 {t("packageStudio.xcolor.title", {
                   defaultValue: "Xcolor palette builder",
                 })}
@@ -10993,7 +12036,7 @@ const XcolorBuilderPanel: React.FC<{
             variant="light"
             icon={<FontAwesomeIcon icon={faExclamationTriangle} />}
           >
-            <Text size="sm" fw={700}>
+            <Text size="sm" fw={600}>
               {warning.code}
             </Text>
             <Text size="xs">{warning.message}</Text>
@@ -11019,19 +12062,14 @@ const XcolorBuilderPanel: React.FC<{
               <PackageOptionCatalog
                 builderId="xcolor"
                 selectedOptions={request.packageOptions}
-                onChangeOptions={(packageOptions) =>
-                  setRequest((current) => ({
-                    ...current,
-                    packageOptions,
-                  }))
-                }
+                onChangeOptions={handleChangeXcolorOptions}
               />
 
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
                   <Group justify="space-between" gap="xs">
                     <Box>
-                      <Text size="sm" fw={700}>
+                      <Text size="sm" fw={600}>
                         {t("packageStudio.xcolor.createColor", {
                           defaultValue: "Create a color",
                         })}
@@ -11075,15 +12113,15 @@ const XcolorBuilderPanel: React.FC<{
                         }))
                       }
                     />
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.xcolor.colorModel", {
                         defaultValue: "Color model",
                       })}
                       data={XCOLOR_COLOR_MODELS}
                       value={newColor.model}
-                      onChange={(model) => {
-                        const nextModel = model || "HTML";
+                      onChange={(event) => {
+                        const nextModel = inputValue(event) || "HTML";
                         const preview = getXcolorPreviewColor(newColor) || "#1c7ed6";
                         setNewColor((current) => ({
                           ...current,
@@ -11125,7 +12163,7 @@ const XcolorBuilderPanel: React.FC<{
 
               <Group justify="space-between" align="flex-end">
                 <Box>
-                  <Text size="sm" fw={700}>
+                  <Text size="sm" fw={600}>
                     {t("packageStudio.xcolor.documentPalette", {
                       defaultValue: "Document palette",
                     })}
@@ -11159,7 +12197,7 @@ const XcolorBuilderPanel: React.FC<{
                               border: "1px solid var(--app-border-color)",
                             }}
                           />
-                          <Text size="xs" fw={700} truncate>
+                          <Text size="xs" fw={600} truncate>
                             {color.name || t("packageStudio.xcolor.unnamed", { defaultValue: "Unnamed color" })}
                           </Text>
                         </Group>
@@ -11205,15 +12243,15 @@ const XcolorBuilderPanel: React.FC<{
                           updateColor(index, { name: value });
                         }}
                       />
-                      <Select
+                      <NativeSelect
                         size="xs"
                         label={t("packageStudio.xcolor.colorModel", {
                           defaultValue: "Color model",
                         })}
                         data={XCOLOR_COLOR_MODELS}
                         value={color.model}
-                        onChange={(value) => {
-                          const model = value || "HTML";
+                        onChange={(event) => {
+                          const model = inputValue(event) || "HTML";
                           const preview = getXcolorPreviewColor(color);
                           updateColor(index, {
                             model,
@@ -11278,7 +12316,7 @@ const XcolorBuilderPanel: React.FC<{
                     <Box>
                       <Group gap={6}>
                         <FontAwesomeIcon icon={faFlask} />
-                        <Text size="sm" fw={700}>
+                        <Text size="sm" fw={600}>
                           {t("packageStudio.xcolor.mixTitle", {
                             defaultValue: "Mix / alias colors",
                           })}
@@ -11417,7 +12455,7 @@ const XcolorBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
                   <Box>
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.xcolor.useColor", {
                         defaultValue: "Use a color",
                       })}
@@ -11430,7 +12468,7 @@ const XcolorBuilderPanel: React.FC<{
                     </Text>
                   </Box>
                   <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xs">
-                    <Select
+                    <NativeSelect
                       size="xs"
                       label={t("packageStudio.xcolor.command", {
                         defaultValue: "Command",
@@ -11443,8 +12481,8 @@ const XcolorBuilderPanel: React.FC<{
                         { value: "rowcolor", label: "Table row color" },
                       ]}
                       value={snippetType}
-                      onChange={(value) => {
-                        const nextType = value || "textcolor";
+                      onChange={(event) => {
+                        const nextType = inputValue(event) || "textcolor";
                         setSnippetType(nextType);
                         if (nextType === "rowcolor") {
                           setRequest((current) => ({
@@ -11534,7 +12572,7 @@ const XcolorBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="sm">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.xcolor.preview", {
                         defaultValue: "Palette preview",
                       })}
@@ -11563,7 +12601,7 @@ const XcolorBuilderPanel: React.FC<{
                               "inset 0 0 0 1px rgba(127,127,127,0.35)",
                           }}
                         >
-                          <Text size="xs" fw={800} lineClamp={1}>
+                          <Text size="xs" fw={600} lineClamp={1}>
                             {color.name || "unnamed"}
                           </Text>
                           <Text size="xs" style={{ opacity: 0.85 }}>
@@ -11588,7 +12626,7 @@ const XcolorBuilderPanel: React.FC<{
                           boxShadow: "inset 0 0 0 1px rgba(127,127,127,0.35)",
                         }}
                       >
-                        <Text size="xs" fw={800} lineClamp={1}>
+                        <Text size="xs" fw={600} lineClamp={1}>
                           {alias.name || "unnamed"}
                         </Text>
                         <Text size="xs" style={{ opacity: 0.85 }}>
@@ -11603,7 +12641,7 @@ const XcolorBuilderPanel: React.FC<{
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
-                    <Text size="sm" fw={700}>
+                    <Text size="sm" fw={600}>
                       {t("packageStudio.generatedCode", {
                         defaultValue: "Generated code",
                       })}
@@ -11797,9 +12835,18 @@ const buildInlineDiffRows = (
 const InlineEditDiff: React.FC<{
   currentText: string;
   nextText: string;
-}> = ({ currentText, nextText }) => {
+}> = React.memo(({ currentText, nextText }) => {
   const { t } = useTranslation();
-  const rows = buildInlineDiffRows(currentText, nextText);
+  const { rows, removeCount, addCount } = useMemo(() => {
+    const computedRows = buildInlineDiffRows(currentText, nextText);
+    let removals = 0;
+    let additions = 0;
+    for (const row of computedRows) {
+      if (row.kind === "remove") removals += 1;
+      else if (row.kind === "add") additions += 1;
+    }
+    return { rows: computedRows, removeCount: removals, addCount: additions };
+  }, [currentText, nextText]);
 
   return (
     <Paper withBorder radius="md" style={{ overflow: "hidden" }}>
@@ -11812,17 +12859,17 @@ const InlineEditDiff: React.FC<{
           background: "rgba(255,255,255,0.03)",
         }}
       >
-        <Text size="xs" fw={700}>
+        <Text size="xs" fw={600}>
           {t("packageStudio.editReview.inlineDiff", {
             defaultValue: "Inline diff",
           })}
         </Text>
         <Group gap={6}>
           <Badge size="xs" color="red" variant="light">
-            - {rows.filter((row) => row.kind === "remove").length}
+            - {removeCount}
           </Badge>
           <Badge size="xs" color="green" variant="light">
-            + {rows.filter((row) => row.kind === "add").length}
+            + {addCount}
           </Badge>
         </Group>
       </Group>
@@ -11866,7 +12913,7 @@ const InlineEditDiff: React.FC<{
               <Text size="xs" c="dimmed" ta="right" ff="monospace">
                 {row.newLine ?? ""}
               </Text>
-              <Text size="xs" fw={700} ff="monospace">
+              <Text size="xs" fw={600} ff="monospace">
                 {isRemove ? "-" : isAdd ? "+" : " "}
               </Text>
               <Box
@@ -11885,7 +12932,7 @@ const InlineEditDiff: React.FC<{
       </Box>
     </Paper>
   );
-};
+});
 
 const PackageEditReviewPanel: React.FC<{
   review: PackageStudioEditReview;
@@ -11894,7 +12941,7 @@ const PackageEditReviewPanel: React.FC<{
   onRevealSourceLine?: (line: number) => void;
   applyLabel?: string;
   destinationFilePath?: string;
-}> = ({
+}> = React.memo(({
   review,
   onApply,
   onDismiss,
@@ -11911,10 +12958,30 @@ const PackageEditReviewPanel: React.FC<{
   const destinationFileName = destinationFilePath
     ? destinationFilePath.split(/[/\\]/).pop() || destinationFilePath
     : null;
-  const visibleEdits = review.plan.edits.slice(0, 4);
+  const visibleEditPreviews = useMemo(
+    () =>
+      review.plan.edits.slice(0, 4).map((edit) => {
+        const currentRangeText = getEditPreviewText(
+          review.source,
+          edit.range.start.byte,
+          edit.range.end.byte,
+        );
+        const { currentText, nextText } = buildFocusedDiffPreview(
+          currentRangeText,
+          edit.replacement,
+        );
+        return {
+          edit,
+          currentText,
+          nextText,
+          isInsertion: edit.range.start.byte === edit.range.end.byte,
+        };
+      }),
+    [review.plan.edits, review.source],
+  );
   const remainingEdits = Math.max(
     0,
-    review.plan.edits.length - visibleEdits.length,
+    review.plan.edits.length - visibleEditPreviews.length,
   );
   const firstEditLine = review.plan.edits[0]?.range.start.line;
 
@@ -11925,8 +12992,6 @@ const PackageEditReviewPanel: React.FC<{
       radius="md"
       style={{
         borderColor: "var(--mantine-color-blue-5)",
-        background:
-          "linear-gradient(135deg, rgba(34,139,230,0.08), rgba(34,139,230,0.02))",
       }}
     >
       <Stack gap="sm">
@@ -11936,7 +13001,7 @@ const PackageEditReviewPanel: React.FC<{
               <FontAwesomeIcon icon={faWandMagicSparkles} />
             </ThemeIcon>
             <Box style={{ minWidth: 0 }}>
-              <Text size="sm" fw={800}>
+              <Text size="sm" fw={600}>
                 {t("packageStudio.editReview.title", {
                   defaultValue: "Review source changes",
                 })}
@@ -12030,7 +13095,7 @@ const PackageEditReviewPanel: React.FC<{
           </Alert>
         )}
 
-        {visibleEdits.length === 0 ? (
+        {visibleEditPreviews.length === 0 ? (
           <Text size="xs" c="dimmed">
             {t("packageStudio.editReview.noEdits", {
               defaultValue: "This plan does not change the source.",
@@ -12038,19 +13103,8 @@ const PackageEditReviewPanel: React.FC<{
           </Text>
         ) : (
           <Stack gap="xs">
-            {visibleEdits.map((edit, index) => {
-              const currentRangeText = getEditPreviewText(
-                review.source,
-                edit.range.start.byte,
-                edit.range.end.byte,
-              );
-              const { currentText, nextText } = buildFocusedDiffPreview(
-                currentRangeText,
-                edit.replacement,
-              );
-              const isInsertion = edit.range.start.byte === edit.range.end.byte;
-
-              return (
+            {visibleEditPreviews.map(
+              ({ edit, currentText, nextText, isInsertion }, index) => (
                 <Card
                   key={`${edit.range.start.byte}-${index}`}
                   withBorder
@@ -12098,8 +13152,8 @@ const PackageEditReviewPanel: React.FC<{
                     />
                   </Stack>
                 </Card>
-              );
-            })}
+              ),
+            )}
 
             {remainingEdits > 0 && (
               <Text size="xs" c="dimmed">
@@ -12113,6 +13167,29 @@ const PackageEditReviewPanel: React.FC<{
         )}
       </Stack>
     </Paper>
+  );
+});
+
+const MANAGED_BLOCK_ID_BY_BUILDER: Record<string, string> = {
+  "code-highlighting": "code-highlighting",
+  xcolor: "xcolor-palette",
+  fancyhdr: "fancyhdr-setup",
+};
+
+/** True when the source already contains this builder's generated block. */
+const hasGeneratedBlock = (
+  builderId: string | undefined,
+  source: string | undefined,
+) => {
+  if (!builderId || !source) return false;
+  const managedBlockId = MANAGED_BLOCK_ID_BY_BUILDER[builderId];
+  if (!managedBlockId) return false;
+  return (
+    source.includes(
+      `% --- DataTeX Package Studio: ${managedBlockId}:start ---`,
+    ) ||
+    (builderId === "code-highlighting" &&
+      source.includes("% --- Code Highlighting ("))
   );
 };
 
@@ -12130,16 +13207,16 @@ const hasDiagnosticQuickFix = (diagnostic: PackageDiagnostic) =>
 const CompactBuilderContext: React.FC<{
   activeBuilder: BuilderDescriptor;
   activeFilePath?: string;
-  activeFileContent?: string;
+  generatedBlockPresent: boolean;
   analysis: LatexPackageAnalysis | null;
   loading: boolean;
   error: string | null;
   onRevealSourceLine?: (line: number) => void;
   onFixDiagnostic?: (diagnostic: PackageDiagnostic) => void;
-}> = ({
+}> = React.memo(({
   activeBuilder,
   activeFilePath,
-  activeFileContent,
+  generatedBlockPresent,
   analysis,
   loading,
   error,
@@ -12147,32 +13224,21 @@ const CompactBuilderContext: React.FC<{
   onFixDiagnostic,
 }) => {
   const { t } = useTranslation();
-  const presentPackages = new Set(
-    (analysis?.packages || []).map((packageId) => packageId.toLowerCase()),
-  );
-  const builderPackageIds = activeBuilder.packageIds.map((packageId) =>
-    packageId.toLowerCase(),
-  );
-  const declaration =
-    analysis?.declarations.find(
-      (item) =>
-        (item.kind === "usePackage" || item.kind === "requirePackage") &&
-        builderPackageIds.includes(item.name.toLowerCase()),
-    ) ?? null;
-  const managedBlockIdByBuilder: Record<string, string> = {
-    "code-highlighting": "code-highlighting",
-    xcolor: "xcolor-palette",
-    fancyhdr: "fancyhdr-setup",
-  };
-  const managedBlockId = managedBlockIdByBuilder[activeBuilder.id];
-  const generatedBlockPresent = Boolean(
-    managedBlockId &&
-      (activeFileContent?.includes(
-        `% --- DataTeX Package Studio: ${managedBlockId}:start ---`,
-      ) ||
-        (activeBuilder.id === "code-highlighting" &&
-          activeFileContent?.includes("% --- Code Highlighting ("))),
-  );
+  const { presentPackages, declaration } = useMemo(() => {
+    const present = new Set(
+      (analysis?.packages || []).map((packageId) => packageId.toLowerCase()),
+    );
+    const builderPackageIds = new Set(
+      activeBuilder.packageIds.map((packageId) => packageId.toLowerCase()),
+    );
+    const foundDeclaration =
+      analysis?.declarations.find(
+        (item) =>
+          (item.kind === "usePackage" || item.kind === "requirePackage") &&
+          builderPackageIds.has(item.name.toLowerCase()),
+      ) ?? null;
+    return { presentPackages: present, declaration: foundDeclaration };
+  }, [activeBuilder.packageIds, analysis]);
   const configured = Boolean(declaration || generatedBlockPresent);
   const diagnostics = analysis?.diagnostics || [];
   const firstDiagnostic = diagnostics[0];
@@ -12197,7 +13263,7 @@ const CompactBuilderContext: React.FC<{
               <FontAwesomeIcon icon={faFileLines} />
             </ThemeIcon>
             <Box style={{ minWidth: 0 }}>
-              <Text size="xs" fw={700} truncate>
+              <Text size="xs" fw={600} truncate>
                 {fileName}
               </Text>
               <Text size="xs" c="dimmed">
@@ -12249,7 +13315,7 @@ const CompactBuilderContext: React.FC<{
           </Text>
         ) : (
           <Group gap={5} align="center">
-            <Text size="xs" c="dimmed" fw={700}>
+            <Text size="xs" c="dimmed" fw={600}>
               {t("packageStudio.requirements", {
                 defaultValue: "Packages",
               })}
@@ -12329,7 +13395,7 @@ const CompactBuilderContext: React.FC<{
       </Stack>
     </Paper>
   );
-};
+});
 
 export const CurrentDocumentPackageStatus: React.FC<{
   activeBuilder: BuilderDescriptor;
@@ -12416,7 +13482,7 @@ export const CurrentDocumentPackageStatus: React.FC<{
               <FontAwesomeIcon icon={faFileLines} />
             </ThemeIcon>
             <Box style={{ minWidth: 0 }}>
-              <Text size="sm" fw={700}>
+              <Text size="sm" fw={600}>
                 {t("packageStudio.currentDocument.title", {
                   defaultValue: "Current document package status",
                 })}
@@ -12512,7 +13578,7 @@ export const CurrentDocumentPackageStatus: React.FC<{
           <Stack gap="sm">
             <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
               <Box>
-              <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6}>
+              <Text size="xs" fw={500} c="dimmed" mb={6}>
                 {t("packageStudio.currentDocument.builderRequirements", {
                   defaultValue: "Builder requirements",
                 })}
@@ -12540,7 +13606,7 @@ export const CurrentDocumentPackageStatus: React.FC<{
               </Box>
 
               <Box>
-              <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6}>
+              <Text size="xs" fw={500} c="dimmed" mb={6}>
                 {t("packageStudio.currentDocument.detectedPackages", {
                   defaultValue: "Detected packages",
                 })}
@@ -12579,7 +13645,7 @@ export const CurrentDocumentPackageStatus: React.FC<{
               </Box>
 
               <Box>
-              <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6}>
+              <Text size="xs" fw={500} c="dimmed" mb={6}>
                 {t("packageStudio.currentDocument.diagnostics", {
                   defaultValue: "Diagnostics",
                 })}
@@ -12703,7 +13769,7 @@ export const CurrentDocumentPackageStatus: React.FC<{
   );
 };
 
-const PackageBuilderHero: React.FC<{ builder: BuilderDescriptor }> = ({
+const PackageBuilderHero: React.FC<{ builder: BuilderDescriptor }> = React.memo(({
   builder,
 }) => {
   const meta = CATEGORY_META[builder.category];
@@ -12714,10 +13780,6 @@ const PackageBuilderHero: React.FC<{ builder: BuilderDescriptor }> = ({
       p="md"
       radius="md"
       h="100%"
-      style={{
-        background:
-          "linear-gradient(135deg, var(--mantine-color-blue-light), transparent 70%)",
-      }}
     >
       <Group justify="space-between" align="flex-start" gap="md">
         <Group gap="md" align="flex-start" style={{ minWidth: 0, flex: 1 }}>
@@ -12736,10 +13798,24 @@ const PackageBuilderHero: React.FC<{ builder: BuilderDescriptor }> = ({
             </Text>
           </Box>
         </Group>
-        <Badge variant="outline" color="gray">
+        <Text size="xs" c="dimmed" style={{ fontFamily: "var(--font-mono)" }}>
           {builder.id}
-        </Badge>
+        </Text>
       </Group>
     </Paper>
   );
-};
+});
+
+// Memoized panel wrappers. Panels only consume `activeFileContent` inside
+// isActive-gated import effects (and a `disabled` flag), never per-keystroke
+// in render, so feeding them the debounced file content lets React.memo skip
+// the re-render of all mounted panels during a keystroke burst.
+const GeometryBuilderPanel = React.memo(GeometryBuilderPanelBase);
+const GraphicxBuilderPanel = React.memo(GraphicxBuilderPanelBase);
+const TableBuilderPanel = React.memo(TableBuilderPanelBase);
+const MathBuilderPanel = React.memo(MathBuilderPanelBase);
+const SiunitxBuilderPanel = React.memo(SiunitxBuilderPanelBase);
+const CodeHighlightingBuilderPanel = React.memo(CodeHighlightingBuilderPanelBase);
+const EnumitemBuilderPanel = React.memo(EnumitemBuilderPanelBase);
+const FancyhdrBuilderPanel = React.memo(FancyhdrBuilderPanelBase);
+const XcolorBuilderPanel = React.memo(XcolorBuilderPanelBase);

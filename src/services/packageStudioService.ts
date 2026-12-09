@@ -587,6 +587,9 @@ export interface TableBuilderRequest {
   cellSpans: TableCellSpan[][];
   columnAlignments: string[];
   columnWeights: string[];
+  fontSize: string;
+  rowStretch: number;
+  theme: string;
   hlines: boolean;
   vlines: boolean;
   useTableEnvironment: boolean;
@@ -691,6 +694,47 @@ export interface SiunitxBuilderRequest {
 }
 
 export type SiunitxBuilderOutput = BuilderOutput;
+
+export type PackagePresetScope =
+  | "app"
+  | "collection"
+  | "project"
+  | "document";
+
+export interface PackagePreset {
+  schemaVersion: number;
+  id: string;
+  builderId: string;
+  builderVersion: number;
+  name: string;
+  description: string | null;
+  scope: PackagePresetScope;
+  scopeKey: string;
+  tags: string[];
+  payload: Record<string, unknown>;
+  requiredPackages: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PackagePresetQuery {
+  builderId?: string | null;
+  scope?: PackagePresetScope | null;
+  scopeKey?: string | null;
+  search?: string | null;
+}
+
+export interface SavePackagePresetRequest {
+  id?: string | null;
+  builderId: string;
+  name: string;
+  description?: string | null;
+  scope: PackagePresetScope;
+  scopeKey?: string | null;
+  tags?: string[];
+  payload: Record<string, unknown>;
+  requiredPackages?: string[];
+}
 
 export function analyzeLatexPackages(
   source: string,
@@ -821,8 +865,51 @@ export function planGraphicsDrawingInsert(
   );
 }
 
+let packageBuildersCache: Promise<BuilderDescriptor[]> | null = null;
+
 export function listPackageBuilders(): Promise<BuilderDescriptor[]> {
-  return invoke<BuilderDescriptor[]>("package_studio_list_builders_cmd");
+  if (!packageBuildersCache) {
+    packageBuildersCache = invoke<BuilderDescriptor[]>(
+      "package_studio_list_builders_cmd",
+    ).catch((error) => {
+      // Don't cache a rejection — let the next caller retry the invoke.
+      packageBuildersCache = null;
+      throw error;
+    });
+  }
+  return packageBuildersCache;
+}
+
+export function listPackagePresets(
+  query: PackagePresetQuery = {},
+): Promise<PackagePreset[]> {
+  return invoke<PackagePreset[]>("package_studio_list_presets_cmd", {
+    query: {
+      builderId: query.builderId ?? null,
+      scope: query.scope ?? null,
+      scopeKey: query.scopeKey ?? null,
+      search: query.search ?? null,
+    },
+  });
+}
+
+export function savePackagePreset(
+  request: SavePackagePresetRequest,
+): Promise<PackagePreset> {
+  return invoke<PackagePreset>("package_studio_save_preset_cmd", {
+    request: {
+      ...request,
+      id: request.id ?? null,
+      description: request.description ?? null,
+      scopeKey: request.scopeKey ?? null,
+      tags: request.tags ?? [],
+      requiredPackages: request.requiredPackages ?? [],
+    },
+  });
+}
+
+export function deletePackagePreset(id: string): Promise<void> {
+  return invoke<void>("package_studio_delete_preset_cmd", { id });
 }
 
 export function listBuilderOptions(

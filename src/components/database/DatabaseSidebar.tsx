@@ -44,6 +44,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { open } from "@tauri-apps/plugin-dialog";
+import { markPerf } from "../../services/perfMarks";
 import { useTranslation } from "react-i18next";
 
 // Import shared tree components
@@ -86,6 +87,7 @@ export const DatabaseSidebar = ({
   onExportDtex,
   onExportToTex,
 }: DatabaseSidebarProps) => {
+  markPerf("db:sidebar:render");
   const { t } = useTranslation();
 
   // Granular selectors - prevents re-renders when unrelated state changes
@@ -97,6 +99,16 @@ export const DatabaseSidebar = ({
   const setLoadedCollections = useDatabaseStore(
     (state) => state.setLoadedCollections,
   );
+
+  // Layout effects run after React has mutated the DOM and before the browser
+  // paints, so `layout` splits render + commit work from paint.
+  React.useLayoutEffect(() => {
+    markPerf("db:sidebar:layout");
+  }, []);
+
+  useEffect(() => {
+    markPerf("db:sidebar:committed");
+  }, []);
 
   const importFolder = useDatabaseStore((state) => state.importFolder);
 
@@ -1464,6 +1476,9 @@ export const DatabaseSidebar = ({
     return searchedRoots.map(mapNode);
   }, [fileTree, loadedCollections, searchQuery, filterNodes, mapNode]);
 
+  // Splits this component's own body work (hooks, store subscriptions, memos)
+  // from the JSX tree React still has to render, reconcile and commit.
+  markPerf("db:sidebar:before-return");
   return (
     <Stack p="xs" gap="xs" h="100%" style={{ overflow: "hidden" }}>
       {/* Header Toolbar */}
@@ -1502,6 +1517,7 @@ export const DatabaseSidebar = ({
        */}
       <Stack gap="xs">
         <MultiSelect
+          id="datatex-collection-select"
           data={collections.map((c) => c.name)}
           value={loadedCollections}
           onChange={(val) => setLoadedCollections(val)}

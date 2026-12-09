@@ -155,13 +155,11 @@ hardware-independent gates passed, and no warning or WebKit long task was
 reported. The raw and merged reports are versioned under
 `benchmarks/stoicheia/`.
 
-## Remaining release work
+## Release validation
 
 The deterministic local bridge and Linux production capture are complete. The
-native Windows x64, Linux x64, Intel Mac, and Apple Silicon matrix remains the
-final cross-platform gate. The exact matrix/config/target contract is now
-executed within every build and draft-release job, current GitHub macOS runner
-labels have been reverified, and the Linux native command is green. The
-remaining evidence requires the committed branch to execute on the hosted
-Windows and two macOS architectures. Cross-machine runtime timing comparison
-is not a release gate unless the machine and toolchain profile match.
+native GitHub-hosted Windows x64, Linux x64, Intel Mac, and Apple Silicon matrix
+also completed green. The exact matrix/config/target contract executes within
+every build and draft-release job, and current GitHub macOS runner labels have
+been reverified. Cross-machine runtime timing comparison remains advisory
+unless the machine and toolchain profile match.

@@ -60,14 +60,50 @@ import { TexlabLspClient } from "../../services/lspClient";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { getMonacoKeyBinding } from "../../utils/ShortcutUtils";
 import { loadLocalMonaco } from "../../services/monacoLoader";
+import {
+  markPerf,
+  notifyEditorMounted,
+  notifyMonacoReady,
+  perfEditorOptionOverrides,
+} from "../../services/perfMarks";
 import { configureLatexMonaco } from "../../services/latexMonaco";
 import { attachCitationDiagnostics } from "../../services/citationDiagnostics";
 
+/**
+ * Model used while no editor tab is active. The editor is created once, before
+ * any file is open, so it needs a throwaway model to start from.
+ */
+const EDITOR_HOST_PLACEHOLDER_PATH = "inmemory://datatex/editor-host.tex";
+
+/**
+ * Perf A/B seam, same pattern as `perfEditorOptionOverrides`: probe builds can
+ * ask for the cold-mount path (`VITE_PERF_EDITOR_HOST=0`) so one session can
+ * compare the persistent host against the previous behaviour. Normal builds
+ * always use the host.
+ */
+const EDITOR_HOST_ENABLED = (() => {
+  const env = import.meta.env as Record<string, string | undefined>;
+  return !(env.VITE_PERF_PROBE === "1" && env.VITE_PERF_EDITOR_HOST === "0");
+})();
+
 const MonacoEditor = React.lazy(() =>
-  loadLocalMonaco().then(({ reactMonaco }) => ({
-    default: reactMonaco.default,
-  })),
+  loadLocalMonaco().then(({ reactMonaco }) => {
+    markPerf("editor:module-ready");
+    return {
+      default: reactMonaco.default,
+    };
+  }),
 );
+
+const handleMonacoBeforeMount = (
+  monaco: Parameters<typeof configureLatexMonaco>[0],
+) => {
+  markPerf("editor:configure:start");
+  configureLatexMonaco(monaco);
+  markPerf("editor:configure:end");
+  notifyMonacoReady(monaco);
+  markPerf("editor:create:start");
+};
 const TableDataView = React.lazy(() =>
   import("../database/TableDataView").then((module) => ({
     default: module.TableDataView,
@@ -392,6 +428,91 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const activeFile = files.find((f) => f.id === activeFileId);
     const [editorInstance, setEditorInstance] = React.useState<any>(null);
 
+    // --- Persistent editor host -------------------------------------------
+    // Monaco pays `editor.create` once per mount, so it now lives for the whole
+    // session: it is parked offscreen (real size, `visibility:hidden` — not
+    // `display:none`, which measures 0x0) and its DOM node is moved into the
+    // editor slot when a file is open. Opening a file then costs setModel +
+    // layout instead of a fresh create. Mounted after the first paint so
+    // startup does not pay for it.
+    const isEditorTab = activeFile?.type === "editor";
+    const [editorHostReady, setEditorHostReady] = React.useState(false);
+    const editorHostParkRef = React.useRef<HTMLDivElement | null>(null);
+    const editorHostSlotRef = React.useRef<HTMLDivElement | null>(null);
+    const editorHostRef = React.useRef<HTMLDivElement | null>(null);
+    // Derived during render (a ref, not state) so the first file open swaps the
+    // model in the same commit; a state update would add a whole render first.
+    const editorHostPathRef = React.useRef<string>(
+      EDITOR_HOST_PLACEHOLDER_PATH,
+    );
+    if (activeFile?.type === "editor") editorHostPathRef.current = activeFile.id;
+    const editorHostPath = editorHostPathRef.current;
+    // `undefined` while another tab type is active: the wrapper treats it as
+    // "no update", so leaving the editor never rewrites the parked model.
+    const editorHostValue =
+      activeFile?.type === "editor" ? activeFile.content : undefined;
+
+    React.useEffect(() => {
+      const idleWindow = window as Window & {
+        requestIdleCallback?: (
+          callback: () => void,
+          options?: { timeout: number },
+        ) => number;
+      };
+      let cancelled = false;
+      const enable = () => {
+        if (!cancelled) setEditorHostReady(true);
+      };
+      if (idleWindow.requestIdleCallback) {
+        idleWindow.requestIdleCallback(enable, { timeout: 1200 });
+      } else {
+        window.setTimeout(enable, 300);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }, []);
+
+    // Moving the DOM node keeps the same Monaco instance (undo stack, view
+    // state, event subscriptions); `automaticLayout` re-measures it in place.
+    React.useLayoutEffect(() => {
+      const host = editorHostRef.current;
+      const park = editorHostParkRef.current;
+      if (!host || !park) return;
+      const target = (isEditorTab ? editorHostSlotRef.current : null) ?? park;
+      if (host.parentElement !== target) {
+        target.appendChild(host);
+        // A parked editor must not keep keyboard focus (Ctrl+F, typing) while a
+        // start page or a table is the visible tab.
+        if (target === park) {
+          (editorInstance as { getDomNode?: () => HTMLElement | null } | null)
+            ?.getDomNode?.()
+            ?.blur?.();
+        }
+        markPerf("editor:host:attach", { active: target !== park });
+      }
+    }, [isEditorTab, activeFile?.id, editorHostReady]);
+
+    React.useEffect(() => {
+      if (!editorHostReady || !isEditorTab || !activeFile?.id) return;
+      markPerf("editor:open:selected", { id: activeFile.id });
+      let second = 0;
+      const first = requestAnimationFrame(() => {
+        second = requestAnimationFrame(() =>
+          markPerf("editor:open:painted", { id: activeFile.id }),
+        );
+      });
+      return () => {
+        cancelAnimationFrame(first);
+        cancelAnimationFrame(second);
+      };
+    }, [activeFile?.id, editorHostReady, isEditorTab]);
+
+    React.useEffect(() => {
+      if (!activeFile?.id) return;
+      markPerf("editor:file-selected", { id: activeFile.id });
+    }, [activeFile?.id]);
+
     // Toolbar visibility states
     const [showLeftMathToolbar, setShowLeftMathToolbar] = React.useState(true);
     const [showTopEditorToolbar, setShowTopEditorToolbar] =
@@ -497,6 +618,9 @@ export const EditorArea = React.memo<EditorAreaProps>(
 
     // Wrap handleEditorMount to capture monaco
     const wrappedEditorMount: OnMount = (editor, monaco) => {
+      markPerf("editor:create:end");
+      if (EDITOR_HOST_ENABLED) markPerf("editor:host:create:end");
+      notifyEditorMounted(editor);
       setMonacoInstance(monaco);
       handleEditorMount(editor, monaco);
     };
@@ -506,6 +630,38 @@ export const EditorArea = React.memo<EditorAreaProps>(
       const disposable = attachCitationDiagnostics(editorInstance, monacoInstance);
       return () => disposable.dispose();
     }, [editorInstance, monacoInstance]);
+
+    const handleEditorHostBeforeMount: typeof handleMonacoBeforeMount = (
+      monaco,
+    ) => {
+      if (EDITOR_HOST_ENABLED) markPerf("editor:host:create:start");
+      handleMonacoBeforeMount(monaco);
+    };
+
+    const handleEditorHostChange = (value: string | undefined) => {
+      if (activeFile?.type !== "editor") return;
+      onContentChange(activeFile.id, value || "");
+    };
+
+    // One model per opened file. A host that never unmounts would keep them all
+    // (the wrapper only disposes on unmount), so drop everything except the
+    // current one, the placeholder and the models of open tabs.
+    React.useEffect(() => {
+      if (!monacoInstance || !isEditorTab) return;
+      const models = monacoInstance.editor.getModels();
+      if (models.length <= 3) return;
+      const keep = new Set<string>([
+        editorHostPath,
+        EDITOR_HOST_PLACEHOLDER_PATH,
+        ...files.map((file) => file.id),
+      ]);
+      for (const model of models.slice(0, models.length - 3)) {
+        if (!keep.has(model.uri.toString())) model.dispose();
+      }
+      markPerf("editor:models:count", {
+        count: monacoInstance.editor.getModels().length,
+      });
+    }, [monacoInstance, editorHostPath, isEditorTab, files]);
 
     // --- LSP Integration Effect ---
     // This runs when lspClient becomes ready or editorInstance changes
@@ -761,8 +917,26 @@ export const EditorArea = React.memo<EditorAreaProps>(
           bracketPairsHorizontal: "active" as const,
           highlightActiveBracketPair: true,
         },
+        // Empty in normal builds; the perf harness can pick a variant at build
+        // time to attribute `editor.create` cost to individual options.
+        ...perfEditorOptionOverrides(),
       }),
       [editorSettings],
+    );
+
+    // Shared by the persistent host (park) and the A/B cold path (slot).
+    const editorView = (
+      <MonacoEditor
+        path={editorHostPath}
+        height="100%"
+        defaultLanguage="my-latex"
+        beforeMount={handleEditorHostBeforeMount}
+        theme={editorSettings?.theme ?? "data-tex-dark"}
+        value={editorHostValue}
+        onMount={wrappedEditorMount}
+        onChange={handleEditorHostChange}
+        options={editorOptions}
+      />
     );
 
     const handleCompileClick = () => {
@@ -1664,7 +1838,10 @@ export const EditorArea = React.memo<EditorAreaProps>(
                 {isTexFile && editorInstance && showLeftMathToolbar && (
                   <LeftMathToolbar editor={editorInstance} />
                 )}
+                {/* The persistent host is moved into this slot; the slot only
+                    reserves the space. The A/B build renders the cold path. */}
                 <Box
+                  ref={editorHostSlotRef}
                   style={{
                     flex: 1,
                     minWidth: 0,
@@ -1672,19 +1849,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     position: "relative",
                   }}
                 >
-                  <MonacoEditor
-                    path={activeFile.id}
-                    height="100%"
-                    defaultLanguage="my-latex"
-                    beforeMount={configureLatexMonaco}
-                    theme={editorSettings?.theme ?? "data-tex-dark"}
-                    value={activeFile.content}
-                    onMount={wrappedEditorMount}
-                    onChange={(value) =>
-                      onContentChange(activeFile.id, value || "")
-                    }
-                    options={editorOptions}
-                  />
+                  {!EDITOR_HOST_ENABLED && editorView}
                 </Box>
               </Box>
               {showLogPanel && (
@@ -1750,6 +1915,29 @@ export const EditorArea = React.memo<EditorAreaProps>(
             </Box>
             )}
           </React.Suspense>
+        </Box>
+
+        {/* Park for the persistent editor host: it is created here once (after
+            the first paint) and moved into the editor slot when needed. */}
+        <Box
+          ref={editorHostParkRef}
+          style={{
+            position: "absolute",
+            left: -10000,
+            top: 0,
+            width: 800,
+            height: 600,
+            visibility: "hidden",
+            pointerEvents: "none",
+          }}
+        >
+          {EDITOR_HOST_ENABLED && editorHostReady && (
+            <React.Suspense fallback={null}>
+              <Box ref={editorHostRef} style={{ width: "100%", height: "100%" }}>
+                {editorView}
+              </Box>
+            </React.Suspense>
+          )}
         </Box>
       </Stack>
     );

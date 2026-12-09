@@ -45,7 +45,9 @@ similar = "2.6"
 chrono = { version = "0.4", features = ["serde"] }
 notify = "6"
 # Texlab auto-download
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "json"] }
+# rustls only: default features would also pull in native-tls/openssl-sys,
+# which breaks on systems shipping an OpenSSL the crate doesn't support yet.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json", "charset", "http2"] }
 flate2 = "1.0"
 tar = "0.4"
 zip = "2.2"

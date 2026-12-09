@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage[binary-units]{siunitx}
+
+\sisetup{
+  per-mode = symbol,
+  inter-unit-product = \ensuremath{{\cdot}},
+  range-phrase = {--}
+}
+
+\begin{document}
+Scientific notation: \num[exponent-mode=engineering]{12345}.
+
+A unit: \unit{\kilo\meter\per\second}.
+
+A rounded quantity:
+\qty[round-mode=places, round-precision=2]{9.80665}{\meter\per\second\squared}.
+
+A list:
+\qtylist[round-mode=figures, round-precision=3]{1.234; 5.678; 9.101}{\milli\second}.
+
+A legacy uncertainty:
+\SI[separate-uncertainty=true]{1.23(4)}{\kilo\gram}.
+
+The final editable range:
+\qtyrange[exponent-mode=scientific, round-mode=figures, round-precision=4]{1e-30}{1e30}{\quecto\meter\per\quetta\second}.
+\end{document}

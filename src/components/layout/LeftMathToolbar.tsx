@@ -27,9 +27,8 @@ import {
   faTerminal,
   faFontAwesome,
   faListOl,
-  faPlusMinus, // Added a couple generic fallbacks
+  faPlusMinus,
 } from "@fortawesome/free-solid-svg-icons";
-import { IconMathFunction } from "@tabler/icons-react";
 import { MATH_TOOLBAR_ITEMS, MathToolbarItem } from "./MathToolbarItems";
 
 // --- Interfaces ---
@@ -38,10 +37,11 @@ interface LeftMathToolbarProps {
 }
 
 // --- Icon Mappings ---
+// Using only FontAwesome icons for consistency
 const MENU_ICONS: Record<string, any> = {
   mathmodegroup: faPlusMinus,
   equations: faEquals,
-  functions: IconMathFunction,
+  functions: faFontAwesome, // Use FontAwesome icon instead of Tabler Icon
   definitions: faBook,
   fontstyles: faFont,
   grouping: faLayerGroup,
@@ -91,201 +91,208 @@ const convertToMonacoSnippet = (template: string): string => {
   return snippet;
 };
 
-export const LeftMathToolbar = React.memo<LeftMathToolbarProps>(
-  ({ editor }) => {
-    // --- Handlers ---
-    const insertSnippet = useCallback(
-      (template: string) => {
-        if (!editor) return;
+export const LeftMathToolbar = React.memo<LeftMathToolbarProps>(({ editor }) => {
+  // --- Handlers ---
+  const insertSnippet = useCallback(
+    (template: string) => {
+      if (!editor) return;
 
-        const contribution = editor.getContribution("snippetController2");
+      const contribution = editor.getContribution("snippetController2");
 
-        if (contribution) {
-          const snippet = convertToMonacoSnippet(template);
-          contribution.insert(snippet);
-          editor.focus();
-        } else {
-          // Fallback if snippet controller isn't available (rare in Monaco)
-          const snippet = convertToMonacoSnippet(template)
-            .replace(/\$\{\d+:([^}]+)\}/g, "$1")
-            .replace("$0", "");
-          editor.trigger("keyboard", "type", { text: snippet });
-        }
-      },
-      [editor],
-    );
-
-    // --- Recursive Item Renderer ---
-    const renderItem = (item: MathToolbarItem, depth: number = 0) => {
-      // 1. Separator
-      if (item.type === "separator") {
-        return <Divider key={item.id} my={4} />;
+      if (contribution) {
+        const snippet = convertToMonacoSnippet(template);
+        contribution.insert(snippet);
+        editor.focus();
+      } else {
+        // Fallback if snippet controller isn't available (rare in Monaco)
+        const snippet = convertToMonacoSnippet(template)
+          .replace(/\$\{\d+:([^}]+)\}/g, "$1")
+          .replace("$0", "");
+        editor.trigger("keyboard", "type", { text: snippet });
       }
+    },
+    [editor],
+  );
 
-      // 2. Insert Item (Leaf)
-      if (item.type === "insert") {
-        // Logic for Items INSIDE a Menu (Dropdown)
-        if (depth > 0) {
-          return (
-            <Menu.Item
-              key={item.id}
-              leftSection={
-                ITEM_ICONS[item.id] ? (
-                  <FontAwesomeIcon
-                    icon={ITEM_ICONS[item.id]}
-                    style={{ width: rem(14) }}
-                  />
-                ) : (
-                  <Text
-                    size="xs"
-                    c="dimmed"
-                    style={{ width: rem(14), textAlign: "center" }}
-                  >
-                    {/* Fallback: use first 2 letters if no icon */}
-                    {item.id.substring(0, 1).toUpperCase()}
-                  </Text>
-                )
-              }
-              onClick={() => item.insert && insertSnippet(item.insert)}
-              rightSection={
-                item.shortcut && (
-                  <Text size="xs" c="dimmed">
-                    {item.shortcut}
-                  </Text>
-                )
-              }
-            >
-              <Box>
-                <Text size="sm">{item.text?.split(" - ")[0]}</Text>
-                {item.info && (
-                  <Text size="xs" c="dimmed" lineClamp={1}>
-                    {item.info}
-                  </Text>
-                )}
-              </Box>
-            </Menu.Item>
-          );
-        }
+  // --- Recursive Item Renderer ---
+  const renderItem = (item: MathToolbarItem, depth: number = 0) => {
+    // 1. Separator
+    if (item.type === "separator") {
+      return <Divider key={item.id} my={4} />;
+    }
 
-        // Logic for Top-Level Toolbar Buttons (No Menu)
-        // Usually these are frequent actions like Inline Math, Bold, etc.
-        // Removed the unused `icon` variable
-
+    // 2. Insert Item (Leaf)
+    if (item.type === "insert") {
+      // Logic for Items INSIDE a Menu (Dropdown)
+      if (depth > 0) {
         return (
-          <Tooltip
+          <Menu.Item
             key={item.id}
-            label={`${item.text} ${item.shortcut ? `(${item.shortcut})` : ""}`}
-            position="right"
-            openDelay={300}
-            withArrow
-          >
-            <ActionIcon
-              variant="subtle"
-              color="gray.5"
-              onClick={() => item.insert && insertSnippet(item.insert)}
-              size="md"
-              radius="md"
-              className="hover:bg-dark-6"
-            >
-              {ITEM_ICONS[item.id] ? (
-                <FontAwesomeIcon icon={ITEM_ICONS[item.id]} />
+            leftSection={
+              ITEM_ICONS[item.id] ? (
+                <FontAwesomeIcon
+                  icon={ITEM_ICONS[item.id]}
+                  style={{ width: rem(14) }}
+                  aria-hidden="true"
+                />
               ) : (
-                <Text size="xs" fw={700}>
-                  {item.id.slice(0, 2)}
+                <Text
+                  size="xs"
+                  c="dimmed"
+                  style={{ width: rem(14), textAlign: "center" }}
+                  aria-hidden="true"
+                >
+                  {/* Fallback: use first 2 letters if no icon */}
+                  {item.id.substring(0, 1).toUpperCase()}
+                </Text>
+              )
+            }
+            onClick={() => item.insert && insertSnippet(item.insert)}
+            rightSection={
+              item.shortcut && (
+                <Text size="xs" c="dimmed">
+                  {item.shortcut}
+                </Text>
+              )
+            }
+            role="menuitem"
+          >
+            <Box>
+              <Text size="sm">{item.text?.split(" - ")[0]}</Text>
+              {item.info && (
+                <Text size="xs" c="dimmed" lineClamp={1}>
+                  {item.info}
                 </Text>
               )}
-            </ActionIcon>
-          </Tooltip>
+            </Box>
+          </Menu.Item>
         );
       }
 
-      // 3. Menu Item (Group)
-      if (item.type === "menu") {
-        const icon = MENU_ICONS[item.id] || faFontAwesome; // Default icon if missing
+      // Logic for Top-Level Toolbar Buttons (No Menu)
+      // Usually these are frequent actions like Inline Math, Bold, etc.
+      const tooltipLabel = `${item.text} ${item.shortcut ? `(${item.shortcut})` : ""}`;
 
-        return (
-          <Menu
-            key={item.id}
-            shadow="md"
-            width={280}
-            position="right-start"
-            trigger="hover"
-            openDelay={50}
-            closeDelay={200}
-            offset={12}
-            withArrow
+      return (
+        <Tooltip
+          key={item.id}
+          label={tooltipLabel}
+          position="right"
+          openDelay={300}
+          withArrow
+        >
+          <ActionIcon
+            variant="subtle"
+            color="gray.5"
+            onClick={() => item.insert && insertSnippet(item.insert)}
+            size="sm"
+            radius="md"
+            aria-label={tooltipLabel}
           >
-            <Menu.Target>
-              {/* Wrapper div needed because Tooltip/MenuTarget refs can conflict if not careful */}
-              <div
-                style={{
-                  width: "100%",
-                  display: "flex",
-                  justifyContent: "center",
-                }}
-              >
-                <Tooltip
-                  label={item.text}
-                  position="left"
-                  openDelay={300}
-                  withArrow
-                >
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray.5"
-                    size="md"
-                    radius="md"
-                  >
-                    {item.id !== "functions" ? (
-                      <FontAwesomeIcon icon={icon} />
-                    ) : (
-                      <IconMathFunction />
-                    )}
-                  </ActionIcon>
-                </Tooltip>
-              </div>
-            </Menu.Target>
+            {ITEM_ICONS[item.id] ? (
+              <FontAwesomeIcon icon={ITEM_ICONS[item.id]} aria-hidden="true" />
+            ) : (
+              <Text size="xs" fw={700} aria-hidden="true">
+                {item.id.slice(0, 2)}
+              </Text>
+            )}
+          </ActionIcon>
+        </Tooltip>
+      );
+    }
 
-            <Menu.Dropdown
-              bg="var(--mantine-color-default)"
+    // 3. Menu Item (Group)
+    if (item.type === "menu") {
+      const icon = MENU_ICONS[item.id] || faFontAwesome; // Default icon if missing
+      const menuLabel = item.text || item.id;
+
+      return (
+        <Menu
+          key={item.id}
+          shadow="md"
+          width={280}
+          position="right-start"
+          trigger="click"
+          openDelay={100}
+          closeDelay={200}
+          offset={12}
+          withArrow
+        >
+          <Menu.Target>
+            {/* Wrapper div needed because Tooltip/MenuTarget refs can conflict if not careful */}
+            <div
               style={{
-                border: "1px solid var(--mantine-color-default-border)",
+                width: "100%",
+                display: "flex",
+                justifyContent: "center",
               }}
             >
-              {item.text && <Menu.Label>{item.text}</Menu.Label>}
-              {item.items?.map((subItem) => renderItem(subItem, depth + 1))}
-            </Menu.Dropdown>
-          </Menu>
-        );
-      }
+              <Tooltip
+                label={menuLabel}
+                position="left"
+                openDelay={300}
+                withArrow
+              >
+                <ActionIcon
+                  variant="subtle"
+                  color="gray.5"
+                  size="sm"
+                  radius="md"
+                  aria-label={menuLabel}
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                >
+                  {item.id !== "functions" ? (
+                    <FontAwesomeIcon icon={icon} aria-hidden="true" />
+                  ) : (
+                    <FontAwesomeIcon icon={faFontAwesome} aria-hidden="true" />
+                  )}
+                </ActionIcon>
+              </Tooltip>
+            </div>
+          </Menu.Target>
 
-      return null;
-    };
+          <Menu.Dropdown
+            bg="var(--mantine-color-default)"
+            style={{
+              border: "1px solid var(--mantine-color-default-border)",
+            }}
+          >
+            {item.text && <Menu.Label>{item.text}</Menu.Label>}
+            {item.items?.map((subItem) => renderItem(subItem, depth + 1))}
+          </Menu.Dropdown>
+        </Menu>
+      );
+    }
 
-    // --- Data Preparation ---
-    // Extract the children of the 'main/math' group to display on the toolbar
-    const rootItems = useMemo(() => {
-      const root = MATH_TOOLBAR_ITEMS.find((i) => i.id === "main/math");
-      return root?.items || [];
-    }, []);
+    return null;
+  };
 
-    // --- Main Render ---
-    return (
-      <Stack
-        gap={8}
-        p={4}
-        bg="var(--mantine-color-body)"
-        style={{
-          borderRight: "none",
-          overflowY: "auto",
-          width: 40, // Slightly wider for better click targets
-          flexShrink: 0,
-          alignItems: "center",
-          height: "100%",
-        }}
-      >
-        {rootItems.map((item) => renderItem(item))}
-      </Stack>
-    );
-  },
-);
+  // --- Data Preparation ---
+  // Extract the children of the 'main/math' group to display on the toolbar
+  const rootItems = useMemo(() => {
+    const root = MATH_TOOLBAR_ITEMS.find((i) => i.id === "main/math");
+    return root?.items || [];
+  }, []);
+
+  // --- Main Render ---
+  return (
+    <Stack
+      gap={8}
+      p={8}
+      bg="var(--mantine-color-body)"
+      style={{
+        borderRight: "none",
+        overflowY: "auto",
+        minWidth: 44,
+        flexShrink: 0,
+        alignItems: "center",
+        height: "100%",
+      }}
+      role="toolbar"
+      aria-label="Math toolbar"
+    >
+      {rootItems.map((item) => renderItem(item))}
+    </Stack>
+  );
+});

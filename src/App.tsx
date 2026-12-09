@@ -54,6 +54,7 @@ import {
   FileSystemNode,
 } from "./components/layout/Sidebar";
 import { EditorArea } from "./components/layout/EditorArea";
+import { markPerf } from "./services/perfMarks";
 import { StatusBar } from "./components/layout/StatusBar";
 
 // --- UI Components ---
@@ -106,7 +107,8 @@ import { useCompilation } from "./hooks/useCompilation";
 import { usePdfState } from "./hooks/usePdfState";
 import { useCursorStore } from "./stores/cursorStore";
 import { usePendingWriteListener } from "./hooks/usePendingWriteListener";
-import { loadLocalMonaco } from "./services/monacoLoader";
+import { loadLocalMonaco, preloadLocalMonaco } from "./services/monacoLoader";
+import { prewarmPdfium } from "./services/pdfiumPrewarm";
 
 const PreambleWizard = lazy(() =>
   import("./components/wizards/PreambleWizard").then((module) => ({
@@ -1713,6 +1715,7 @@ export default function App() {
   const handleOpenFileNode = useCallback(
     async (node: FileSystemNode) => {
       if (node.type === "folder") return;
+      markPerf("open:action", { path: node.path });
 
       // Check if already open
       if (tabs.some((t) => t.id === node.path)) {
@@ -1790,6 +1793,7 @@ export default function App() {
         }
       } else {
         // Handle regular tex/text files
+        markPerf("open:read:start", { path: node.path });
         let content = "";
         try {
           const { readTextFile } = await import("@tauri-apps/plugin-fs");
@@ -1797,6 +1801,7 @@ export default function App() {
         } catch (e) {
           content = `Error reading file: ${String(e)}`;
         }
+        markPerf("open:read:end", { chars: content.length });
 
         openTab({
           id: node.path,
@@ -1805,6 +1810,7 @@ export default function App() {
           content,
           language: "latex",
         });
+        markPerf("open:tab:set", { path: node.path });
       }
     },
     [tabs, setActiveTab, openTab, setShowRightSidebar],
@@ -2393,6 +2399,9 @@ export default function App() {
 
   const handleOpenFileFromTable = useCallback(
     (path: string) => {
+      if (/\.(?:tex|dtex|sty|cls|bib|dtx|ins)$/i.test(path)) {
+        void loadLocalMonaco().catch(() => {});
+      }
       // Adapt path to FileSystemNode
       const node: FileSystemNode = {
         id: path,
@@ -2408,6 +2417,38 @@ export default function App() {
     },
     [handleOpenFileNode],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (
+        callback: () => void,
+        options?: { timeout: number },
+      ) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const preload = () => {
+      if (cancelled) return;
+      preloadLocalMonaco();
+      // The first pdfium call binds the native library; paying it here keeps it
+      // out of the first PDF open. It runs off the JS thread, so it does not
+      // compete with the Monaco import above. The perf harness can switch it
+      // off (`VITE_PERF_PREWARM=0`) to measure the same path without it.
+      const env = import.meta.env as Record<string, string | undefined>;
+      if (env.VITE_PERF_PREWARM !== "0") prewarmPdfium();
+    };
+    const idleId = idleWindow.requestIdleCallback
+      ? idleWindow.requestIdleCallback(preload, { timeout: 1200 })
+      : window.setTimeout(preload, 300);
+    return () => {
+      cancelled = true;
+      if (idleWindow.cancelIdleCallback) {
+        idleWindow.cancelIdleCallback(idleId);
+      } else {
+        window.clearTimeout(idleId);
+      }
+    };
+  }, []);
 
   const handleOpenFileAtLine = useCallback(
     (path: string, lineNumber: number) => {

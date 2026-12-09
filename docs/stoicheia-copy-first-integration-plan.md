@@ -1196,8 +1196,8 @@ Phase 6 slice 3 test infrastructure is complete:
   arm64 label. The exact-preview integration test, all three portable
   process-tree tests, workflow contract, and Rust formatting pass again on the
   local Linux reference machine.
-- The all-release-OS gate and the broader timeout/cleanup checkbox stay open
-  until those four native workflow jobs have produced green results.
+- The GitHub-hosted all-release-OS matrix completed green on Windows x64,
+  Linux x64, Intel Mac, and Apple Silicon, closing the native release gate.
 
 Phase 6 slice 4 responsiveness hardening is complete:
 
@@ -1215,10 +1215,9 @@ Phase 6 slice 4 responsiveness hardening is complete:
   750 ms, executes instant parsing concurrently, requires that parse to finish
   within 250 ms, and verifies that the exact process was still active. This
   covers the scheduling contract without requiring a local TeX installation.
-- The all-release-OS native matrix remains the only open Phase 6 release gate.
-  Its workflow/configuration contract and Linux-native execution are green;
-  closing it now requires the committed branch to run on the Windows x64,
-  Intel Mac, and Apple Silicon GitHub-hosted runners.
+- The all-release-OS native matrix completed green on Windows x64, Linux x64,
+  Intel Mac, and Apple Silicon. Together with the workflow/configuration
+  contract and local Linux execution, this closes the Phase 6 release gate.
 - Verification passes: 220 DataTeX Rust tests; 86 copied-engine tests plus one
   ignored benchmark; the delayed exact/instant native integration test and all
   3 process-tree smoke tests; 454 frontend tests plus 1 skipped; all 22 Package
@@ -1520,8 +1519,8 @@ Phase 0's source/test baseline and Phases 1–4 are complete:
 
 Phase 5's document/file bridge and Phase 6's process-cancellation,
 tool-discovery/cache-identity, and portable native smoke-test infrastructure
-are complete. Responsiveness verification and the local Linux-native job are
-green. The next gate is the actual GitHub-hosted native build-matrix run on
-Windows, Linux, Intel Mac, and Apple Silicon.
+are complete. Responsiveness verification, local Linux-native validation, and
+the GitHub-hosted Windows x64, Linux x64, Intel Mac, and Apple Silicon matrix
+are green.
 Embedded New/Open remain represented by DataTeX's own tabs and the in-window
 drawing target selector, not by a second file system.

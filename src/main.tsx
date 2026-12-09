@@ -14,6 +14,14 @@ import "./App.css";
 installGlobalDebugHandlers();
 initializeStoicheiaRuntimePerformanceCapture();
 
+// Dev-only performance probe. `pnpm run perf:tauri` builds with
+// VITE_PERF_PROBE=1; every other build drops this branch and the chunk.
+if (import.meta.env.VITE_PERF_PROBE === "1") {
+  void import("./perf/tauriOpenPathProbe").then((module) =>
+    module.runTauriOpenPathProbe(),
+  );
+}
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />

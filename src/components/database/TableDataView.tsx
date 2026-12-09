@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { invalidateResourcesPrefetch } from "../../stores/databaseStore";
 import {
   Table,
   ScrollArea,
@@ -156,6 +157,8 @@ export const TableDataView: React.FC<TableDataViewProps> = ({
       newData[rowIndex] = { ...newData[rowIndex], [col]: editValue };
       setData(newData);
 
+      // The saved cell may belong to `resources`: drop the prefetched rows.
+      invalidateResourcesPrefetch();
       setEditingCell(null);
     } catch (e) {
       console.error("Update failed:", e);

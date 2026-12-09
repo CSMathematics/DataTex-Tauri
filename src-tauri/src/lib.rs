@@ -17,6 +17,7 @@ mod history;
 mod lsp;
 mod package_studio;
 mod pdf_renderer;
+pub mod perf_native;
 mod search;
 mod texlab_downloader;
 mod tools;
@@ -6412,7 +6413,9 @@ async fn lsp_shutdown(state: State<'_, AppState>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    perf_native::mark("native:run-enter");
     diagnostics::init();
+    perf_native::mark("native:diagnostics-init");
     tauri::Builder::default()
         .manage(AppState {
             db_manager: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
@@ -6423,6 +6426,7 @@ pub fn run() {
             )),
         })
         .setup(|app| {
+            perf_native::mark("native:setup-start");
             pdf_renderer::configure_resource_dir(app.path().resource_dir().ok());
             let proj_dirs = ProjectDirs::from("", "", "datatex");
             let data_dir = if let Some(proj_dirs) = proj_dirs {
@@ -6440,10 +6444,12 @@ pub fn run() {
             // Initialize Vector Store
             let vectors_path = vectors::get_vectors_path(app.handle());
             println!("Loading Vector Store from: {:?}", vectors_path);
+            perf_native::mark("native:load-store-start");
             let vector_store = vectors::load_store(&vectors_path).unwrap_or_else(|e| {
                 eprintln!("Failed to load vector store: {}", e);
                 vectors::VectorStore::new()
             });
+            perf_native::mark("native:load-store-end");
             app.manage(VectorStoreState(std::sync::Arc::new(
                 tokio::sync::Mutex::new(vector_store),
             )));
@@ -6477,7 +6483,18 @@ pub fn run() {
                     }
                 }
             });
+            perf_native::mark("native:setup-end");
             Ok(())
+        })
+        // Page-load marks: the webview's own navigation start and finish, which
+        // the frontend cannot see from inside the document.
+        .on_page_load(|_webview, payload| {
+            let event = format!("{:?}", payload.event());
+            perf_native::mark(if event.contains("Started") {
+                "native:page-load-started"
+            } else {
+                "native:page-load-finished"
+            });
         })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -6656,6 +6673,9 @@ pub fn run() {
             package_studio::package_studio_list_math_imports_cmd,
             package_studio::package_studio_list_builders_cmd,
             package_studio::package_studio_list_builder_options_cmd,
+            package_studio::package_studio_list_presets_cmd,
+            package_studio::package_studio_save_preset_cmd,
+            package_studio::package_studio_delete_preset_cmd,
             package_studio::package_studio_plan_add_package_cmd,
             package_studio::package_studio_plan_apply_builder_configuration_cmd,
             package_studio::package_studio_plan_generated_block_cmd,
@@ -6747,8 +6767,13 @@ pub fn run() {
             pdf_renderer::pdfium_close_document_cmd,
             pdf_renderer::pdfium_clear_documents_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                perf_native::mark("native:event-loop-ready");
+            }
+        });
 }
 
 // ============================================================================

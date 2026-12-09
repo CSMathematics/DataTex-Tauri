@@ -31,11 +31,20 @@ const rustBuilderRegistrySource = await source(
 const rustTablesBuilderSource = await source(
   "src-tauri/src/package_studio/builders/tables.rs",
 );
+const rustEnumitemBuilderSource = await source(
+  "src-tauri/src/package_studio/builders/enumitem.rs",
+);
 const rustSiunitxBuilderSource = await source(
   "src-tauri/src/package_studio/builders/siunitx.rs",
 );
 const rustMathBuilderSource = await source(
   "src-tauri/src/package_studio/builders/math.rs",
+);
+const rustPresetSource = await source(
+  "src-tauri/src/package_studio/presets.rs",
+);
+const presetMigrationSource = await source(
+  "src-tauri/migrations/023_package_studio_presets.sql",
 );
 const stoicheiaLoaderSource = await source(
   "src/features/stoicheia/bridge/loadFrontend.ts",
@@ -105,6 +114,37 @@ test("Package Studio uses the left sidebar as the only builder selector", () => 
     "filteredBuilders.map((builder)",
     "central Package Studio workspace",
   );
+});
+
+test("Package Studio presets use one versioned Rust and SQLite contract", () => {
+  assertIncludes(
+    presetMigrationSource,
+    "CREATE TABLE IF NOT EXISTS package_studio_presets",
+    "preset migration",
+  );
+  assertIncludes(
+    presetMigrationSource,
+    "UNIQUE(scope, scope_key, builder_id, name)",
+    "preset identity",
+  );
+  assertIncludes(
+    rustPresetSource,
+    "PACKAGE_PRESET_SCHEMA_VERSION",
+    "preset schema version",
+  );
+  assertIncludes(
+    rustPresetSource,
+    "builder.capabilities.supports_presets",
+    "builder preset capability guard",
+  );
+  for (const command of [
+    "package_studio_list_presets_cmd",
+    "package_studio_save_preset_cmd",
+    "package_studio_delete_preset_cmd",
+  ]) {
+    assertIncludes(rustLibSource, command, "Tauri preset command registry");
+    assertIncludes(serviceSource, command, "frontend preset service");
+  }
 });
 
 test("Graphics Studio stays behind a conditional lazy frontend boundary", () => {
@@ -893,7 +933,7 @@ test("Enumitem builder is wired end to end through Rust, Tauri, service, and UI"
 test("Enumitem import path uses active file content and exposes label presets", () => {
   assertIncludes(
     workspaceSource,
-    "activeFileContent={activeFileContent}",
+    "activeFileContent={debouncedFileContent}",
     "workspace active source handoff",
   );
   assertIncludes(
@@ -915,6 +955,21 @@ test("Enumitem import path uses active file content and exposes label presets", 
     rustPackageStudioSource,
     "imports_enumitem_setup_from_existing_source",
     "Rust enumitem import regression test",
+  );
+  assertIncludes(
+    workspaceSource,
+    "startEditingCustomList",
+    "enumitem imported-list edit flow",
+  );
+  assertIncludes(
+    workspaceSource,
+    "editingListName ? faCheck : faPlus",
+    "enumitem add/save action state",
+  );
+  assertIncludes(
+    rustEnumitemBuilderSource,
+    "inline_custom_list_always_adds_inline_package_requirement",
+    "enumitem inline requirement regression",
   );
 });
 
@@ -1002,7 +1057,7 @@ test("Fancyhdr import path is wired from Rust to the active Package Studio UI", 
   );
   assertIncludes(
     workspaceSource,
-    "activeFileContent={activeFileContent}",
+    "activeFileContent={debouncedFileContent}",
     "fancyhdr active source handoff",
   );
 });
@@ -1202,7 +1257,7 @@ test("Graphicx builder is wired end to end with body snippet insertion", () => {
   );
   assertIncludes(
     workspaceSource,
-    "activeFileContent={activeFileContent}",
+    "activeFileContent={debouncedFileContent}",
     "workspace graphicx active source prop",
   );
   assertIncludes(
@@ -1287,6 +1342,21 @@ test("Table Workbench builder is wired end to end with body snippet insertion", 
     serviceSource,
     "columnWeights: string[];",
     "frontend table tabularray column weights",
+  );
+  assertIncludes(
+    serviceSource,
+    "fontSize: string;",
+    "frontend table font-size setting",
+  );
+  assertIncludes(
+    serviceSource,
+    "rowStretch: number;",
+    "frontend table row-stretch setting",
+  );
+  assertIncludes(
+    serviceSource,
+    "theme: string;",
+    "frontend tabularray theme setting",
   );
   assertIncludes(
     workspaceSource,
@@ -1395,8 +1465,28 @@ test("Table Workbench builder is wired end to end with body snippet insertion", 
   );
   assertIncludes(
     workspaceSource,
-    'aria-label="Active tabularray column weight"',
-    "table tabularray weighted column control",
+    'aria-label="Active table column width or weight"',
+    "table weighted or paragraph-width column control",
+  );
+  assertIncludes(
+    workspaceSource,
+    'aria-label="Table font size"',
+    "legacy table font-size control",
+  );
+  assertIncludes(
+    workspaceSource,
+    'aria-label="Table row stretch"',
+    "legacy table row-stretch control",
+  );
+  assertIncludes(
+    workspaceSource,
+    'aria-label="Tabularray theme"',
+    "legacy tabularray theme control",
+  );
+  assertIncludes(
+    workspaceSource,
+    "navigator.clipboard.writeText(output.code)",
+    "table generated-code copy action",
   );
   assertIncludes(
     workspaceSource,
@@ -1432,6 +1522,16 @@ test("Table Workbench builder is wired end to end with body snippet insertion", 
     rustTablesBuilderSource,
     "valign=",
     "tabularray vertical alignment output",
+  );
+  assertIncludes(
+    rustTablesBuilderSource,
+    "standard_table_preserves_legacy_font_stretch_and_paragraph_columns",
+    "legacy standard-table output regression",
+  );
+  assertIncludes(
+    rustTablesBuilderSource,
+    "tabularray_preserves_legacy_theme_output",
+    "legacy tabularray theme regression",
   );
   assertIncludes(
     rustTablesBuilderSource,
@@ -1558,8 +1658,23 @@ test("Siunitx builder is wired end to end with setup and body snippets", () => {
   );
   assertIncludes(
     workspaceSource,
-    '"\\\\yotta"',
-    "siunitx full SI prefix catalog",
+    '"\\\\quecto"',
+    "siunitx 2022 quecto prefix",
+  );
+  assertIncludes(
+    workspaceSource,
+    '"\\\\ronto"',
+    "siunitx 2022 ronto prefix",
+  );
+  assertIncludes(
+    workspaceSource,
+    '"\\\\ronna"',
+    "siunitx 2022 ronna prefix",
+  );
+  assertIncludes(
+    workspaceSource,
+    '"\\\\quetta"',
+    "siunitx 2022 quetta prefix",
   );
   assertIncludes(
     workspaceSource,
@@ -1681,7 +1796,7 @@ test("AMS math builder is wired end to end with environments, matrices, and math
   );
   assertIncludes(
     workspaceSource,
-    "activeFileContent={activeFileContent}",
+    "activeFileContent={debouncedFileContent}",
     "workspace math source import prop",
   );
   assertIncludes(
@@ -1831,7 +1946,32 @@ test("AMS math builder is wired end to end with environments, matrices, and math
   );
   assertIncludes(
     rustPackageStudioSource,
+    "imports_conventional_braced_paired_delimiter_declaration",
+    "math conventional paired-delimiter import regression",
+  );
+  assertIncludes(
+    rustPackageStudioSource,
+    "validates_representative_math_heavy_document",
+    "math representative large-document regression",
+  );
+  assertIncludes(
+    rustPackageStudioSource,
+    "next_utf8_boundary",
+    "math UTF-8-safe delimiter scanning",
+  );
+  assertIncludes(
+    rustPackageStudioSource,
     "imported_source_range",
     "math imported source range tracking",
+  );
+  assertIncludes(
+    workspaceSource,
+    "function useNearViewportOnce(",
+    "math preview keeps the KaTeX chunk deferred until it is reachable",
+  );
+  assertIncludes(
+    workspaceSource,
+    "if (katexInstance || !nearViewport) return;",
+    "math preview loads KaTeX only after the preview enters view",
   );
 });

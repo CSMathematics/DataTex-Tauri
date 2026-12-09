@@ -64,19 +64,22 @@ async function typeScriptModuleUrl(filePath) {
       `TypeScript transpilation failed for ${absolutePath}`,
     );
 
-    // transpileModule has already erased type-only imports. Rewriting quoted
-    // relative module specifiers is sufficient for these configuration files.
-    const relativeImport = /(["'])(\.\.?\/[^"'\n]+)\1/g;
-    const matches = [...transpiled.outputText.matchAll(relativeImport)];
+    // transpileModule has already erased type-only imports. Resolve relative
+    // TypeScript modules recursively and anchor package imports to this file,
+    // since data URLs cannot resolve bare package specifiers themselves.
+    const moduleSpecifier = /(from\s*|import\s*)["']([^"'\n]+)["']/g;
+    const matches = [...transpiled.outputText.matchAll(moduleSpecifier)];
     let cursor = 0;
     let javascript = "";
 
     for (const match of matches) {
       const matchStart = match.index;
-      const dependencyPath = resolveTypeScriptImport(absolutePath, match[2]);
-      const dependencyUrl = await typeScriptModuleUrl(dependencyPath);
+      const specifier = match[2];
+      const dependencyUrl = specifier.startsWith(".")
+        ? await typeScriptModuleUrl(resolveTypeScriptImport(absolutePath, specifier))
+        : import.meta.resolve(specifier);
       javascript += transpiled.outputText.slice(cursor, matchStart);
-      javascript += JSON.stringify(dependencyUrl);
+      javascript += `${match[1]}${JSON.stringify(dependencyUrl)}`;
       cursor = matchStart + match[0].length;
     }
     javascript += transpiled.outputText.slice(cursor);
@@ -1158,6 +1161,9 @@ test("Monaco runtime redefines only changed themes and never remounts or switche
           providerRegistrations += 1;
           return { dispose() {} };
         },
+        registerHoverProvider() {
+          return { dispose() {} };
+        },
       },
     };
     return monaco;
@@ -1176,8 +1182,8 @@ test("Monaco runtime redefines only changed themes and never remounts or switche
 
   assert.equal(firstMonaco.definitions.length, 5);
   assert.equal(secondMonaco.definitions.length, 5);
-  assert.equal(firstMonaco.providerRegistrations, 1);
-  assert.equal(secondMonaco.providerRegistrations, 1);
+  assert.equal(firstMonaco.providerRegistrations, 2);
+  assert.equal(secondMonaco.providerRegistrations, 2);
   assert.equal(
     firstMonaco.definitions
       .find(({ themeId }) => themeId === "data-tex-dark")

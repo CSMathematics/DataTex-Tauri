@@ -16,6 +16,12 @@ manual review can all reuse the same expected output.
   output.
 - `code-minted-default.tex`: default `generateCodeHighlighting("minted")`
   output.
+- `siunitx-heavy-document.tex`: representative active document with global
+  setup, modern number/unit/quantity/list/range snippets, legacy compatibility
+  diagnostics, 2022 SI prefixes, and deterministic last-snippet hydration.
+- `math-heavy-document.tex`: representative Unicode document with multiple AMS
+  environments, a starred matrix, nested cases, all delimiter styles,
+  mathtools commands, tag references, comments, and escaped currency markers.
 
 ## Migration Rule
 

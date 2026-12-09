@@ -79,17 +79,26 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
   // --- Structure Menu Component ---
   const StructureMenu = ({ label, cmd }: { label: string; cmd: string }) => {
     return (
-      <Menu shadow="sm" width={150}>
+      <Menu shadow="sm" width={180} trigger="click" openDelay={100} closeDelay={200}>
         <Menu.Target>
           <Tooltip label={`${cmd} options`}>
-            <ActionIcon variant="subtle" size="xs" color="gray.5" w={36}>
-              <Group gap={2}>
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              color="gray.5"
+              w={44}
+              aria-label={`${cmd} options`}
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              <Group gap={4}>
                 <Text size="xs" fw={700}>
                   {label}
                 </Text>
                 <FontAwesomeIcon
                   icon={faChevronDown}
                   style={{ fontSize: 8, opacity: 0.5 }}
+                  aria-hidden="true"
                 />
               </Group>
             </ActionIcon>
@@ -100,10 +109,10 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
           style={{ border: "1px solid var(--mantine-color-default-border)" }}
         >
           <Menu.Item
-            color="white"
             onClick={() => wrapSelection(`\\${cmd}{`, "}")}
+            role="menuitem"
           >
-            <Text size="xs">
+            <Text size="sm">
               <Text span fw={700}>
                 \{cmd}
               </Text>{" "}
@@ -111,10 +120,10 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             </Text>
           </Menu.Item>
           <Menu.Item
-            color="white"
             onClick={() => wrapSelection(`\\${cmd}*{`, "}")}
+            role="menuitem"
           >
-            <Text size="xs">
+            <Text size="sm">
               <Text span fw={700}>
                 \{cmd}*
               </Text>{" "}
@@ -133,9 +142,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "formatting",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -145,71 +154,78 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.bold")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\textbf{", "}")}
+                aria-label={t("editorToolbar.bold")}
               >
-                <FontAwesomeIcon icon={faBold} size="xs" />
+                <FontAwesomeIcon icon={faBold} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.italic")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\textit{", "}")}
+                aria-label={t("editorToolbar.italic")}
               >
-                <FontAwesomeIcon icon={faItalic} size="xs" />
+                <FontAwesomeIcon icon={faItalic} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.underline")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\underline{", "}")}
+                aria-label={t("editorToolbar.underline")}
               >
-                <FontAwesomeIcon icon={faUnderline} size="xs" />
+                <FontAwesomeIcon icon={faUnderline} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.strikethrough")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\st{", "}")}
+                aria-label={t("editorToolbar.strikethrough")}
               >
-                <FontAwesomeIcon icon={faStrikethrough} size="xs" />
+                <FontAwesomeIcon icon={faStrikethrough} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.text")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\text{", "}")}
+                aria-label={t("editorToolbar.text")}
               >
-                <FontAwesomeIcon icon={faFont} size="xs" />
+                <FontAwesomeIcon icon={faFont} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.highlight")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\hl{", "}")}
+                aria-label={t("editorToolbar.highlight")}
               >
-                <FontAwesomeIcon icon={faPen} size="xs" />
+                <FontAwesomeIcon icon={faPen} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.code")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\texttt{", "}")}
+                aria-label={t("editorToolbar.code")}
               >
-                <FontAwesomeIcon icon={faCode} size="xs" />
+                <FontAwesomeIcon icon={faCode} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
           </Group>
@@ -219,9 +235,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "headings",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -240,9 +256,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "align",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -252,36 +268,46 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.alignLeft")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapEnvironment("flushleft")}
+                aria-label={t("editorToolbar.alignLeft")}
               >
-                <FontAwesomeIcon icon={faAlignLeft} size="xs" />
+                <FontAwesomeIcon icon={faAlignLeft} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.alignCenter")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapEnvironment("center")}
+                aria-label={t("editorToolbar.alignCenter")}
               >
-                <FontAwesomeIcon icon={faAlignCenter} size="xs" />
+                <FontAwesomeIcon icon={faAlignCenter} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.alignRight")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapEnvironment("flushright")}
+                aria-label={t("editorToolbar.alignRight")}
               >
-                <FontAwesomeIcon icon={faAlignRight} size="xs" />
+                <FontAwesomeIcon icon={faAlignRight} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.justify")}>
-              <ActionIcon variant="subtle" size="xs" color="gray.5" disabled>
-                <FontAwesomeIcon icon={faAlignJustify} size="xs" />
+              <ActionIcon
+                variant="subtle"
+                size="sm"
+                color="gray.5"
+                disabled
+                aria-disabled="true"
+                aria-label={t("editorToolbar.justify")}
+              >
+                <FontAwesomeIcon icon={faAlignJustify} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
           </Group>
@@ -291,9 +317,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "lists",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -303,45 +329,49 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.quote")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapEnvironment("quote")}
+                aria-label={t("editorToolbar.quote")}
               >
-                <FontAwesomeIcon icon={faQuoteRight} size="xs" />
+                <FontAwesomeIcon icon={faQuoteRight} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.ellipsis")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => insertText("\\dots")}
+                aria-label={t("editorToolbar.ellipsis")}
               >
-                <FontAwesomeIcon icon={faEllipsisH} size="xs" />
+                <FontAwesomeIcon icon={faEllipsisH} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.bulletList")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() =>
                   insertText("\\begin{itemize}\n  \\item \n\\end{itemize}")
                 }
+                aria-label={t("editorToolbar.bulletList")}
               >
-                <FontAwesomeIcon icon={faListUl} size="xs" />
+                <FontAwesomeIcon icon={faListUl} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.numberedList")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() =>
                   insertText("\\begin{enumerate}\n  \\item \n\\end{enumerate}")
                 }
+                aria-label={t("editorToolbar.numberedList")}
               >
-                <FontAwesomeIcon icon={faListOl} size="xs" />
+                <FontAwesomeIcon icon={faListOl} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
           </Group>
@@ -351,9 +381,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "math",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -363,11 +393,12 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.inlineMath")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("$", "$")}
+                aria-label={t("editorToolbar.inlineMath")}
               >
-                <Text size="xs" fw={200}>
+                <Text size="xs" fw={200} aria-hidden="true">
                   Σ
                 </Text>
               </ActionIcon>
@@ -375,11 +406,12 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.displayMath")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\[", "\\]")}
+                aria-label={t("editorToolbar.displayMath")}
               >
-                <Text size="xs" fw={700}>
+                <Text size="xs" fw={700} aria-hidden="true">
                   Σ
                 </Text>
               </ActionIcon>
@@ -387,21 +419,23 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.subscript")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("_{", "}")}
+                aria-label={t("editorToolbar.subscript")}
               >
-                <FontAwesomeIcon icon={faSubscript} size="xs" />
+                <FontAwesomeIcon icon={faSubscript} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.superscript")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("^{", "}")}
+                aria-label={t("editorToolbar.superscript")}
               >
-                <FontAwesomeIcon icon={faSuperscript} size="xs" />
+                <FontAwesomeIcon icon={faSuperscript} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
           </Group>
@@ -411,9 +445,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "spacing",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -423,11 +457,12 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.horizontalSpace")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => insertText("\\hspace{length}")}
+                aria-label={t("editorToolbar.horizontalSpace")}
               >
-                <Text size="xs" fw={700}>
+                <Text size="xs" fw={700} aria-hidden="true">
                   HS
                 </Text>
               </ActionIcon>
@@ -435,11 +470,12 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.verticalSpace")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => insertText("\\vspace{length}")}
+                aria-label={t("editorToolbar.verticalSpace")}
               >
-                <Text size="xs" fw={700}>
+                <Text size="xs" fw={700} aria-hidden="true" >
                   VS
                 </Text>
               </ActionIcon>
@@ -451,9 +487,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "links",
         render: () => (
           <Group
-            gap={2}
+            gap={8}
             bg="var(--app-panel-bg)"
-            p={2}
+            p={8}
             style={{
               borderRadius: 4,
               flexShrink: 0,
@@ -463,16 +499,24 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
             <Tooltip label={t("editorToolbar.link")}>
               <ActionIcon
                 variant="subtle"
-                size="xs"
+                size="sm"
                 color="gray.5"
                 onClick={() => wrapSelection("\\href{url}{", "}")}
+                aria-label={t("editorToolbar.link")}
               >
-                <FontAwesomeIcon icon={faLink} size="xs" />
+                <FontAwesomeIcon icon={faLink} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.unlink")}>
-              <ActionIcon variant="subtle" size="xs" color="gray.5" disabled>
-                <FontAwesomeIcon icon={faUnlink} size="xs" />
+              <ActionIcon
+                variant="subtle"
+                size="sm"
+                color="gray.5"
+                disabled
+                aria-disabled="true"
+                aria-label={t("editorToolbar.unlink")}
+              >
+                <FontAwesomeIcon icon={faUnlink} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
           </Group>
@@ -591,9 +635,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
   return (
     <div ref={containerRef} style={{ width: "100%", overflow: "hidden" }}>
       <Group
-        p={4}
+        p={16}
         bg="var(--mantine-color-body)"
-        gap={8}
+        gap={16}
         wrap="nowrap"
         style={{ borderBottom: "none", paddingBottom: "9px" }}
       >
@@ -602,10 +646,24 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         ))}
 
         {hiddenGroups.length > 0 && (
-          <Menu shadow="md" width={200} position="bottom-end">
+          <Menu
+            shadow="md"
+            width={220}
+            position="bottom-end"
+            trigger="click"
+            openDelay={100}
+            closeDelay={200}
+          >
             <Menu.Target>
-              <ActionIcon variant="subtle" size="md" color="gray">
-                <FontAwesomeIcon icon={faEllipsisV} />
+              <ActionIcon
+                variant="subtle"
+                size="sm"
+                color="gray"
+                aria-label="More toolbar options"
+                aria-haspopup="true"
+                aria-expanded="false"
+              >
+                <FontAwesomeIcon icon={faEllipsisV} aria-hidden="true" />
               </ActionIcon>
             </Menu.Target>
             <Menu.Dropdown
@@ -617,7 +675,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               {hiddenGroups.map((group) => (
                 <Box
                   key={group.id}
-                  p={4}
+                  p={8}
                   style={{
                     borderBottom:
                       "1px solid var(--mantine-color-default-border)",
@@ -640,7 +698,8 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               visibility: "hidden",
               pointerEvents: "none",
               display: "flex",
-              gap: 8,
+              gap: 16,
+              padding: 16,
             }}
             aria-hidden="true"
           >

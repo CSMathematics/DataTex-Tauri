@@ -1,5 +1,11 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import { markPerf } from "../services/perfMarks";
+
+// Perf diagnostic: each fetch gets its own mark name, so the harness sees every
+// one instead of only the first (the panel also fetches at startup). Inert
+// outside probe builds.
+let resourcesFetchSeq = 0;
 
 export interface Collection {
   name: string;
@@ -121,6 +127,58 @@ export interface GraphLink {
 let selectedCollectionRequest = 0;
 let loadedResourcesRequest = 0;
 
+/**
+ * One-shot resource cache for the first collection click.
+ *
+ * The database panel mounts at startup (Sidebar keeps it alive), but the rows
+ * only arrive when the user picks a collection: `get_resources_by_collections_cmd`
+ * costs ~90 ms for 17 rows (PERF.md, 2026-12-09). The prefetch fills this at
+ * idle, `setLoadedCollections` serves it once and refreshes in the background.
+ * The entry is deleted on use, so a stale list can never serve two clicks.
+ */
+const resourcesCache = new Map<string, Resource[]>();
+const resourcesCacheKey = (collections: string[]) =>
+  [...collections].sort().join("\u0000");
+
+// Bumped by every invalidation. A prefetch that started before a write must not
+// re-add its now-stale list after the write cleared the cache.
+let resourcesCacheGeneration = 0;
+
+/** Drops the prefetched rows. Call it before anything that changes the rows. */
+const invalidateResourcesCache = () => {
+  resourcesCacheGeneration += 1;
+  resourcesCache.clear();
+};
+
+/**
+ * Same invalidation for code outside this store (for example the generic table
+ * editor, which can write any column of `resources` through `update_cell_cmd`).
+ */
+export const invalidateResourcesPrefetch = () => invalidateResourcesCache();
+
+const prefetchResources = async (collections: string[]) => {
+  const key = resourcesCacheKey(collections);
+  if (resourcesCache.has(key)) return;
+  const generation = resourcesCacheGeneration;
+  const startedAt = performance.now();
+  try {
+    const rows = await invoke<Resource[]>("get_resources_by_collections_cmd", {
+      collections,
+    });
+    // A write (import, delete, edit, move) ran meanwhile: the answer is old.
+    if (generation !== resourcesCacheGeneration) return;
+    // Only one list is ever worth keeping: the next collection switch refetches.
+    resourcesCache.clear();
+    resourcesCache.set(key, rows);
+    markPerf("db:rows:prefetch", {
+      ms: Math.round(performance.now() - startedAt),
+      rows: rows.length,
+    });
+  } catch {
+    // A failed prefetch only means the click pays the query, as before.
+  }
+};
+
 export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   collections: [],
   resources: [],
@@ -135,6 +193,10 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     try {
       const collections = await invoke<Collection[]>("get_collections_cmd");
       set({ collections, isLoading: false });
+      // Warm the rows of the first collection so its first click does not pay
+      // the query. Runs after the set, so it never delays this render.
+      const firstCollection = collections[0]?.name;
+      if (firstCollection) void prefetchResources([firstCollection]);
     } catch (err: any) {
       set({ error: err.toString(), isLoading: false });
     }
@@ -178,12 +240,19 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
 
     // Fetch resources for all loaded collections
     try {
+      const fetchSeq = (resourcesFetchSeq += 1);
+      const fetchStartedAt = performance.now();
       const allResources = await invoke<Resource[]>(
         "get_resources_by_collections_cmd",
         {
           collections: newLoadedCollections,
         },
       );
+      markPerf(`db:rows:fetch:${fetchSeq}`, {
+        ms: Math.round(performance.now() - fetchStartedAt),
+        rows: allResources.length,
+        path: "toggle",
+      });
 
       if (requestId === loadedResourcesRequest) {
         set({ allLoadedResources: allResources, isLoading: false });
@@ -206,13 +275,37 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       return;
     }
 
+    // Serve the prefetched rows at once and refresh behind the click. The
+    // entry is consumed here so the same list can never be served twice.
+    const cacheKey = resourcesCacheKey(collections);
+    const cached = resourcesCache.get(cacheKey);
+    if (cached) {
+      resourcesCache.delete(cacheKey);
+      set({ allLoadedResources: cached, isLoading: false });
+      markPerf("db:rows:cache-hit", { rows: cached.length });
+      // No refresh here: any call to `fetchResourcesForLoadedCollections` or a
+      // cache-miss `setLoadedCollections` means the rows were re-read, so both
+      // clear the cache. A second render right after the click delayed the
+      // first rows by ~200 ms (measured).
+      return;
+    }
+
     try {
+      const fetchSeq = (resourcesFetchSeq += 1);
+      const fetchStartedAt = performance.now();
       const allResources = await invoke<Resource[]>(
         "get_resources_by_collections_cmd",
         {
           collections,
         },
       );
+      markPerf(`db:rows:fetch:${fetchSeq}`, {
+        ms: Math.round(performance.now() - fetchStartedAt),
+        rows: allResources.length,
+        path: "setLoaded",
+      });
+      // Fresh read: the prefetched list is replaced from now on.
+      invalidateResourcesCache();
 
       if (requestId === loadedResourcesRequest) {
         set({ allLoadedResources: allResources, isLoading: false });
@@ -227,6 +320,9 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   fetchResourcesForLoadedCollections: async () => {
     const { loadedCollections } = get();
     const requestId = ++loadedResourcesRequest;
+    // Called after every write, with or without a loaded collection: the rows
+    // may have changed either way, so the prefetched list always goes.
+    invalidateResourcesCache();
     if (loadedCollections.length === 0) {
       set({ allLoadedResources: [], isLoading: false });
       return;
@@ -235,13 +331,23 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     set({ isLoading: true });
     try {
       // Fetch all collections using batch command (single IPC call)
+      const fetchSeq = (resourcesFetchSeq += 1);
+      const fetchStartedAt = performance.now();
       const allResources = await invoke<Resource[]>(
         "get_resources_by_collections_cmd",
         {
           collections: loadedCollections,
         },
       );
+      markPerf(`db:rows:fetch:${fetchSeq}`, {
+        ms: Math.round(performance.now() - fetchStartedAt),
+        rows: allResources.length,
+        collections: loadedCollections.length,
+      });
 
+      // A re-read (after an import, a delete or a project switch) makes the
+      // prefetched list stale, so drop it.
+      invalidateResourcesCache();
       if (requestId === loadedResourcesRequest) {
         set({ allLoadedResources: allResources, isLoading: false });
       }
@@ -253,6 +359,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   importFolder: async (path: string, name: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true });
     try {
       await invoke("import_folder_cmd", { path, collectionName: name });
@@ -271,6 +378,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   addFolderToCollection: async (collectionName: string, path: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true });
     try {
       await invoke("import_folder_cmd", { path, collectionName });
@@ -285,6 +393,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   createCollection: async (name: string, path: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("create_collection_cmd", { name, path });
@@ -296,6 +405,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   deleteCollection: async (name: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       // Call the backend command to delete the collection
@@ -326,6 +436,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   selectResource: (id: string | null) => set({ activeResourceId: id }),
 
   deleteResource: async (id: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("delete_resource_cmd", { id });
@@ -351,6 +462,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     content: string,
     metadata?: LatexFileMetadata,
   ) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("create_resource_cmd", {
@@ -368,6 +480,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   createFolder: async (path: string, collection: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("create_folder_cmd", {
@@ -383,6 +496,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   importFile: async (path: string, collection: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("import_file_cmd", { path, collectionName: collection });
@@ -395,6 +509,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   updateResourceMetadata: async (id: string, metadata: LatexFileMetadata) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("update_cell_cmd", {
@@ -414,6 +529,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   setResourceMetadataLocal: (id, metadata) => {
+    invalidateResourcesCache();
     const updateResource = (resource: Resource) =>
       resource.id === id ? { ...resource, metadata } : resource;
 
@@ -428,6 +544,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     targetId: string,
     relationType: string,
   ) => {
+    invalidateResourcesCache();
     try {
       await invoke("link_resources_cmd", { sourceId, targetId, relationType });
     } catch (err: any) {
@@ -449,6 +566,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   updateResourceKind: async (id: string, kind: string) => {
+    invalidateResourcesCache();
     try {
       await invoke("update_cell_cmd", {
         tableName: "resources",
@@ -470,6 +588,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   moveResource: async (id: string, newCollection: string) => {
+    invalidateResourcesCache();
     set({ isLoading: true, error: null });
     try {
       await invoke("update_cell_cmd", {

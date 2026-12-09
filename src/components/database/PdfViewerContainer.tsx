@@ -40,6 +40,11 @@ import {
 } from "@tabler/icons-react";
 import { LoadingState, EmptyState } from "../ui";
 import { debugLog } from "../../utils/debugLogger";
+import { markPerf } from "../../services/perfMarks";
+import {
+  getPdfiumRendererStatus,
+  type PdfiumRendererStatus,
+} from "../../services/pdfiumPrewarm";
 
 // Constants for virtual scrolling
 const PAGE_BUFFER = 1; // Number of pages to pre-render above/below the active page
@@ -84,27 +89,6 @@ interface SearchMatch {
 }
 
 type PdfSidePanel = "thumbnails" | "outline" | null;
-
-interface PdfiumRendererStatus {
-  available: boolean;
-  message: string;
-  libraryName: string;
-  cacheDir?: string | null;
-}
-
-let pdfiumStatusRequest: Promise<PdfiumRendererStatus> | null = null;
-
-const getPdfiumRendererStatus = () => {
-  if (!pdfiumStatusRequest) {
-    pdfiumStatusRequest = invoke<PdfiumRendererStatus>(
-      "pdfium_renderer_status_cmd",
-    ).catch((error) => {
-      pdfiumStatusRequest = null;
-      throw error;
-    });
-  }
-  return pdfiumStatusRequest;
-};
 
 interface PdfiumPageSize {
   width: number;
@@ -547,6 +531,10 @@ export const PdfViewerContainer = memo(
     const lastSyncCoordsRef = useRef<string | null>(null);
     const searchRunRef = useRef(0);
     const wasVisibleRef = useRef(isVisible);
+
+    useEffect(() => {
+      markPerf("pdf:viewer-mount");
+    }, []);
     const visibilityRefreshFrameRef = useRef<number | null>(null);
     const documentIdentityRef = useRef({ url: pdfUrl, generation: 1 });
     const loadedDocumentGenerationRef = useRef(0);
@@ -665,6 +653,7 @@ export const PdfViewerContainer = memo(
       void getPdfiumRendererStatus()
         .then((status) => {
           if (!cancelled) {
+            markPerf("pdf:status-ready", { available: status.available });
             setPdfiumStatus(status);
           }
         })
@@ -729,6 +718,7 @@ export const PdfViewerContainer = memo(
       setPdfiumDocument(null);
       setLoading(true);
 
+      markPerf("pdf:open-invoke");
       void invoke<PdfiumOpenDocumentResponse>("pdfium_open_document_cmd", {
         path: pdfPath,
       })
@@ -741,6 +731,11 @@ export const PdfViewerContainer = memo(
           }
 
           openedDocId = document.docId;
+          markPerf("pdf:document-opened", {
+            numPages: document.numPages,
+            viewportHeight: containerRef.current?.clientHeight ?? 0,
+            viewportWidth: containerRef.current?.clientWidth ?? 0,
+          });
           setPdfiumDocument(document);
           const firstPage = document.pageSizes[0];
           if (firstPage) {
@@ -807,6 +802,7 @@ export const PdfViewerContainer = memo(
           });
           setPdfiumDocument(null);
           const errorMessage = String(openError);
+          markPerf("pdf:open-error", { message: errorMessage });
           setPdfiumOpenError(errorMessage);
           setError(`Rust PDF renderer failed: ${errorMessage}`);
           setLoading(false);
@@ -827,6 +823,13 @@ export const PdfViewerContainer = memo(
       pdfUrl,
       pdfiumStatus,
     ]);
+
+    useEffect(() => {
+      markPerf("pdf:visible-range", {
+        start: visibleRange.start,
+        end: visibleRange.end,
+      });
+    }, [visibleRange.start, visibleRange.end]);
 
     useLayoutEffect(() => {
       const becameVisible = isVisible && !wasVisibleRef.current;
@@ -1606,7 +1609,9 @@ const PdfiumRenderedPage = memo(function PdfiumRenderedPage({
       draggable={false}
       className="pdf-viewer-rust-page-image"
       data-cache-hit={renderedPage.cacheHit || undefined}
+      data-perf-target="pdf-page"
       onLoad={() => {
+        markPerf("pdf:image-loaded");
         onRenderComplete({
           backend: "pdfium",
           pageNumber,

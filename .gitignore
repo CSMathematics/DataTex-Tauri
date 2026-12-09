@@ -10,7 +10,11 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-perf
 *.local
+
+# Perf harness build output, caches and results
+.perf/
 
 # Editor directories and files
 .vscode/*

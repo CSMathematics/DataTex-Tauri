@@ -66,6 +66,7 @@ impl DatabaseManager {
             include_str!("../../migrations/020_bibliography_attachments.sql"), // 19
             include_str!("../../migrations/021_bibliography_pdf_annotations.sql"), // 20
             include_str!("../../migrations/022_bibliography_federation.sql"), // 21
+            include_str!("../../migrations/023_package_studio_presets.sql"), // 22
         ];
 
         // `user_version` is the number of successfully applied entries in `schemas`.
@@ -555,7 +556,7 @@ mod tests {
             .await
             .expect("fresh schema should initialize");
 
-        assert_eq!(user_version(&pool).await, 21);
+        assert_eq!(user_version(&pool).await, 22);
         for table in [
             "resources",
             "resource_files",
@@ -567,6 +568,7 @@ mod tests {
             "bib_entry_attachments",
             "bib_entry_pdf_annotations",
             "bib_collection_federation",
+            "package_studio_presets",
             "bib_entry_fts",
             "bib_history",
             "resource_dtx",
@@ -647,7 +649,7 @@ mod tests {
             .await
             .expect("idempotent replay should succeed");
 
-        assert_eq!(user_version(&pool).await, 21);
+        assert_eq!(user_version(&pool).await, 22);
         let title: (String,) =
             sqlx::query_as("SELECT title FROM resources WHERE id = 'legacy-resource'")
                 .fetch_one(&pool)
@@ -671,7 +673,7 @@ mod tests {
             .await
             .expect("legacy sentinel should replay safely");
 
-        assert_eq!(user_version(&pool).await, 21);
+        assert_eq!(user_version(&pool).await, 22);
     }
 
     #[tokio::test]
@@ -882,7 +884,7 @@ mod tests {
             .await
             .expect("safe JSON backfill");
 
-        assert_eq!(user_version(&pool).await, 21);
+        assert_eq!(user_version(&pool).await, 22);
         let existing_description: (Option<String>,) = sqlx::query_as(
             "SELECT file_description FROM resource_files WHERE resource_id = 'existing-file'",
         )
@@ -1025,6 +1027,6 @@ mod tests {
         .await
         .expect("existing row after repeat");
         assert_eq!(existing_after_repeat.0.as_deref(), Some("keep typed data"));
-        assert_eq!(user_version(&pool).await, 21);
+        assert_eq!(user_version(&pool).await, 22);
     }
 }

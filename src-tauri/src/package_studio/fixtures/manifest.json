@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "lastUpdated": "2026-07-20",
-  "source": "Current TypeScript wizard generators before Package Studio migration",
+  "lastUpdated": "2026-08-10",
+  "source": "Package Studio migration goldens and representative import documents",
   "fixtures": [
     {
       "id": "preamble-default-article",
@@ -42,6 +42,22 @@
       "sourceFile": "src/components/wizards/preamble/generators/preambleGenerators.ts",
       "category": "code-highlighting",
       "notes": "Default minted settings. Requires shell-escape diagnostics in Package Studio."
+    },
+    {
+      "id": "siunitx-heavy-document",
+      "file": "siunitx-heavy-document.tex",
+      "generator": "import_siunitx_from_source",
+      "sourceFile": "src-tauri/src/package_studio/mod.rs",
+      "category": "siunitx",
+      "notes": "Representative full active document for setup/body import, legacy diagnostics, and modern SI prefix coverage."
+    },
+    {
+      "id": "math-heavy-document",
+      "file": "math-heavy-document.tex",
+      "generator": "list_math_imports_from_source",
+      "sourceFile": "src-tauri/src/package_studio/mod.rs",
+      "category": "math",
+      "notes": "Representative multi-snippet document for source-order discovery, UTF-8 ranges, canonical regeneration, and safe replacement boundaries."
     }
   ]
 }

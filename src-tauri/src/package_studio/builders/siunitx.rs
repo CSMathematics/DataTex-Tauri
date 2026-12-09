@@ -461,6 +461,44 @@ mod tests {
     }
 
     #[test]
+    fn siunitx_generates_all_2022_decimal_prefixes() {
+        let output = generate_siunitx(SiunitxBuilderRequest {
+            units: vec![
+                SiunitxUnitComponent {
+                    prefix: "\\quecto".to_string(),
+                    unit: "\\meter".to_string(),
+                    power: String::new(),
+                    per: false,
+                },
+                SiunitxUnitComponent {
+                    prefix: "\\ronto".to_string(),
+                    unit: "\\second".to_string(),
+                    power: String::new(),
+                    per: false,
+                },
+                SiunitxUnitComponent {
+                    prefix: "\\ronna".to_string(),
+                    unit: "\\gram".to_string(),
+                    power: String::new(),
+                    per: false,
+                },
+                SiunitxUnitComponent {
+                    prefix: "\\quetta".to_string(),
+                    unit: "\\byte".to_string(),
+                    power: String::new(),
+                    per: false,
+                },
+            ],
+            ..SiunitxBuilderRequest::default()
+        });
+
+        assert_eq!(
+            output.code,
+            "\\qty{10.5}{\\quecto\\meter\\ronto\\second\\ronna\\gram\\quetta\\byte}"
+        );
+    }
+
+    #[test]
     fn siunitx_reports_input_diagnostics() {
         let empty_number = generate_siunitx(SiunitxBuilderRequest {
             snippet_mode: "qty".to_string(),

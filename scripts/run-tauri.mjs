@@ -88,18 +88,23 @@ if (sanitized) {
 
 const tauriArgs = ["exec", "tauri", ...process.argv.slice(2)];
 const packageManagerEntrypoint = process.env.npm_execpath;
-const command = packageManagerEntrypoint
+// npm sets npm_execpath to its JS CLI (node-runnable); standalone package
+// managers like Manjaro's /usr/bin/pnpm are ELF binaries that must be
+// executed directly, not passed to node.
+const isJsEntrypoint =
+  packageManagerEntrypoint != null && /\.(cjs|mjs|js)$/i.test(packageManagerEntrypoint);
+const command = isJsEntrypoint
   ? process.execPath
-  : process.platform === "win32"
-    ? "pnpm.cmd"
-    : "pnpm";
-const commandArgs = packageManagerEntrypoint
+  : packageManagerEntrypoint ||
+    (process.platform === "win32" ? "pnpm.cmd" : "pnpm");
+const commandArgs = isJsEntrypoint
   ? [packageManagerEntrypoint, ...tauriArgs]
   : tauriArgs;
 
 const child = spawn(command, commandArgs, {
   env,
   stdio: "inherit",
+  shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

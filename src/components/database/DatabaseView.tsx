@@ -6,6 +6,7 @@ import React, {
   useEffect,
   useDeferredValue,
 } from "react";
+import { preloadLocalMonaco } from "../../services/monacoLoader";
 import { useTranslation } from "react-i18next";
 import {
   Table,
@@ -42,6 +43,7 @@ import {
   faFileImport,
 } from "@fortawesome/free-solid-svg-icons";
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { markPerf } from "../../services/perfMarks";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
 import { invoke } from "@tauri-apps/api/core";
 // import { PreambleWizard } from '../wizards/PreambleWizard'; // Moved to ResourceInspector
@@ -73,7 +75,11 @@ interface SortState {
 }
 
 export const DatabaseView = React.memo(
-  ({ onOpenFile, onOpenTemplateModal, canInsert }: DatabaseViewProps) => {
+  ({
+    onOpenFile,
+    onOpenTemplateModal,
+    canInsert,
+  }: DatabaseViewProps) => {
     const { t } = useTranslation();
     // Granular selectors - prevents re-renders when unrelated state changes
     const allLoadedResources = useDatabaseStore(
@@ -174,6 +180,8 @@ export const DatabaseView = React.memo(
     const [viewMode, setViewMode] = useState<"table" | "graph">("table");
     const scrollViewportRef = useRef<HTMLDivElement>(null);
     const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
+    // First non-empty table render is the one the perf harness times.
+    const rowsRenderMarked = useRef(false);
 
     // Multi-selection state
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -364,6 +372,13 @@ export const DatabaseView = React.memo(
       getDisplayValue,
     ]);
 
+    // Runs after the rows are in the DOM, before the browser paints them.
+    React.useLayoutEffect(() => {
+      if (filteredData.length > 0) {
+        markPerf("db:table:layout", { rows: filteredData.length });
+      }
+    }, [filteredData.length]);
+
     const handleRowClick = useCallback(
       (id: string, path: string, event: React.MouseEvent) => {
         // Multi-selection logic
@@ -399,6 +414,7 @@ export const DatabaseView = React.memo(
           setSelectedIds(new Set([id]));
           setLastClickedId(id);
           selectResource(id);
+          markPerf("db:selected", { id });
         }
 
         // In Insert Mode, do NOT open files in main editor - just select for preview
@@ -406,6 +422,7 @@ export const DatabaseView = React.memo(
           // Optional: automatically open file on single click?
           // current behavior in original code was select + open
           // Keeping it consistent but maybe debounce this if single click is select
+          markPerf("db:open-dispatch", { path });
           onOpenFile(path); // This was original behavior
         }
       },
@@ -550,6 +567,21 @@ export const DatabaseView = React.memo(
           Select one or more collections to view their contents.
         </Text>
       );
+    }
+
+    // Attribution for the table body (plan section 6): where does the time
+    // between the collection click and "rows painted" go? Inert outside probe
+    // builds, because `markPerf` has no sink then.
+    if (
+      import.meta.env.VITE_PERF_PROBE === "1" &&
+      filteredData.length > 0 &&
+      !rowsRenderMarked.current
+    ) {
+      rowsRenderMarked.current = true;
+      markPerf("db:table:render", {
+        rows: filteredData.length,
+        columns: columns.length,
+      });
     }
 
     return (
@@ -905,14 +937,32 @@ export const DatabaseView = React.memo(
                       const isSelected = row.id === activeResourceId;
                       const filename =
                         row.path.split(/[/\\]/).pop() || row.title || row.id;
+                      const isLatexResource =
+                        /\.(?:tex|dtex|sty|cls|bib|dtx|ins)$/i.test(row.path);
 
                       return (
                         <Table.Tr
                           key={row.id}
+                          {...({ "data-perf-row": row.path } as Record<
+                            string,
+                            string
+                          >)}
                           ref={(el: any) => {
                             if (el) rowRefs.current[row.id] = el;
                           }}
-                          onClick={(e) => handleRowClick(row.id, row.path, e)}
+                          onMouseEnter={
+                            isLatexResource && !insertMode
+                              ? preloadLocalMonaco
+                              : undefined
+                          }
+                          onFocus={
+                            isLatexResource && !insertMode
+                              ? preloadLocalMonaco
+                              : undefined
+                          }
+                          onClick={(e) =>
+                            handleRowClick(row.id, row.path, e)
+                          }
                           bg={
                             selectedIds.has(row.id) || isSelected
                               ? "var(--app-accent-color-dimmed)"

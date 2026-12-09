@@ -61,6 +61,10 @@ pub fn generate_enumitem(request: EnumitemBuilderRequest) -> EnumitemBuilderOutp
         .into_iter()
         .filter_map(sanitize_custom_list)
         .collect::<Vec<_>>();
+    let inline_required = request.inline
+        || custom_lists
+            .iter()
+            .any(|list| list.inline && matches!(list.base_type.as_str(), "enumerate" | "itemize"));
 
     if !custom_lists.is_empty() {
         code.push('\n');
@@ -93,7 +97,7 @@ pub fn generate_enumitem(request: EnumitemBuilderRequest) -> EnumitemBuilderOutp
         code,
         requirements: vec![BuilderPackageRequirement {
             package_id: "enumitem".to_string(),
-            options: if request.inline {
+            options: if inline_required {
                 vec!["inline".to_string()]
             } else {
                 Vec::new()
@@ -313,6 +317,31 @@ mod tests {
         assert!(output.code.contains(
             "\\setlist[questions]{label=\\arabic*., nosep, wide=0pt, leftmargin=*, font=\\bfseries\\itshape, align=left, resume, start=3}"
         ));
+    }
+
+    #[test]
+    fn inline_custom_list_always_adds_inline_package_requirement() {
+        let output = generate_enumitem(EnumitemBuilderRequest {
+            inline: false,
+            custom_lists: vec![EnumitemCustomList {
+                name: "steps".to_string(),
+                base_type: "enumerate".to_string(),
+                inline: true,
+                label: "\\arabic*.".to_string(),
+                spacing: "default".to_string(),
+                wide: false,
+                left_margin_star: false,
+                bold: false,
+                italic: false,
+                align: "default".to_string(),
+                resume: false,
+                start: None,
+            }],
+            ..EnumitemBuilderRequest::default()
+        });
+
+        assert_eq!(output.requirements[0].options, vec!["inline"]);
+        assert!(output.code.contains("\\newlist{steps}{enumerate*}{3}"));
     }
 
     #[test]

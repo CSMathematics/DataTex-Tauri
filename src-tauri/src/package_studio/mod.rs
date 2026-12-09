@@ -1,10 +1,14 @@
 pub mod builders;
+pub mod presets;
 pub mod stoicheia;
 mod stoicheia_process;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use tauri::State;
+
+use crate::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -418,6 +422,54 @@ pub fn package_studio_list_builder_options_cmd(
     builder_id: String,
 ) -> Vec<builders::BuilderPackageOptionDescriptor> {
     builders::list_builder_options(&builder_id)
+}
+
+#[tauri::command]
+pub async fn package_studio_list_presets_cmd(
+    query: presets::PackagePresetQuery,
+    state: State<'_, AppState>,
+) -> Result<Vec<presets::PackagePreset>, String> {
+    let pool = {
+        let guard = state.db_manager.lock().await;
+        guard
+            .as_ref()
+            .ok_or("Database not initialized")?
+            .pool
+            .clone()
+    };
+    presets::list_presets(&pool, query).await
+}
+
+#[tauri::command]
+pub async fn package_studio_save_preset_cmd(
+    request: presets::SavePackagePresetRequest,
+    state: State<'_, AppState>,
+) -> Result<presets::PackagePreset, String> {
+    let pool = {
+        let guard = state.db_manager.lock().await;
+        guard
+            .as_ref()
+            .ok_or("Database not initialized")?
+            .pool
+            .clone()
+    };
+    presets::save_preset(&pool, request).await
+}
+
+#[tauri::command]
+pub async fn package_studio_delete_preset_cmd(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let pool = {
+        let guard = state.db_manager.lock().await;
+        guard
+            .as_ref()
+            .ok_or("Database not initialized")?
+            .pool
+            .clone()
+    };
+    presets::delete_preset(&pool, &id).await
 }
 
 #[tauri::command]
@@ -1295,7 +1347,7 @@ fn collect_math_delimiter_imports(
 
     while index < bytes.len() {
         if is_in_comment(source, index) {
-            index += 1;
+            index = next_utf8_boundary(source, index);
             continue;
         }
 
@@ -1369,7 +1421,7 @@ fn collect_math_delimiter_imports(
             }
         }
 
-        index += 1;
+        index = next_utf8_boundary(source, index);
     }
 }
 
@@ -1405,7 +1457,7 @@ fn find_math_command_delimiter_end(source: &str, start: usize, close: &str) -> O
     let mut cursor = start;
     while cursor < source.len() {
         if is_in_comment(source, cursor) {
-            cursor += 1;
+            cursor = next_utf8_boundary(source, cursor);
             continue;
         }
         if source[cursor..].starts_with(close) {
@@ -1421,7 +1473,7 @@ fn find_dollar_delimiter_end(source: &str, start: usize, double: bool) -> Option
     let mut cursor = start;
     while cursor < bytes.len() {
         if is_in_comment(source, cursor) {
-            cursor += 1;
+            cursor = next_utf8_boundary(source, cursor);
             continue;
         }
         if bytes[cursor] == b'$' && !is_escaped_ascii_marker(source, cursor) {
@@ -1433,7 +1485,7 @@ fn find_dollar_delimiter_end(source: &str, start: usize, double: bool) -> Option
                 return Some(cursor);
             }
         }
-        cursor += 1;
+        cursor = next_utf8_boundary(source, cursor);
     }
     None
 }
@@ -1442,7 +1494,7 @@ fn collect_paired_delimiter_imports(
     source: &str,
     snippets: &mut Vec<builders::math::MathImportedSnippet>,
 ) {
-    let marker = "\\DeclarePairedDelimiter\\";
+    let marker = "\\DeclarePairedDelimiter";
     let mut offset = 0;
     while let Some(relative_start) = source[offset..].find(marker) {
         let range_start = offset + relative_start;
@@ -1463,16 +1515,29 @@ fn import_paired_delimiter_at_source_offset(
     range_start: usize,
     marker: &str,
 ) -> Option<(builders::math::MathBuilderRequest, usize)> {
-    let start = range_start + marker.len();
-    let command_end = source[start..]
-        .find(|ch: char| !ch.is_ascii_alphabetic())
-        .map(|offset| start + offset)
-        .unwrap_or(source.len());
-    if command_end == start {
+    let mut cursor = skip_horizontal_whitespace(source, range_start + marker.len());
+    let (command, next) = if source.as_bytes().get(cursor) == Some(&b'{') {
+        let (argument, next) = parse_balanced_group(source, cursor, b'{', b'}')?;
+        let command = argument.trim().strip_prefix('\\')?.to_string();
+        (command, next)
+    } else if source.as_bytes().get(cursor) == Some(&b'\\') {
+        let command_start = cursor + 1;
+        let command_end = source[command_start..]
+            .find(|ch: char| !ch.is_ascii_alphabetic())
+            .map(|offset| command_start + offset)
+            .unwrap_or(source.len());
+        if command_end == command_start {
+            return None;
+        }
+        (source[command_start..command_end].to_string(), command_end)
+    } else {
+        return None;
+    };
+    if command.is_empty() || !command.chars().all(|ch| ch.is_ascii_alphabetic()) {
         return None;
     }
-    let command = &source[start..command_end];
-    let mut cursor = skip_horizontal_whitespace(source, command_end);
+
+    cursor = skip_horizontal_whitespace(source, next);
     let (left, next) = parse_balanced_group(source, cursor, b'{', b'}')?;
     cursor = skip_horizontal_whitespace(source, next);
     let (right, range_end) = parse_balanced_group(source, cursor, b'{', b'}')?;
@@ -1480,7 +1545,7 @@ fn import_paired_delimiter_at_source_offset(
     let request = builders::math::MathBuilderRequest {
         mode: "tool".to_string(),
         tool_type: "delimiter".to_string(),
-        delimiter_command: command.to_string(),
+        delimiter_command: command,
         delimiter_left: left.trim().to_string(),
         delimiter_right: right.trim().to_string(),
         imported_source_range: Some(range_for_bytes(source, range_start, range_end)),
@@ -1981,7 +2046,9 @@ fn siunitx_macro_tokens(value: &str) -> Vec<String> {
 fn is_siunitx_prefix(value: &str) -> bool {
     matches!(
         value,
-        "\\yocto"
+        "\\quecto"
+            | "\\ronto"
+            | "\\yocto"
             | "\\zepto"
             | "\\atto"
             | "\\femto"
@@ -2001,6 +2068,8 @@ fn is_siunitx_prefix(value: &str) -> bool {
             | "\\exa"
             | "\\zetta"
             | "\\yotta"
+            | "\\ronna"
+            | "\\quetta"
     )
 }
 
@@ -5091,9 +5160,56 @@ struct ParsedCommand {
     raw: String,
 }
 
+/// Monotonic line/column tracker. `position_for_byte` rescans the document from
+/// the start on every call, which made `find_latex_commands` O(n * commands);
+/// advancing a single cursor forward is O(n) total because byte offsets only
+/// move forward.
+struct PositionCursor<'a> {
+    source: &'a str,
+    byte: usize,
+    line: usize,
+    column: usize,
+}
+
+impl<'a> PositionCursor<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            byte: 0,
+            line: 1,
+            column: 1,
+        }
+    }
+
+    fn advance_to(&mut self, target_byte: usize) -> SourcePosition {
+        let target = target_byte.min(self.source.len());
+        if target < self.byte {
+            // Callers only move forward, but never panic if one goes backward.
+            return position_for_byte(self.source, target);
+        }
+        for ch in self.source[self.byte..target].chars() {
+            if ch == '\n' {
+                self.line += 1;
+                self.column = 1;
+            } else {
+                // Monaco positions use UTF-16 code units, so non-BMP characters
+                // advance the column by two (same rule as position_for_byte).
+                self.column += ch.len_utf16();
+            }
+            self.byte += ch.len_utf8();
+        }
+        SourcePosition {
+            byte: target,
+            line: self.line,
+            column: self.column,
+        }
+    }
+}
+
 fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
     let mut commands = Vec::new();
     let bytes = source.as_bytes();
+    let mut positions = PositionCursor::new(source);
     let mut index = 0;
 
     while index < bytes.len() {
@@ -5184,7 +5300,13 @@ fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
         }
 
         let command_start = index;
-        let command_range = range_for_bytes(source, command_start, name_end);
+        // Byte offsets only move forward within a command, so compute the
+        // start position once and reuse it for both ranges.
+        let command_start_pos = positions.advance_to(command_start);
+        let command_range = SourceRange {
+            start: command_start_pos.clone(),
+            end: positions.advance_to(name_end),
+        };
         let mut cursor = skip_horizontal_whitespace(source, name_end);
         let mut optional_args = Vec::new();
         let mut required_args = Vec::new();
@@ -5220,7 +5342,10 @@ fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
                 name: name.to_string(),
                 optional_args,
                 required_args,
-                range: range_for_bytes(source, command_start, cursor),
+                range: SourceRange {
+                    start: command_start_pos,
+                    end: positions.advance_to(cursor),
+                },
                 command_range,
                 raw: source[command_start..cursor].to_string(),
             });
@@ -5249,6 +5374,14 @@ fn is_in_comment(source: &str, byte_index: usize) -> bool {
         index += ch.len_utf8();
     }
     false
+}
+
+fn next_utf8_boundary(source: &str, byte_index: usize) -> usize {
+    source
+        .get(byte_index..)
+        .and_then(|remaining| remaining.chars().next())
+        .map(|ch| byte_index + ch.len_utf8())
+        .unwrap_or(source.len())
 }
 
 fn is_escaped_percent(source: &str, percent_index: usize) -> bool {
@@ -7086,6 +7219,22 @@ mod tests {
     }
 
     #[test]
+    fn imports_all_siunitx_2022_decimal_prefixes() {
+        let source = "\\qty{1}{\\quecto\\meter\\ronto\\second\\ronna\\gram\\quetta\\byte}\n";
+        let request = import_siunitx_from_source(source);
+
+        assert_eq!(request.units.len(), 4);
+        assert_eq!(request.units[0].prefix, "\\quecto");
+        assert_eq!(request.units[0].unit, "\\meter");
+        assert_eq!(request.units[1].prefix, "\\ronto");
+        assert_eq!(request.units[1].unit, "\\second");
+        assert_eq!(request.units[2].prefix, "\\ronna");
+        assert_eq!(request.units[2].unit, "\\gram");
+        assert_eq!(request.units[3].prefix, "\\quetta");
+        assert_eq!(request.units[3].unit, "\\byte");
+    }
+
+    #[test]
     fn imports_standalone_siunitx_setup_when_no_body_snippet_exists() {
         let source = "\\sisetup{per-mode=fraction, inter-unit-product=\\!, range-phrase={to}}\n";
         let request = import_siunitx_from_source(source);
@@ -7141,6 +7290,50 @@ mod tests {
             .compatibility_warnings
             .iter()
             .any(|warning| warning.code == "siunitx-legacy-command-SIrange"));
+    }
+
+    #[test]
+    fn imports_representative_siunitx_heavy_document() {
+        let source = include_str!("fixtures/siunitx-heavy-document.tex");
+        let analysis = analyze_latex_packages(source, 1);
+        assert_eq!(analysis.packages, vec!["siunitx"]);
+        assert_eq!(analysis.diagnostics, Vec::new());
+
+        let request = import_siunitx_from_source(source);
+        assert_eq!(request.snippet_mode, "qtyrange");
+        assert_eq!(request.per_mode, "symbol");
+        assert_eq!(request.inter_unit_product, "cdot");
+        assert_eq!(request.range_phrase, "--");
+        assert_eq!(request.exponent_mode, "scientific");
+        assert_eq!(request.round_mode, "figures");
+        assert_eq!(request.round_precision, 4);
+        assert_eq!(request.range_start, "1e-30");
+        assert_eq!(request.range_end, "1e30");
+        assert_eq!(request.units.len(), 2);
+        assert_eq!(request.units[0].prefix, "\\quecto");
+        assert_eq!(request.units[0].unit, "\\meter");
+        assert!(!request.units[0].per);
+        assert_eq!(request.units[1].prefix, "\\quetta");
+        assert_eq!(request.units[1].unit, "\\second");
+        assert!(request.units[1].per);
+        assert!(request
+            .compatibility_warnings
+            .iter()
+            .any(|warning| warning.code == "siunitx-legacy-command-SI"));
+        assert!(request
+            .compatibility_warnings
+            .iter()
+            .any(|warning| { warning.code == "siunitx-version-sensitive-option-binary-units" }));
+        assert!(request.compatibility_warnings.iter().any(|warning| {
+            warning.code == "siunitx-version-sensitive-option-separate-uncertainty"
+        }));
+
+        let output = builders::siunitx::generate_siunitx(request);
+        assert_eq!(
+            output.code,
+            "\\qtyrange[exponent-mode=scientific, round-mode=figures, round-precision=4]{1e-30}{1e30}{\\quecto\\meter\\per\\quetta\\second}"
+        );
+        assert_eq!(output.requirements[0].package_id, "siunitx");
     }
 
     #[test]
@@ -7291,6 +7484,105 @@ mod tests {
                 .unwrap()
                 .start
                 .byte));
+    }
+
+    #[test]
+    fn imports_conventional_braced_paired_delimiter_declaration() {
+        let source = "\\DeclarePairedDelimiter{\\norm}{\\lVert}{\\rVert}\n";
+        let snippets = list_math_imports_from_source(source);
+
+        assert_eq!(snippets.len(), 1);
+        let request = &snippets[0].request;
+        assert_eq!(request.mode, "tool");
+        assert_eq!(request.tool_type, "delimiter");
+        assert_eq!(request.delimiter_command, "norm");
+        assert_eq!(request.delimiter_left, "\\lVert");
+        assert_eq!(request.delimiter_right, "\\rVert");
+        let range = request.imported_source_range.as_ref().unwrap();
+        assert_eq!(
+            &source[range.start.byte..range.end.byte],
+            "\\DeclarePairedDelimiter{\\norm}{\\lVert}{\\rVert}"
+        );
+
+        let output = builders::math::generate_math(request.clone());
+        assert_eq!(
+            output.code,
+            "\\DeclarePairedDelimiter\\norm{\\lVert}{\\rVert}"
+        );
+        assert_eq!(output.requirements[0].package_id, "mathtools");
+    }
+
+    #[test]
+    fn validates_representative_math_heavy_document() {
+        let source = include_str!("fixtures/math-heavy-document.tex");
+        let snippets = list_math_imports_from_source(source);
+
+        assert_eq!(snippets.len(), 16);
+        assert!(snippets.windows(2).all(|pair| {
+            pair[0]
+                .request
+                .imported_source_range
+                .as_ref()
+                .unwrap()
+                .start
+                .byte
+                < pair[1]
+                    .request
+                    .imported_source_range
+                    .as_ref()
+                    .unwrap()
+                    .start
+                    .byte
+        }));
+
+        let mut ids = std::collections::HashSet::new();
+        for snippet in &snippets {
+            assert!(ids.insert(snippet.id.clone()));
+            let range = snippet.request.imported_source_range.as_ref().unwrap();
+            assert!(range.start.byte < range.end.byte);
+            assert!(source.is_char_boundary(range.start.byte));
+            assert!(source.is_char_boundary(range.end.byte));
+            assert!(!source[range.start.byte..range.end.byte].trim().is_empty());
+            assert_eq!(
+                snippet.line,
+                source[..range.start.byte]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1
+            );
+
+            let output = builders::math::generate_math(snippet.request.clone());
+            assert!(!output.code.trim().is_empty());
+
+            let replaced = format!(
+                "{}{}{}",
+                &source[..range.start.byte],
+                output.code,
+                &source[range.end.byte..]
+            );
+            assert!(replaced.starts_with(&source[..range.start.byte]));
+            assert!(replaced.ends_with(&source[range.end.byte..]));
+        }
+
+        let labels = snippets
+            .iter()
+            .map(|snippet| snippet.label.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(labels[0], "\\DeclarePairedDelimiter\\norm");
+        assert!(labels.contains(&"equation · eq:energy"));
+        assert!(labels.contains(&"align*"));
+        assert!(labels.contains(&"pmatrix*"));
+        assert!(labels.contains(&"dcases"));
+        assert!(labels.contains(&"\\xrightleftharpoons"));
+        assert!(labels.contains(&"\\splitdfrac"));
+        assert!(labels.contains(&"\\prescript"));
+        assert!(labels.contains(&"\\underbracket"));
+        assert!(!labels.iter().any(|label| label.contains("commented")));
+
+        let first = import_math_from_source(source);
+        assert_eq!(first.tool_type, "delimiter");
+        assert_eq!(first.delimiter_command, "norm");
     }
 
     #[test]

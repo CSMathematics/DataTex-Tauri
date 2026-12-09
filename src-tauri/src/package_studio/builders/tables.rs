@@ -20,6 +20,12 @@ pub struct TableBuilderRequest {
     pub column_alignments: Vec<String>,
     #[serde(default)]
     pub column_weights: Vec<String>,
+    #[serde(default = "default_table_font_size")]
+    pub font_size: String,
+    #[serde(default = "default_table_row_stretch")]
+    pub row_stretch: f64,
+    #[serde(default)]
+    pub theme: String,
     pub hlines: bool,
     pub vlines: bool,
     pub use_table_environment: bool,
@@ -90,6 +96,9 @@ impl Default for TableBuilderRequest {
             cell_spans: vec![vec![TableCellSpan::default(); 3]; 3],
             column_alignments: vec!["l".to_string(), "c".to_string(), "r".to_string()],
             column_weights: vec![String::new(), String::new(), String::new()],
+            font_size: default_table_font_size(),
+            row_stretch: default_table_row_stretch(),
+            theme: String::new(),
             hlines: true,
             vlines: false,
             use_table_environment: true,
@@ -186,6 +195,9 @@ fn normalize_request(mut request: TableBuilderRequest) -> TableBuilderRequest {
             )
         })
         .collect();
+    request.font_size = sanitize_font_size(&request.font_size);
+    request.row_stretch = sanitize_row_stretch(request.row_stretch);
+    request.theme = sanitize_theme(&request.theme);
 
     if !matches!(
         request.mode.as_str(),
@@ -290,6 +302,9 @@ fn format_tabularray(request: &TableBuilderRequest) -> String {
             sanitize_table_fragment(&request.label)
         ));
     }
+    if !request.theme.is_empty() {
+        options.push(format!("theme = {}", request.theme));
+    }
 
     let mut specs = Vec::new();
     if request.hlines {
@@ -371,6 +386,15 @@ fn format_standard_tabular(request: &TableBuilderRequest, booktabs: bool) -> Str
     }
     if request.center {
         code.push_str("  \\centering\n");
+    }
+    if request.font_size != "normalsize" {
+        code.push_str(&format!("  \\{}\n", request.font_size));
+    }
+    if (request.row_stretch - 1.0).abs() > f64::EPSILON {
+        code.push_str(&format!(
+            "  \\renewcommand{{\\arraystretch}}{{{}}}\n",
+            request.row_stretch
+        ));
     }
 
     let colspec = standard_colspec(request, booktabs);
@@ -557,9 +581,16 @@ fn standard_colspec(request: &TableBuilderRequest, booktabs: bool) -> String {
     let columns = request
         .column_alignments
         .iter()
-        .map(|alignment| match alignment.as_str() {
-            "l" | "c" | "r" => alignment.as_str(),
-            _ => "c",
+        .enumerate()
+        .map(|(index, alignment)| match alignment.as_str() {
+            "l" | "c" | "r" => alignment.clone(),
+            "p" => request
+                .column_weights
+                .get(index)
+                .filter(|width| !width.is_empty())
+                .map(|width| format!("p{{{width}}}"))
+                .unwrap_or_else(|| "c".to_string()),
+            _ => "c".to_string(),
         })
         .collect::<Vec<_>>()
         .join(if request.vlines && !booktabs { "|" } else { "" });
@@ -601,7 +632,7 @@ fn sanitize_alignment(value: &str, mode: &str) -> String {
         }
     } else {
         match value {
-            "l" | "c" | "r" => value.to_string(),
+            "l" | "c" | "r" | "p" => value.to_string(),
             _ => "c".to_string(),
         }
     }
@@ -609,7 +640,12 @@ fn sanitize_alignment(value: &str, mode: &str) -> String {
 
 fn sanitize_column_weight(value: &str, alignment: &str, mode: &str) -> String {
     let value = value.trim();
-    if mode != "tabularray" || !matches!(alignment, "X" | "Q") {
+    let supports_value = if mode == "tabularray" {
+        matches!(alignment, "X" | "Q")
+    } else {
+        alignment == "p"
+    };
+    if !supports_value {
         return String::new();
     }
     if value.is_empty() {
@@ -639,6 +675,36 @@ fn sanitize_cell_vertical_alignment(value: &str) -> String {
         "" => String::new(),
         "t" | "m" | "b" => value.trim().to_string(),
         _ => String::new(),
+    }
+}
+
+fn sanitize_font_size(value: &str) -> String {
+    match value.trim() {
+        "tiny" | "scriptsize" | "footnotesize" | "small" | "normalsize" | "large" | "Large" => {
+            value.trim().to_string()
+        }
+        _ => default_table_font_size(),
+    }
+}
+
+fn sanitize_row_stretch(value: f64) -> f64 {
+    if value.is_finite() {
+        (value.clamp(0.5, 3.0) * 10.0).round() / 10.0
+    } else {
+        default_table_row_stretch()
+    }
+}
+
+fn sanitize_theme(value: &str) -> String {
+    let value = value.trim();
+    if value.len() <= 48
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    {
+        value.to_string()
+    } else {
+        String::new()
     }
 }
 
@@ -702,6 +768,14 @@ const fn default_span() -> usize {
     1
 }
 
+fn default_table_font_size() -> String {
+    "normalsize".to_string()
+}
+
+const fn default_table_row_stretch() -> f64 {
+    1.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,6 +810,19 @@ mod tests {
         assert!(output.code.contains("hlines"));
         assert!(output.code.contains("vlines"));
         assert!(output.code.contains("colspec = {l X}"));
+    }
+
+    #[test]
+    fn tabularray_preserves_legacy_theme_output() {
+        let output = generate_table(TableBuilderRequest {
+            mode: "tabularray".to_string(),
+            theme: "scientific".to_string(),
+            ..TableBuilderRequest::default()
+        });
+
+        assert!(output
+            .code
+            .contains("[caption = {Table caption}, label = {tab:my_table}, theme = scientific]"));
     }
 
     #[test]
@@ -821,6 +908,29 @@ mod tests {
         assert!(output.requirements.is_empty());
         assert!(output.code.starts_with("  \\begin{tabular}{|l|r|}"));
         assert!(output.code.contains("\\hline"));
+    }
+
+    #[test]
+    fn standard_table_preserves_legacy_font_stretch_and_paragraph_columns() {
+        let output = generate_table(TableBuilderRequest {
+            mode: "booktabs".to_string(),
+            font_size: "small".to_string(),
+            row_stretch: 1.4,
+            rows: 1,
+            columns: 2,
+            cells: vec![vec!["Long text".to_string(), "Value".to_string()]],
+            column_alignments: vec!["p".to_string(), "r".to_string()],
+            column_weights: vec!["0.65\\linewidth".to_string(), String::new()],
+            ..TableBuilderRequest::default()
+        });
+
+        assert!(output.code.contains("  \\small\n"));
+        assert!(output
+            .code
+            .contains("  \\renewcommand{\\arraystretch}{1.4}\n"));
+        assert!(output
+            .code
+            .contains("\\begin{tabular}{p{0.65\\linewidth}r}"));
     }
 
     #[test]

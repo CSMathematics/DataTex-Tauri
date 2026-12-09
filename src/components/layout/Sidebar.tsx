@@ -303,6 +303,17 @@ export const Sidebar = React.memo<SidebarProps>(
     const [activeSymbolCategory, setActiveSymbolCategory] =
       useState<SymbolCategory | null>("greek");
 
+    // Mounting the database panel costs ~270 ms of React work (measured with
+    // the perf harness), so once it has been visited it stays mounted and is
+    // only hidden while another section is active.
+    // Starts false on purpose: the effect below mounts the panel right after
+    // the first paint, so its ~270 ms mount never sits inside the render that
+    // produces the first contentful paint.
+    const [databasePanelMounted, setDatabasePanelMounted] = useState(false);
+    React.useEffect(() => {
+      if (activeSection === "database") setDatabasePanelMounted(true);
+    }, [activeSection]);
+
     const getVariant = useCallback(
       (section: SidebarSection) =>
         activeSection === section && isOpen ? "light" : "subtle",
@@ -370,6 +381,10 @@ export const Sidebar = React.memo<SidebarProps>(
                 variant={getVariant("database")}
                 color={getColor("database")}
                 onClick={() => onToggleSection("database")}
+                {...({ "data-perf-target": "database-nav" } as Record<
+                  string,
+                  string
+                >)}
               >
                 <FontAwesomeIcon
                   icon={faDatabase}
@@ -419,6 +434,10 @@ export const Sidebar = React.memo<SidebarProps>(
                 variant={getVariant("outline")}
                 color={getColor("outline")}
                 onClick={() => onToggleSection("outline")}
+                {...({ "data-perf-target": "outline-nav" } as Record<
+                  string,
+                  string
+                >)}
               >
                 <FontAwesomeIcon
                   icon={faList}
@@ -585,26 +604,18 @@ export const Sidebar = React.memo<SidebarProps>(
                 )}
               </Group>
             ) : (
-              <ScrollArea style={{ flex: 1 }}>
+              <ScrollArea
+                style={{
+                  flex: 1,
+                  // The database panel is a sibling of this block (see below), so
+                  // it owns the space while it is the active section.
+                  display: activeSection === "database" ? "none" : "flex",
+                }}
+              >
                 {activeSection === "outline" && (
                   <OutlineView
                     content={outlineSource || ""}
                     onNavigate={onScrollToLine || (() => {})}
-                  />
-                )}
-
-                {/* Database & Gallery sections */}
-                {activeSection === "database" && (
-                  <DatabaseSidebar
-                    onOpenFolder={onOpenFolder}
-                    onRemoveFolder={onRemoveFolder}
-                    onOpenFileNode={onOpenFileNode}
-                    onCreateItem={onCreateItem}
-                    onRenameItem={onRenameItem}
-                    onDeleteItem={onDeleteItem}
-                    onNavigate={(view) => onNavigate(view as ViewType)}
-                    onExportDtex={onExportDtex}
-                    onExportToTex={onExportToTex}
                   />
                 )}
 
@@ -739,6 +750,37 @@ export const Sidebar = React.memo<SidebarProps>(
                   </ScrollArea>
                 )}
               </React.Suspense>
+            )}
+
+            {/* Database panel: mounted on first visit and kept alive. It sits
+                outside the `isOpen` gate so closing and reopening the sidebar
+                reuses it instead of paying its ~270 ms mount again. */}
+            {databasePanelMounted && (
+              <Box
+                style={{
+                  display:
+                    isOpen && activeSection === "database" ? "flex" : "none",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                  minWidth: 0,
+                  overflow: "hidden",
+                }}
+              >
+                <React.Suspense fallback={null}>
+                  <DatabaseSidebar
+                    onOpenFolder={onOpenFolder}
+                    onRemoveFolder={onRemoveFolder}
+                    onOpenFileNode={onOpenFileNode}
+                    onCreateItem={onCreateItem}
+                    onRenameItem={onRenameItem}
+                    onDeleteItem={onDeleteItem}
+                    onNavigate={(view) => onNavigate(view as ViewType)}
+                    onExportDtex={onExportDtex}
+                    onExportToTex={onExportToTex}
+                  />
+                </React.Suspense>
+              </Box>
             )}
           </Box>
 

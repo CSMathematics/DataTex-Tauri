@@ -1,0 +1,44 @@
+\documentclass{article}
+\usepackage{amsmath,mathtools}
+\DeclarePairedDelimiter{\norm}{\lVert}{\rVert}
+\newtagform{boxed}[\bfseries]{[}{]}
+
+\begin{document}
+Unicode prose: Η ενέργεια είναι \(E = mc^2\), ενώ $a^2+b^2=c^2$.
+
+\begin{equation}
+  \label{eq:energy}
+  E = mc^2
+\end{equation}
+
+\begin{align*}
+  f(x) &= x^2 + 1 \\
+  g(x) &= \norm{x}
+\end{align*}
+
+\begin{pmatrix*}[r]
+  1 & 0 & -1 \\
+  0 & 1 & 2
+\end{pmatrix*}
+
+\[
+  h(x) =
+  \begin{dcases}
+    x^2, & x \ge 0 \\
+    -x, & x < 0
+  \end{dcases}
+\]
+
+Reaction: \xrightleftharpoons[backward]{forward}.
+Fraction: \splitdfrac{a+b}{c+d}.
+Isotope: \prescript{14}{6}{C}.
+Bracket: \underbracket[0.5pt][1ex]{a+b}.
+References: \eqref{eq:energy}, \noeqref{eq:hidden}.
+
+$$
+  \sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+$$
+
+% Ignored examples: \xrightarrow{commented} and $commented math$.
+Escaped currency: \$25.
+\end{document}

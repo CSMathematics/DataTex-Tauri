@@ -177,10 +177,11 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
     }, []);
 
     const iconSize = compact ? 11 : 14;
-    const buttonSize = compact ? "xs" : "xs";
+    // Use "sm" size (28px) for minimum 24px touch target, "xs" is only 22px
+    const buttonSize = compact ? "sm" : "sm";
 
     return (
-      <Group gap={compact ? 2 : 4} wrap="nowrap">
+      <Group gap={8} wrap="nowrap" p={8} style={{ alignItems: "center" }}>
         {/* Compile Button (only if onCompile provided) */}
         {onCompile && (
           <>
@@ -193,6 +194,7 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                   onClick={handleCompileClick}
                   loading={isCompiling}
                   disabled={!isTexFile || isCompiling}
+                  aria-label={`Compile with ${selectedEngine}`}
                   style={{
                     borderTopRightRadius: 0,
                     borderBottomRightRadius: 0,
@@ -202,17 +204,28 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                     <FontAwesomeIcon
                       icon={faPlay}
                       style={{ width: iconSize, height: iconSize }}
+                      aria-hidden="true"
                     />
                   )}
                 </ActionIcon>
               </Tooltip>
-              <Menu shadow="md" width={200} position="bottom-end">
+              <Menu
+                shadow="md"
+                width={200}
+                position="bottom-end"
+                trigger="click"
+                openDelay={100}
+                closeDelay={200}
+              >
                 <Menu.Target>
                   <ActionIcon
                     size={buttonSize}
                     variant="subtle"
                     color="green"
                     disabled={!isTexFile || isCompiling}
+                    aria-label="Select compile engine"
+                    aria-haspopup="true"
+                    aria-expanded="false"
                     style={{
                       borderTopLeftRadius: 0,
                       borderBottomLeftRadius: 0,
@@ -226,6 +239,7 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                         height: 8,
                         transform: "rotate(90deg)",
                       }}
+                      aria-hidden="true"
                     />
                   </ActionIcon>
                 </Menu.Target>
@@ -387,16 +401,18 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
             </Group>
 
             {isCompiling && (
-              <Tooltip label="Stop">
+              <Tooltip label="Stop compilation">
                 <ActionIcon
                   size={buttonSize}
                   variant="subtle"
                   color="red"
                   onClick={onStopCompile}
+                  aria-label="Stop compilation"
                 >
                   <FontAwesomeIcon
                     icon={faStop}
                     style={{ width: iconSize, height: iconSize }}
+                    aria-hidden="true"
                   />
                 </ActionIcon>
               </Tooltip>
@@ -406,16 +422,19 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
 
         {/* PDF Toggle Button */}
         {showPdfButton && onTogglePdf && (
-          <Tooltip label="PDF">
+          <Tooltip label="Toggle PDF viewer">
             <ActionIcon
               size={buttonSize}
               variant="subtle"
               color="gray.5"
               onClick={onTogglePdf}
+              data-perf-target="pdf-toggle"
+              aria-label="Toggle PDF viewer"
             >
               <FontAwesomeIcon
                 icon={faFilePdf}
                 style={{ width: iconSize, height: iconSize }}
+                aria-hidden="true"
               />
             </ActionIcon>
           </Tooltip>
@@ -429,10 +448,12 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
               variant="subtle"
               color="gray.5"
               onClick={handleSaveClick}
+              aria-label="Save file"
             >
               <FontAwesomeIcon
                 icon={faSave}
                 style={{ width: iconSize, height: iconSize }}
+                aria-hidden="true"
               />
             </ActionIcon>
           </Tooltip>
@@ -442,42 +463,48 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
         <Box bg="var(--mantine-color-dimmed)" h="16px" w="1px" />
 
         {/* Clipboard Actions */}
-        <Tooltip label="Copy">
+        <Tooltip label="Copy (Ctrl+C)">
           <ActionIcon
             size={buttonSize}
             variant="subtle"
             color="gray.5"
             onClick={handleCopy}
+            aria-label="Copy selection"
           >
             <FontAwesomeIcon
               icon={faCopy}
               style={{ width: iconSize, height: iconSize }}
+              aria-hidden="true"
             />
           </ActionIcon>
         </Tooltip>
-        <Tooltip label="Cut">
+        <Tooltip label="Cut (Ctrl+X)">
           <ActionIcon
             size={buttonSize}
             variant="subtle"
             color="gray.5"
             onClick={handleCut}
+            aria-label="Cut selection"
           >
             <FontAwesomeIcon
               icon={faCut}
               style={{ width: iconSize, height: iconSize }}
+              aria-hidden="true"
             />
           </ActionIcon>
         </Tooltip>
-        <Tooltip label="Paste">
+        <Tooltip label="Paste (Ctrl+V)">
           <ActionIcon
             size={buttonSize}
             variant="subtle"
             color="gray.5"
             onClick={handlePaste}
+            aria-label="Paste from clipboard"
           >
             <FontAwesomeIcon
               icon={faPaste}
               style={{ width: iconSize, height: iconSize }}
+              aria-hidden="true"
             />
           </ActionIcon>
         </Tooltip>
@@ -486,44 +513,50 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
         <Box bg="var(--mantine-color-dimmed)" h="16px" w="1px" />
 
         {/* Undo/Redo */}
-        <Tooltip label="Undo">
+        <Tooltip label="Undo (Ctrl+Z)">
           <ActionIcon
             size={buttonSize}
             variant="subtle"
             color="gray.5"
             onClick={handleUndo}
+            aria-label="Undo"
           >
             <FontAwesomeIcon
               icon={faUndo}
               style={{ width: iconSize, height: iconSize }}
+              aria-hidden="true"
             />
           </ActionIcon>
         </Tooltip>
-        <Tooltip label="Redo">
+        <Tooltip label="Redo (Ctrl+Y)">
           <ActionIcon
             size={buttonSize}
             variant="subtle"
             color="gray.5"
             onClick={handleRedo}
+            aria-label="Redo"
           >
             <FontAwesomeIcon
               icon={faRedo}
               style={{ width: iconSize, height: iconSize }}
+              aria-hidden="true"
             />
           </ActionIcon>
         </Tooltip>
 
         {/* Find */}
-        <Tooltip label="Find">
+        <Tooltip label="Find (Ctrl+F)">
           <ActionIcon
             size={buttonSize}
             variant="subtle"
             color="gray.5"
             onClick={handleFind}
+            aria-label="Find in file"
           >
             <FontAwesomeIcon
               icon={faSearch}
               style={{ width: iconSize, height: iconSize }}
+              aria-hidden="true"
             />
           </ActionIcon>
         </Tooltip>
@@ -538,22 +571,32 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
             <>
               {currentResource ? (
                 // File IS in a collection
-                <Menu shadow="md" width={200}>
+                <Menu
+                  shadow="md"
+                  width={200}
+                  trigger="click"
+                  openDelay={100}
+                  closeDelay={200}
+                >
                   <Menu.Target>
                     <Tooltip
                       label={`In collection: ${currentResource.collection}`}
                     >
                       <ActionIcon
                         variant="light"
-                        size="xs"
+                        size="sm"
                         color="blue"
                         w="auto"
                         px={6}
+                        aria-label={`In collection: ${currentResource.collection}`}
+                        aria-haspopup="true"
+                        aria-expanded="false"
                       >
                         <Group gap={4}>
                           <FontAwesomeIcon
                             icon={faDatabase}
                             style={{ fontSize: 10 }}
+                            aria-hidden="true"
                           />
                           <Text size="xs" fw={700}>
                             {currentResource.collection}
@@ -561,6 +604,7 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                           <FontAwesomeIcon
                             icon={faChevronDown}
                             style={{ fontSize: 8, opacity: 0.7 }}
+                            aria-hidden="true"
                           />
                         </Group>
                       </ActionIcon>
@@ -577,7 +621,11 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                     <Menu.Item
                       color="red"
                       leftSection={
-                        <FontAwesomeIcon icon={faTrash} style={{ width: 12 }} />
+                        <FontAwesomeIcon
+                          icon={faTrash}
+                          style={{ width: 12 }}
+                          aria-hidden="true"
+                        />
                       }
                       onClick={async () => {
                         if (
@@ -588,6 +636,7 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                           await deleteResource(currentResource.id);
                         }
                       }}
+                      role="menuitem"
                     >
                       Remove from Collection
                     </Menu.Item>
@@ -603,11 +652,13 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                             <FontAwesomeIcon
                               icon={faExchangeAlt}
                               style={{ width: 12 }}
+                              aria-hidden="true"
                             />
                           }
                           onClick={async () => {
                             await moveResource(currentResource.id, c.name);
                           }}
+                          role="menuitem"
                         >
                           {c.name}
                         </Menu.Item>
@@ -616,11 +667,27 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                 </Menu>
               ) : (
                 // File NOT in collection
-                <Menu shadow="md" width={200}>
+                <Menu
+                  shadow="md"
+                  width={200}
+                  trigger="click"
+                  openDelay={100}
+                  closeDelay={200}
+                >
                   <Menu.Target>
                     <Tooltip label="Add to Collection">
-                      <ActionIcon variant="subtle" size="xs" color="gray.5">
-                        <FontAwesomeIcon icon={faPlusCircle} />
+                      <ActionIcon
+                        variant="subtle"
+                        size="sm"
+                        color="gray.5"
+                        aria-label="Add to collection"
+                        aria-haspopup="true"
+                        aria-expanded="false"
+                      >
+                        <FontAwesomeIcon
+                          icon={faPlusCircle}
+                          aria-hidden="true"
+                        />
                       </ActionIcon>
                     </Tooltip>
                   </Menu.Target>
@@ -639,11 +706,13 @@ export const EditorActionBar = React.memo<EditorActionBarProps>(
                             <FontAwesomeIcon
                               icon={faDatabase}
                               style={{ width: 12 }}
+                              aria-hidden="true"
                             />
                           }
                           onClick={async () => {
                             await importFile(activeFilePath, c.name);
                           }}
+                          role="menuitem"
                         >
                           {c.name}
                         </Menu.Item>

@@ -984,21 +984,21 @@ Follow Phase 5 of the
 10. **Done:** add explicit `dvisvgm` discovery/configuration and include its
     canonical path, file metadata, reported version, and schema in the
     exact-preview cache key.
-11. **In progress:** portable native process-tree/exact-preview smoke tests are
+11. **Done:** portable native process-tree/exact-preview smoke tests are
     implemented and pass again on Linux. The build/release workflow contract
     now runs inside every job before those tests and freezes exactly the
     Windows x64, Linux x64, Intel Mac, and Apple Silicon config/target pairs.
     The current official labels (`macos-15-intel` x64 and `macos-15` arm64)
-    were reverified on 2026-08-10. Close the gate after all four hosted jobs are
-    green.
+    were reverified on 2026-08-10. The GitHub-hosted four-platform matrix has
+    completed green.
 12. **Done locally:** keep instant preview and pan/zoom responsive while an
     exact render is active. A diagnostics-only 250 ms event-loop probe adds no
     normal-mode timer/render work, the frontend regression keeps UI updates
     live during a pending exact job, and the native regression parses within
     250 ms while a delayed compiler is still running.
-13. **Open release gate:** run the committed native matrix on Windows x64,
-    Linux x64, Intel Mac, and Apple Silicon. Local Linux execution and the
-    workflow contract are green; the hosted jobs remain required for release.
+13. **Done:** the committed native matrix completed green on Windows x64,
+    Linux x64, Intel Mac, and Apple Silicon, in addition to the local Linux and
+    workflow-contract checks.
 14. **Done locally:** Phase 7 source/UI parity inventory. An immutable-manifest
     gate now covers 100 toolbar tools, 100 icons, 112 Command Palette actions,
     24 dialogs, and source integrity for the copied LaTeX generator/tests.

@@ -32,7 +32,11 @@ highlighting instead of plain source textareas. The next non-graphics builder,
 style preview and reviewable setup block. `enumitem` now has a first Rust-backed
 list builder with inline package options, global list settings, custom list
 creation, existing `\setlist`/`\newlist` import, label preset chips, live code
-preview, and reviewable setup block. The builder registry
+preview, and reviewable setup block. Imported and newly created custom lists can
+now be reopened in the same form, renamed or adjusted, and saved or cancelled
+without destructive remove/recreate steps. The Rust generator also derives the
+required package `inline` option from inline custom environments, so direct API
+requests cannot emit an invalid package configuration. The builder registry
 now starts to carry discoverable option metadata for the current builders so Package Studio
 can teach users available package options through direct controls and contextual
 tooltips instead of relying only on manual option strings. The option schema now
@@ -118,7 +122,7 @@ merge, and split.
   malformed-source test coverage.
 - [ ] Phase 3: unified catalog and document dependency workspace.
 - [ ] Phase 4: generic package builder platform.
-- [ ] Phase 5 (partial): non-graphics package builders and live previews. `geometry` and
+- [x] Phase 5: non-graphics package builders and live previews. `geometry` and
   `code-highlighting` have first native React control surfaces backed by Rust
   code generation, instant visual sketches, generated-code previews, warnings,
   package activation, and generated setup insertion/removal. `xcolor` now has a
@@ -183,9 +187,19 @@ merge, and split.
   `binary-units` or `separate-uncertainty`. The `siunitx` panel now includes a
   lightweight live preview card for numbers, quantities, lists, ranges,
   compound units, setup options, active number-format chips, warning counts, and
-  a compact running-app status strip without invoking a TeX compile.
-- [ ] Phase 6: graphics workbench integration.
-- [ ] Phase 7: presets, templates, and custom `.sty` resources.
+  a compact running-app status strip without invoking a TeX compile. The
+  decimal-prefix catalog and Rust importer/generator now include the 2022 SI
+  additions `quecto`, `ronto`, `ronna`, and `quetta`. A versioned,
+  representative `siunitx`-heavy document protects global setup import,
+  multiple modern body forms, legacy/version-sensitive diagnostics, final
+  snippet hydration, and generated output.
+- [x] Phase 6: graphics workbench integration. The copy-first Stoicheia
+  integration, host-owned document bridge, exact/instant rendering,
+  cancellation, parity/performance gates, and four-platform native build
+  matrix are complete.
+- [ ] Phase 7: presets, templates, and custom `.sty` resources. The versioned
+  Rust/SQLite preset repository and typed command boundary are complete; preset
+  UI, built-ins/templates, portability, and custom-package workflows remain.
 - [ ] Phase 8: TeX distribution diagnostics and optional package installation.
 - [ ] Phase 9: legacy cleanup, migration, and release hardening.
 
@@ -874,13 +888,16 @@ definition and focused tests.
 - [x] Migrate `geometry` and document layout first.
 - [x] Migrate `fancyhdr`.
 - [x] Migrate `xcolor` and color profiles.
-- [ ] Migrate `enumitem` (partial). First Rust-backed builder, package
+- [x] Migrate `enumitem`. The Rust-backed builder, package
   activation, inline option, global spacing/label settings, custom list
   creation, import of existing unmanaged `\setlist`/`\newlist` declarations,
   richer preset chips, preview, and generated setup block are in place.
-  First smoke tests are in place. Remaining: running-app polish and richer
-  interaction tests if/when a UI test runner is added.
-- [ ] Migrate `siunitx` (partial). First Rust-backed builder, package
+  Imported/custom entries now support in-place Edit, Save, Cancel, rename, and
+  removal. Rust always adds the required `inline` package option when any
+  generated custom environment is inline. Focused Rust tests and frontend
+  wiring contracts cover the completed flow; a future general browser UI test
+  runner can add pointer/keyboard interaction coverage across all builders.
+- [x] Migrate `siunitx`. The Rust-backed builder, package
   activation, body snippets for `\num`, `\unit`, `\qty`, `\qtylist`, and
   `\qtyrange`, setup generation for `\sisetup`, number-format controls, unit
   component controls, presets, generated-code preview, and active-document
@@ -888,12 +905,22 @@ definition and focused tests.
   unit catalog, more practical compound presets, and first builder diagnostics
   are also in place. The active-document importer now flags legacy v2-style
   commands and version-sensitive options, and the panel has a lightweight live
-  preview plus compact running-app status for common body/setup snippets.
-  Remaining: manual validation with larger representative siunitx-heavy
-  documents.
+  preview plus compact running-app status for common body/setup snippets. The
+  complete decimal prefix catalog includes the four 2022 SI additions, and a
+  versioned representative heavy-document fixture now validates setup/body
+  import, compatibility diagnostics, deterministic hydration, and generation.
 - [x] Migrate `listings` and `minted`.
-- [ ] Consolidate table builders without losing supported output.
-- [ ] Migrate math-package configuration (partial). `amsmath`/`mathtools` now
+- [x] Consolidate table builders without losing supported output. The unified
+  Rust Table Workbench retains standard `tabular`, `booktabs`, `tblr`, and
+  `longtblr` output; spreadsheet-style selection/editing; structural row/column
+  actions; merge/split; cell, row, and column colors; text styles; horizontal
+  and vertical alignment; weighted `X`/`Q` columns; captions, labels, rules,
+  floats, and CSV/TSV import. The final parity slice restores legacy `p{width}`
+  paragraph columns, table font-size and `\arraystretch` controls, tabularray
+  themes, and generated-code Copy. Controls remain compact in the table toolbar;
+  old state fields that never affected generated LaTeX were intentionally not
+  reproduced.
+- [x] Migrate math-package configuration. `amsmath`/`mathtools` now
   have a first Rust-backed Math builder for body snippets: environments,
   matrices, starred matrix alignment, extensible arrows, brackets/braces,
   split fractions, prescripts, paired-delimiter declarations, and equation
@@ -912,7 +939,13 @@ definition and focused tests.
   action rail. A follow-up hardening slice adds `aligned`/`split` import
   coverage, `\eqref`, more mathtools harpoon/long-equality arrows, and
   KaTeX-safe preview normalization for mathtools commands that KaTeX does not
-  render exactly. Remaining: larger-document running-app validation.
+  render exactly. A versioned representative document now validates 16 mixed
+  snippets in source order, nested environments, comments, escaped currency,
+  UTF-8 byte/line ranges, canonical regeneration, and unchanged replacement
+  boundaries. The importer accepts both conventional
+  `\DeclarePairedDelimiter{\norm}{...}{...}` and compact
+  `\DeclarePairedDelimiter\norm{...}{...}` declarations, while delimiter
+  scanning advances by Unicode scalar boundaries instead of raw bytes.
 
 Done when: the most useful existing non-graphics wizards run inside the common
 host and generate validated Rust-owned output.
@@ -955,7 +988,11 @@ own high-performance workbench.
 
 ### Phase 7: Presets, Templates, And Custom Packages
 
-- [ ] Add built-in, user, collection, project, and document scopes.
+- [ ] Add built-in, user, collection, project, and document scopes. The first
+  foundation is complete: a versioned Rust-owned preset model, validated
+  SQLite repository, app/collection/project/document scope contract, search,
+  save/update/delete commands, and typed frontend service now exist. Curated
+  built-ins and the user-facing preset browser/editor remain.
 - [ ] Add search, tags, clone, rename, import, and export.
 - [ ] Add preset previews and required-package summaries.
 - [ ] Add deterministic migration and recovery for older preset versions.
@@ -1051,7 +1088,7 @@ hidden manager is loaded alongside it.
 
 ## Immediate Next Implementation Step
 
-The active track is the Graphics Workbench parity/release gate:
+The Graphics Workbench parity/release track is complete:
 
 1. **Done:** shared canonical Rust parser/geometry payloads now reach semantic
    SVG assertions through the production frontend pipeline.
@@ -1067,15 +1104,31 @@ The active track is the Graphics Workbench parity/release gate:
    compile. The official collector accepted the complete capture with all hard
    gates green and no warning. Raw and merged reports are versioned under
    `benchmarks/stoicheia/`.
-5. **Ready for CI:** the exact four-platform build/release contract is now
-   self-tested inside every matrix job and the Linux native command is green.
-   Commit/push the branch and run the Windows x64, Linux x64, Intel Mac, and
-   Apple Silicon jobs to close the final Graphics release gate.
+5. **Done:** the exact four-platform build/release contract is self-tested
+   inside every matrix job. The GitHub-hosted Windows x64, Linux x64, Intel Mac,
+   and Apple Silicon builds completed green, closing the Graphics release gate.
 
-After that gate, resume the broader non-graphics builder expansion:
+The active track is now the broader non-graphics builder expansion:
 
 1. Extend diagnostics to builder-specific missing requirements and more package
    families.
-2. Harden the first `siunitx` slice in the running app, then continue with its
-   active-document import and richer unit/option catalog before moving to the
-   next math-package configuration builder.
+2. **Done:** complete the `siunitx` builder with active-document import, the
+   richer searchable catalog, 2022 SI prefixes, compatibility diagnostics,
+   instant preview, and a representative heavy-document regression fixture.
+3. **Done:** finish `enumitem` feature parity and polish with editable imported
+   lists, non-destructive Save/Cancel, rename/duplicate validation, and a
+   Rust-enforced inline package requirement.
+4. **Done:** complete larger-document Math validation with a 16-snippet Unicode
+   fixture, source-order/range/regeneration checks, conventional paired
+   delimiter import, and UTF-8-safe delimiter scanning.
+5. **Done:** finish table-builder consolidation while preserving spreadsheet
+   editing and all legacy generated outputs, including paragraph-width columns,
+   font size, row stretch, tabularray themes, and Copy.
+6. **Done:** begin Phase 7 with a versioned Rust-owned preset model, validated
+   SQLite persistence, scoped query/search/save/update/delete commands, typed
+   frontend contracts, and migration/regression coverage. Existing
+   `resource_packages` remains the sole owner of tracked `.sty` metadata.
+7. Next, connect this repository to a compact preset browser/editor in each
+   supported builder, starting with save/apply/rename/delete and required-package
+   summaries; curated built-ins and portable import/export follow on the same
+   contract.

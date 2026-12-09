@@ -46,6 +46,7 @@ import { faCode } from "@fortawesome/free-solid-svg-icons";
 import { loadLocalMonaco } from "../../services/monacoLoader";
 import { configureLatexMonaco } from "../../services/latexMonaco";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { markPerf } from "../../services/perfMarks";
 import "../../styles/pdf-viewer.css";
 
 const PreambleWizard = lazy(() =>
@@ -889,13 +890,30 @@ const ResourceInspectorComponent = ({
   const effectivePdfLoading = mainEditorOwnsPdf || !resource
     ? Boolean(mainEditorPdfLoading)
     : pdfLoading;
+
+  // Observational only: the perf harness needs the moment the panel exists and
+  // the moment a PDF URL is resolved, before the viewer itself mounts.
+  useEffect(() => {
+    markPerf("pdf:inspector-mounted");
+  }, []);
+  useEffect(() => {
+    if (effectivePdfUrl) markPerf("pdf:url-ready");
+  }, [effectivePdfUrl]);
+
   const filename = resource
     ? resource.title || resource.path.split(/[/\\]/).pop() || "Untitled"
     : "PDF Preview";
 
   return (
     <>
-      <Stack h="100%" gap={0}>
+      <Stack
+        h="100%"
+        gap={0}
+        {...({ "data-perf-target": "inspector-panel" } as Record<
+          string,
+          string
+        >)}
+      >
         <PanelHeader icon={faInfoCircle} title={filename} />
 
         <Tabs

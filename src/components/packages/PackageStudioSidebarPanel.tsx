@@ -59,7 +59,7 @@ const CATEGORY_META: Record<BuilderCategory, CategoryMeta> = {
 };
 
 export const PackageStudioSidebarPanel: React.FC<
-  PackageStudioSidebarPanelProps
+PackageStudioSidebarPanelProps
 > = ({ activeBuilderId, onOpenWorkspace, onOpenLegacyBrowser }) => {
   const { t } = useTranslation();
   const [builders, setBuilders] = useState<BuilderDescriptor[]>([]);
@@ -97,16 +97,16 @@ export const PackageStudioSidebarPanel: React.FC<
     if (!normalized) return builders;
 
     return builders.filter((builder) =>
-      [
-        builder.displayName,
-        builder.id,
-        builder.category,
-        builder.description,
-        builder.packageIds.join(" "),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized),
+    [
+      builder.displayName,
+      builder.id,
+      builder.category,
+      builder.description,
+      builder.packageIds.join(" "),
+    ]
+    .join(" ")
+    .toLowerCase()
+    .includes(normalized),
     );
   }, [builders, query]);
 
@@ -116,144 +116,144 @@ export const PackageStudioSidebarPanel: React.FC<
 
   return (
     <Stack h="100%" gap="sm" p="xs" style={{ overflow: "hidden" }}>
-      <Card withBorder p="sm" radius="md">
-        <Stack gap="xs">
-          <Group justify="space-between" gap="xs" wrap="nowrap">
-            <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-              <ThemeIcon size="sm" radius="sm" variant="light" color="blue">
-                <FontAwesomeIcon icon={faWandMagicSparkles} />
-              </ThemeIcon>
-              <Box style={{ minWidth: 0 }}>
-                <Text size="sm" fw={700} truncate>
-                  {t("packageStudio.sidebar.title", {
-                    defaultValue: "Package Studio",
-                  })}
-                </Text>
-                <Text size="xs" c="dimmed" truncate>
-                  {t("packageStudio.sidebar.subtitle", {
-                    defaultValue: "Native package builders",
-                  })}
-                </Text>
-              </Box>
-            </Group>
-            <Badge size="xs" variant="light" color="blue">
-              {builders.length}
-            </Badge>
-          </Group>
+    <Card withBorder p="sm" radius="md">
+    <Stack gap="xs">
+    <Group justify="space-between" gap="xs" wrap="nowrap">
+    <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+    <ThemeIcon size="sm" radius="sm" variant="light" color="blue">
+    <FontAwesomeIcon icon={faWandMagicSparkles} />
+    </ThemeIcon>
+    <Box style={{ minWidth: 0 }}>
+    <Text size="sm" fw={700} truncate>
+    {t("packageStudio.sidebar.title", {
+      defaultValue: "Package Studio",
+    })}
+    </Text>
+    <Text size="xs" c="dimmed" truncate>
+    {t("packageStudio.sidebar.subtitle", {
+      defaultValue: "Native package builders",
+    })}
+    </Text>
+    </Box>
+    </Group>
+    <Badge size="xs" variant="light" color="blue">
+    {builders.length}
+    </Badge>
+    </Group>
 
-          <Group gap={6}>
-            <Badge size="xs" variant="light" color="teal">
-              {nativeCount} native
-            </Badge>
-            <Badge size="xs" variant="outline" color="gray">
-              Rust registry
-            </Badge>
-          </Group>
+    <Group gap={6}>
+    <Badge size="xs" variant="light" color="teal">
+    {nativeCount} native
+    </Badge>
+    <Badge size="xs" variant="outline" color="gray">
+    Rust registry
+    </Badge>
+    </Group>
 
-          <Button
-            size="xs"
-            variant="light"
-            fullWidth
-            leftSection={<FontAwesomeIcon icon={faBoxOpen} />}
-            onClick={() => onOpenWorkspace()}
-          >
-            {t("packageStudio.sidebar.openStudio", {
-              defaultValue: "Open Studio",
-            })}
-          </Button>
-          <Button
-            size="xs"
-            variant="subtle"
-            color="gray"
-            fullWidth
-            leftSection={<FontAwesomeIcon icon={faDatabase} />}
-            onClick={onOpenLegacyBrowser}
-          >
-            {t("packageStudio.sidebar.openCtan", {
-              defaultValue: "CTAN browser",
-            })}
-          </Button>
-        </Stack>
-      </Card>
+    <Button
+    size="xs"
+    variant="light"
+    fullWidth
+    leftSection={<FontAwesomeIcon icon={faBoxOpen} />}
+    onClick={() => onOpenWorkspace()}
+    >
+    {t("packageStudio.sidebar.openStudio", {
+      defaultValue: "Open Studio",
+    })}
+    </Button>
+    <Button
+    size="xs"
+    variant="subtle"
+    color="gray"
+    fullWidth
+    leftSection={<FontAwesomeIcon icon={faDatabase} />}
+    onClick={onOpenLegacyBrowser}
+    >
+    {t("packageStudio.sidebar.openCtan", {
+      defaultValue: "CTAN browser",
+    })}
+    </Button>
+    </Stack>
+    </Card>
 
-      <TextInput
-        size="xs"
-        leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} />}
-        placeholder={t("packageStudio.searchBuilders", {
-          defaultValue: "Search builders...",
+    <TextInput
+    size="xs"
+    leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} />}
+    placeholder={t("packageStudio.searchBuilders", {
+      defaultValue: "Search builders...",
+    })}
+    value={query}
+    onChange={(event) => setQuery(event.currentTarget.value)}
+    />
+
+    <Divider />
+
+    {loading ? (
+      <Group justify="center" py="lg">
+      <Loader size="sm" />
+      </Group>
+    ) : error ? (
+      <Alert color="red" variant="light">
+      {error}
+      </Alert>
+    ) : (
+      <ScrollArea type="auto" style={{ flex: 1, minHeight: 0 }}>
+      <Stack gap={6}>
+      {filteredBuilders.length === 0 ? (
+        <Text size="xs" c="dimmed" ta="center" py="md">
+        {t("packageStudio.noBuilders", {
+          defaultValue: "No builders match the current search.",
         })}
-        value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-      />
-
-      <Divider />
-
-      {loading ? (
-        <Group justify="center" py="lg">
-          <Loader size="sm" />
-        </Group>
-      ) : error ? (
-        <Alert color="red" variant="light">
-          {error}
-        </Alert>
+        </Text>
       ) : (
-        <ScrollArea type="auto" style={{ flex: 1, minHeight: 0 }}>
-          <Stack gap={6}>
-            {filteredBuilders.length === 0 ? (
-              <Text size="xs" c="dimmed" ta="center" py="md">
-                {t("packageStudio.noBuilders", {
-                  defaultValue: "No builders match the current search.",
-                })}
-              </Text>
-            ) : (
-              filteredBuilders.map((builder) => {
-                const meta = CATEGORY_META[builder.category];
-                return (
-                  <Card
-                    key={builder.id}
-                    withBorder
-                    p="xs"
-                    radius="md"
-                    component="button"
-                    type="button"
-                    aria-current={builder.id === activeBuilderId ? "page" : undefined}
-                    style={{
-                      cursor: "pointer",
-                      width: "100%",
-                      textAlign: "left",
-                      background:
-                        builder.id === activeBuilderId
-                          ? "var(--mantine-color-blue-light)"
-                          : undefined,
-                    }}
-                    onClick={() => onOpenWorkspace(builder.id)}
-                  >
-                    <Group gap="xs" wrap="nowrap" align="flex-start">
-                      <ThemeIcon
-                        size="sm"
-                        radius="sm"
-                        variant="light"
-                        color={meta.color}
-                        style={{ flexShrink: 0 }}
-                      >
-                        <FontAwesomeIcon icon={meta.icon} />
-                      </ThemeIcon>
-                      <Box style={{ minWidth: 0, flex: 1 }}>
-                        <Text size="sm" fw={700} truncate>
-                          {builder.displayName}
-                        </Text>
-                        <Text size="xs" c="dimmed" truncate>
-                          {builder.packageIds.join(", ")}
-                        </Text>
-                      </Box>
-                    </Group>
-                  </Card>
-                );
-              })
-            )}
-          </Stack>
-        </ScrollArea>
+        filteredBuilders.map((builder) => {
+          const meta = CATEGORY_META[builder.category];
+          return (
+            <Card
+            key={builder.id}
+            withBorder
+            p="xs"
+            radius="md"
+            component="button"
+            type="button"
+            aria-current={builder.id === activeBuilderId ? "page" : undefined}
+            style={{
+              cursor: "pointer",
+              width: "100%",
+              textAlign: "left",
+              background:
+              builder.id === activeBuilderId
+              ? "var(--mantine-color-blue-light)"
+              : undefined,
+            }}
+            onClick={() => onOpenWorkspace(builder.id)}
+            >
+            <Group gap="xs" wrap="nowrap" align="flex-start">
+            <ThemeIcon
+            size="sm"
+            radius="sm"
+            variant="light"
+            color={meta.color}
+            style={{ flexShrink: 0 }}
+            >
+            <FontAwesomeIcon icon={meta.icon} />
+            </ThemeIcon>
+            <Box style={{ minWidth: 0, flex: 1 }}>
+            <Text size="sm" fw={700} truncate>
+            {builder.displayName}
+            </Text>
+            <Text size="xs" c="dimmed" truncate>
+            {builder.packageIds.join(", ")}
+            </Text>
+            </Box>
+            </Group>
+            </Card>
+          );
+        })
       )}
+      </Stack>
+      </ScrollArea>
+    )}
     </Stack>
   );
 };

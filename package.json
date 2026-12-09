@@ -22,6 +22,8 @@
     "check:stoicheia:css": "node --test scripts/scope-stoicheia-css.test.mjs && node scripts/build-stoicheia-css.mjs --check",
     "check:stoicheia:copy": "node scripts/check-stoicheia-copy-baseline.mjs",
     "test:stoicheia:lazy": "pnpm run build:stoicheia:css && node --max-old-space-size=4096 ./node_modules/vite/bin/vite.js build --manifest --logLevel error && node scripts/check-stoicheia-lazy-build.mjs",
+    "perf:latex-editor": "node scripts/perf-latex-editor.mjs",
+    "perf:tauri": "node scripts/perf-tauri-open-path.mjs",
     "perf:stoicheia": "node scripts/run-stoicheia-performance.mjs",
     "perf:stoicheia:native": "cargo run --release --quiet --manifest-path src-tauri/crates/stoicheia-engine/Cargo.toml --example performance_report",
     "perf:stoicheia:render": "node scripts/run-stoicheia-render-benchmark.mjs",

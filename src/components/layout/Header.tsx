@@ -779,6 +779,9 @@ export const HeaderContent: React.FC<HeaderProps> = ({
               size="sm"
               color={showRightSidebar ? "blue" : "gray.5"}
               onClick={onToggleRightSidebar}
+              {...({
+                "data-perf-target": "inspector-toggle",
+              } as Record<string, string>)}
             >
               {showRightSidebar ? (
                 <IconLayoutSidebarRightCollapseFilled size={16} />
