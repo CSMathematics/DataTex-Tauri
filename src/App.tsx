@@ -299,9 +299,14 @@ const resolver: CSSVariablesResolver = (theme) => ({
       "color-mix(in srgb, var(--app-accent-color), transparent 90%)",
     "--app-border-color":
       theme.other?.borderColor || "var(--mantine-color-default-border)",
+    "--app-text-secondary": "var(--mantine-color-gray-7)",
   },
-  light: {},
-  dark: {},
+  light: {
+    "--app-text-secondary": "var(--mantine-color-gray-7)",
+  },
+  dark: {
+    "--app-text-secondary": "var(--mantine-color-dark-2)",
+  },
 });
 
 export default function App() {
@@ -3005,7 +3010,12 @@ export default function App() {
               backgroundColor: "var(--app-bg)",
             }}
           >
-            <Group gap={0} h="calc(100vh - 35px - 24px)" wrap="nowrap">
+            <Group
+              className="app-main-layout"
+              gap={0}
+              h="calc(100vh - 35px - 24px)"
+              wrap="nowrap"
+            >
               {/* 1. SIDEBAR */}
               <Sidebar
                 width="var(--sidebar-width)"
@@ -3049,16 +3059,8 @@ export default function App() {
               />
 
               {/* 2. CENTER: EDITOR / VIEWS */}
-              <Box
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: "100%",
-                  display: "flex",
-                  flexDirection: "column",
-                  overflow: "hidden",
-                }}
-              >
+              <Box className="app-center-panel">
+                <Box className="app-center-panel__content">
                 {activeView === "settings" ? (
                   <Suspense fallback={<ViewLoadingFallback />}>
                     <SettingsPanel
@@ -3353,6 +3355,7 @@ export default function App() {
                     )}
                   </Stack>
                 )}
+                </Box>
               </Box>
 
               {/* 3. RIGHT PANEL (PDF / Inspectors / Gallery) */}

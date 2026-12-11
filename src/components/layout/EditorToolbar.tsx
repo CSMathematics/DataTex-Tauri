@@ -2,6 +2,7 @@ import React, { useState, useLayoutEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Group, ActionIcon, Tooltip, Menu, Text, Box } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
+import styles from "./EditorToolbar.module.css";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faBold,
@@ -24,6 +25,8 @@ import {
   faAlignRight,
   faAlignJustify,
   faEllipsisV,
+  faArrowsLeftRight,
+  faArrowsUpDown,
   faChevronDown,
 } from "@fortawesome/free-solid-svg-icons";
 
@@ -33,7 +36,6 @@ interface EditorToolbarProps {
 
 export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
   const { t } = useTranslation();
-  if (!editor) return null;
 
   // --- Helper Functions ---
   const insertText = (text: string) => {
@@ -56,16 +58,23 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
 
     editor.executeEdits("toolbar", [op]);
 
-    // If text was empty, move cursor between tags
+    // If text was empty, move cursor between the prefix and the suffix.
+    // A prefix with newlines moves the cursor to a new line.
     if (text.length === 0) {
-      // Adjust position: current position is after insertion.
-      // We want it after prefix.
       const position = editor.getPosition();
       if (position) {
-        const newPos = {
-          lineNumber: position.lineNumber,
-          column: position.column - suffix.length,
-        };
+        const prefixLines = prefix.split("\n");
+        const lineOffset = prefixLines.length - 1;
+        const newPos =
+          lineOffset === 0
+            ? {
+                lineNumber: position.lineNumber,
+                column: position.column - suffix.length,
+              }
+            : {
+                lineNumber: position.lineNumber + lineOffset,
+                column: prefixLines[prefixLines.length - 1].length + 1,
+              };
         editor.setPosition(newPos);
       }
     }
@@ -78,18 +87,20 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
 
   // --- Structure Menu Component ---
   const StructureMenu = ({ label, cmd }: { label: string; cmd: string }) => {
+    const optionsLabel = t("editorToolbar.structureOptions", { label });
+
     return (
       <Menu shadow="sm" width={180} trigger="click" openDelay={100} closeDelay={200}>
         <Menu.Target>
-          <Tooltip label={`${cmd} options`}>
+          <Tooltip label={optionsLabel}>
             <ActionIcon
               variant="subtle"
               size="sm"
               color="gray.5"
-              w={44}
-              aria-label={`${cmd} options`}
-              aria-haspopup="true"
-              aria-expanded="false"
+              w={24}
+              h={24}
+              aria-label={optionsLabel}
+              aria-haspopup="menu"
             >
               <Group gap={4}>
                 <Text size="xs" fw={700}>
@@ -116,7 +127,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               <Text span fw={700}>
                 \{cmd}
               </Text>{" "}
-              (Numbered)
+              ({t("editorToolbar.numbered")})
             </Text>
           </Menu.Item>
           <Menu.Item
@@ -127,7 +138,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               <Text span fw={700}>
                 \{cmd}*
               </Text>{" "}
-              (Unnumbered)
+              ({t("editorToolbar.unnumbered")})
             </Text>
           </Menu.Item>
         </Menu.Dropdown>
@@ -142,6 +153,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "formatting",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -235,6 +247,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "headings",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -256,6 +269,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "align",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -299,16 +313,18 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.justify")}>
-              <ActionIcon
-                variant="subtle"
-                size="sm"
-                color="gray.5"
-                disabled
-                aria-disabled="true"
-                aria-label={t("editorToolbar.justify")}
-              >
-                <FontAwesomeIcon icon={faAlignJustify} aria-hidden="true" />
-              </ActionIcon>
+              <Box component="span" style={{ display: "inline-flex" }}>
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  color="gray.5"
+                  disabled
+                  aria-disabled="true"
+                  aria-label={t("editorToolbar.justify")}
+                >
+                  <FontAwesomeIcon icon={faAlignJustify} aria-hidden="true" />
+                </ActionIcon>
+              </Box>
             </Tooltip>
           </Group>
         ),
@@ -317,6 +333,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "lists",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -381,6 +398,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "math",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -398,8 +416,8 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
                 onClick={() => wrapSelection("$", "$")}
                 aria-label={t("editorToolbar.inlineMath")}
               >
-                <Text size="xs" fw={200} aria-hidden="true">
-                  Σ
+                <Text size="xs" fs="italic" aria-hidden="true">
+                  x
                 </Text>
               </ActionIcon>
             </Tooltip>
@@ -445,6 +463,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "spacing",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -462,9 +481,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
                 onClick={() => insertText("\\hspace{length}")}
                 aria-label={t("editorToolbar.horizontalSpace")}
               >
-                <Text size="xs" fw={700} aria-hidden="true">
-                  HS
-                </Text>
+                <FontAwesomeIcon icon={faArrowsLeftRight} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.verticalSpace")}>
@@ -475,9 +492,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
                 onClick={() => insertText("\\vspace{length}")}
                 aria-label={t("editorToolbar.verticalSpace")}
               >
-                <Text size="xs" fw={700} aria-hidden="true" >
-                  VS
-                </Text>
+                <FontAwesomeIcon icon={faArrowsUpDown} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
           </Group>
@@ -487,6 +502,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         id: "links",
         render: () => (
           <Group
+            className={styles.group}
             gap={8}
             bg="var(--app-panel-bg)"
             p={8}
@@ -508,16 +524,18 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               </ActionIcon>
             </Tooltip>
             <Tooltip label={t("editorToolbar.unlink")}>
-              <ActionIcon
-                variant="subtle"
-                size="sm"
-                color="gray.5"
-                disabled
-                aria-disabled="true"
-                aria-label={t("editorToolbar.unlink")}
-              >
-                <FontAwesomeIcon icon={faUnlink} aria-hidden="true" />
-              </ActionIcon>
+              <Box component="span" style={{ display: "inline-flex" }}>
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  color="gray.5"
+                  disabled
+                  aria-disabled="true"
+                  aria-label={t("editorToolbar.unlink")}
+                >
+                  <FontAwesomeIcon icon={faUnlink} aria-hidden="true" />
+                </ActionIcon>
+              </Box>
             </Tooltip>
           </Group>
         ),
@@ -534,6 +552,16 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
   const [measurementsDone, setMeasurementsDone] = useState(false);
 
   const ghostRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const previousToolbarGroups = useRef(toolbarGroups);
+
+  // Re-measure when group definitions change (for example, after a locale change).
+  useLayoutEffect(() => {
+    if (previousToolbarGroups.current !== toolbarGroups) {
+      previousToolbarGroups.current = toolbarGroups;
+      setMeasurementsDone(false);
+      setGroupWidths([]);
+    }
+  }, [toolbarGroups]);
 
   // Measure ghost elements
   useLayoutEffect(() => {
@@ -560,24 +588,21 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         const widths = ghostRefs.current.map(
           (el) => el?.getBoundingClientRect().width || 0,
         );
-        // Use whatever we have, even if some are 0
-        setGroupWidths(widths);
-        setMeasurementsDone(true);
+        if (
+          widths.length === toolbarGroups.length &&
+          widths.every((w) => w > 0)
+        ) {
+          setGroupWidths(widths);
+          setMeasurementsDone(true);
+        }
       }
     }, 500);
     return () => clearTimeout(timer);
   }, [measurementsDone]);
 
-  // If toolbar groups configuration changes fundamentally (rare), reset measurements
-  useLayoutEffect(() => {
-    setMeasurementsDone(false);
-    setGroupWidths([]);
-    ghostRefs.current = []; // Clear refs
-  }, [toolbarGroups]);
-
   // Calculate Visible Count
-  // Default to 0. If we haven't measured, we render nothing (except ghosts) to prevent flickering.
-  // Once measured, we calculate.
+  // Keep the toolbar collapsed until its groups have measurable widths.
+  // This prevents the full toolbar from overflowing during the first render.
   let visibleCount = 0;
 
   if (measurementsDone && groupWidths.length > 0) {
@@ -586,8 +611,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
       // Keep visibleCount = 0.
     } else {
       // Calculate how many fit
-      const moreBtnWidth = 40;
+      const moreBtnWidth = 24;
       const gap = 8;
+      const availableWidth = containerWidth - 8;
       let currentWidth = 0;
 
       for (let i = 0; i < groupWidths.length; i++) {
@@ -600,7 +626,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
           ? widthWithItem
           : widthWithItem + gap + moreBtnWidth;
 
-        if (requiredSpace <= containerWidth) {
+        if (requiredSpace <= availableWidth) {
           visibleCount++;
           currentWidth += gapSpace + w;
         } else {
@@ -611,10 +637,6 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
       // SAFEGUARD: If nothing fits, but we have space, show at least the "Three Dots" menu.
       // visibleCount = 0 means "Show 0 groups", so all go to hidden. "More" button appears (if hidden > 0).
       // This is correct behavior for very narrow screens.
-    }
-  } else {
-    if (!measurementsDone) {
-      visibleCount = toolbarGroups.length;
     }
   }
 
@@ -628,18 +650,25 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
 
   // Slicing logic
   const visibleGroups = toolbarGroups.slice(0, visibleCount);
-  const hiddenGroups = !measurementsDone
-    ? []
-    : toolbarGroups.slice(visibleCount);
+  const hiddenGroups = measurementsDone
+    ? toolbarGroups.slice(visibleCount)
+    : toolbarGroups;
+
+  if (!editor) return null;
 
   return (
-    <div ref={containerRef} style={{ width: "100%", overflow: "hidden" }}>
+    <div
+      ref={containerRef}
+      role="group"
+      aria-label={t("editorToolbar.toolbarLabel")}
+      style={{ width: "100%", minWidth: 0, overflow: "hidden" }}
+    >
       <Group
-        p={16}
+        p={4}
         bg="var(--mantine-color-body)"
-        gap={16}
+        gap={8}
         wrap="nowrap"
-        style={{ borderBottom: "none", paddingBottom: "9px" }}
+        style={{ borderBottom: "none", paddingBottom: "8px" }}
       >
         {visibleGroups.map((group) => (
           <React.Fragment key={group.id}>{group.render()}</React.Fragment>
@@ -648,7 +677,7 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
         {hiddenGroups.length > 0 && (
           <Menu
             shadow="md"
-            width={220}
+            width={240}
             position="bottom-end"
             trigger="click"
             openDelay={100}
@@ -658,10 +687,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               <ActionIcon
                 variant="subtle"
                 size="sm"
-                color="gray"
-                aria-label="More toolbar options"
-                aria-haspopup="true"
-                aria-expanded="false"
+                className={styles.moreAction}
+                aria-label={t("editorToolbar.moreOptions")}
+                aria-haspopup="menu"
               >
                 <FontAwesomeIcon icon={faEllipsisV} aria-hidden="true" />
               </ActionIcon>
@@ -698,8 +726,9 @@ export const EditorToolbar = React.memo<EditorToolbarProps>(({ editor }) => {
               visibility: "hidden",
               pointerEvents: "none",
               display: "flex",
-              gap: 16,
-              padding: 16,
+              flexWrap: "nowrap",
+              gap: 8,
+              padding: 4,
             }}
             aria-hidden="true"
           >

@@ -13,6 +13,7 @@ import {
   Button,
 } from "@mantine/core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import {
   faSearch,
   faCodeBranch,
@@ -31,6 +32,7 @@ import {
   faImage,
   faClock,
 } from "@fortawesome/free-solid-svg-icons";
+import { useTranslation } from "react-i18next";
 
 import { SymbolSidebar } from "./SymbolSidebar";
 import { SymbolPanel } from "./SymbolPanel";
@@ -69,7 +71,6 @@ const PackageStudioSidebarPanel = React.lazy(() =>
   })),
 );
 
-// --- Types ---
 export type SidebarSection =
   | "search"
   | "git"
@@ -81,6 +82,7 @@ export type SidebarSection =
   | "symbols"
   | "gallery"
   | "outline";
+
 export type ViewType =
   | "editor"
   | "wizard-preamble"
@@ -107,7 +109,6 @@ export interface FileSystemNode {
   children?: FileSystemNode[];
 }
 
-// Re-export AppTab from store to maintain compatibility
 export type { AppTab } from "../../stores/useTabsStore";
 
 interface SidebarProps {
@@ -118,7 +119,6 @@ interface SidebarProps {
   onToggleSection: (s: SidebarSection) => void;
   onNavigate: (view: ViewType) => void;
 
-  // File System Props
   onOpenFolder: () => void;
   onAddFolder?: () => void;
   onRemoveFolder?: (path: string) => void;
@@ -143,7 +143,6 @@ interface SidebarProps {
   outlineSource?: string;
   onScrollToLine?: (line: number) => void;
 
-  // Git & History props
   projectPath?: string;
   activeFilePath?: string;
   activeFileContent?: string;
@@ -152,14 +151,8 @@ interface SidebarProps {
   onExportToTex?: (resourceId?: string) => void;
 }
 
-// Re-export getFileIcon from shared components for backward compatibility
 export { getFileIcon } from "../shared/tree";
 
-import { useTranslation } from "react-i18next";
-
-// ... existing imports ...
-
-// --- Outline View Component ---
 interface OutlineNode {
   id: string;
   title: string;
@@ -168,45 +161,113 @@ interface OutlineNode {
   children: OutlineNode[];
 }
 
-const OutlineView = ({
-  content,
-  onNavigate,
-}: {
+const NOOP = () => {};
+
+const getSidebarResizeRange = (handle: HTMLElement) => {
+  const panel = handle.previousElementSibling as HTMLElement | null;
+  const sidebar = handle.parentElement;
+  const center = sidebar?.nextElementSibling as HTMLElement | null;
+  if (!panel || !sidebar?.parentElement) return null;
+
+  const value = panel.getBoundingClientRect().width;
+  const centerWidth = center?.getBoundingClientRect().width ?? 300;
+  return {
+    value,
+    min: Math.min(150, value),
+    max: Math.max(value, Math.min(600, Math.max(150, value + centerWidth - 250))),
+  };
+};
+
+const resizeSidebarFromKeyboard = (
+  key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End",
+  shiftKey: boolean,
+  handle: HTMLElement,
+) => {
+  const range = getSidebarResizeRange(handle);
+  if (!range) return;
+
+  const step = shiftKey ? 50 : 10;
+  const nextValue =
+    key === "Home"
+      ? range.min
+      : key === "End"
+        ? range.max
+        : key === "ArrowLeft"
+          ? Math.max(range.min, range.value - step)
+          : key === "ArrowRight"
+            ? Math.min(range.max, range.value + step)
+            : range.value;
+  document.documentElement.style.setProperty("--sidebar-width", `${nextValue}px`);
+  return nextValue;
+};
+
+const OutlineView = React.memo<{
   content: string;
   onNavigate: (line: number) => void;
-}) => {
+}>(({ content, onNavigate }) => {
   const { t } = useTranslation();
   const [outline, setOutline] = useState<OutlineNode[]>([]);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [requestVersion, setRequestVersion] = useState(0);
 
   useEffect(() => {
     let isMounted = true;
+    setOutline([]);
+    setStatus("loading");
+
     const fetchOutline = async () => {
       try {
-        // Use the Rust backend command for performance
+        // The Rust outline command returns preformatted display titles.
         const result = await invoke<OutlineNode[]>("get_outline", { content });
         if (isMounted) {
-          // Translate labels if needed (though backend does string formatting, valid i18n might need frontend keys)
-          // For now, we assume the backend returns the display title.
-          // If we want full i18n for "Label:", we should handle it here or pass the key to backend.
-          // The current backend implementation hardcodes "Label: ".
-          // Let's refine it to be consistent with previous JS logic if possible,
-          // but for now we trust the backend result or post-process it.
-
           setOutline(result);
+          setStatus("ready");
         }
       } catch (err) {
         console.error("Failed to parse outline:", err);
+        if (isMounted) setStatus("error");
       }
     };
 
-    // Debounce slightly to avoid excessive calls
     const timeoutId = setTimeout(fetchOutline, 300);
 
     return () => {
       isMounted = false;
       clearTimeout(timeoutId);
     };
-  }, [content]);
+  }, [content, requestVersion]);
+
+  if (status === "loading") {
+    return (
+      <Box p="md" role="status" aria-live="polite">
+        <Text size="sm" c="dimmed">
+          {t("sidebar.outlineLoading", { defaultValue: "Loading outline..." })}
+        </Text>
+      </Box>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <Stack gap="xs" p="md" role="alert">
+        <Text size="sm">
+          {t("sidebar.outlineError", {
+            defaultValue: "Could not load the outline. Try again.",
+          })}
+        </Text>
+        <Button
+          type="button"
+          variant="subtle"
+          size="xs"
+          onClick={() => setRequestVersion((version) => version + 1)}
+        >
+          {t("sidebar.retry", { defaultValue: "Retry" })}
+        </Button>
+      </Stack>
+    );
+  }
 
   if (outline.length === 0) {
     return (
@@ -217,57 +278,183 @@ const OutlineView = ({
       </Box>
     );
   }
+
   return (
     <ScrollArea h="100%">
       <Stack gap={2} p="xs">
         {outline.map((node) => (
-          <UnstyledButton
-            key={node.id}
-            onClick={() => onNavigate(node.lineNumber)}
-            style={{
-              paddingLeft: (node.level - 1) * 12,
-              paddingTop: 4,
-              paddingBottom: 4,
-              width: "100%",
-              display: "block",
-            }}
-          >
-            <Text size="xs" truncate>
-              {node.title}
-            </Text>
-          </UnstyledButton>
+          <Tooltip key={node.id} label={node.title} position="right">
+            <UnstyledButton
+              type="button"
+              className="sidebar-outline-item"
+              aria-label={node.title}
+              onClick={() => onNavigate(node.lineNumber)}
+              style={
+                {
+                  "--outline-depth": Math.max(0, node.level - 1),
+                } as React.CSSProperties
+              }
+            >
+              <Text size="sm" truncate>
+                {node.title}
+              </Text>
+            </UnstyledButton>
+          </Tooltip>
         ))}
       </Stack>
     </ScrollArea>
   );
-};
+});
 
-// Git Panel wrapper that falls back to loaded database collection paths
-const GitPanelWithDbFallback: React.FC<{
+const GitPanelWithDbFallback = React.memo<{
   projectPath?: string;
   onOpenFile: (path: string) => void;
-}> = ({ projectPath, onOpenFile }) => {
-  const collections = useDatabaseStore((state) => state.collections);
-  const loadedCollections = useDatabaseStore(
-    (state) => state.loadedCollections,
-  );
-
-  // Get the first loaded collection's path as fallback
-  const effectivePath = React.useMemo(() => {
-    if (projectPath) return projectPath;
-
-    // Find first loaded collection with a path
-    for (const colName of loadedCollections) {
-      const collection = collections.find((c) => c.name === colName);
+}>(({ projectPath, onOpenFile }) => {
+  // Select only the resolved fallback path string so unrelated collection
+  // metadata updates do not re-render GitPanel.
+  const fallbackPath = useDatabaseStore((state) => {
+    if (projectPath) return null;
+    for (const colName of state.loadedCollections) {
+      const collection = state.collections.find((c) => c.name === colName);
       if (collection?.path) {
         return collection.path;
       }
     }
     return null;
-  }, [projectPath, collections, loadedCollections]);
+  });
+
+  const effectivePath = projectPath || fallbackPath;
 
   return <GitPanel projectPath={effectivePath} onOpenFile={onOpenFile} />;
+});
+
+interface ActivityItemConfig {
+  section: SidebarSection;
+  labelKey: string;
+  defaultLabel?: string;
+  icon: IconDefinition;
+  perfTarget?: string;
+}
+
+const PRIMARY_ACTIVITY_ITEMS: ActivityItemConfig[] = [
+  {
+    section: "database",
+    labelKey: "sidebar.database",
+    icon: faDatabase,
+    perfTarget: "database-nav",
+  },
+  {
+    section: "bibliography",
+    labelKey: "sidebar.bibliography",
+    defaultLabel: "Bibliography",
+    icon: faBookOpen,
+  },
+  {
+    section: "packages",
+    labelKey: "sidebar.packages",
+    defaultLabel: "Packages",
+    icon: faBoxOpen,
+  },
+  {
+    section: "outline",
+    labelKey: "sidebar.structure",
+    icon: faList,
+    perfTarget: "outline-nav",
+  },
+  {
+    section: "symbols",
+    labelKey: "sidebar.symbols",
+    icon: faSquareRootAlt,
+  },
+  {
+    section: "gallery",
+    labelKey: "sidebar.gallery",
+    icon: faCube,
+  },
+  {
+    section: "search",
+    labelKey: "sidebar.search",
+    icon: faSearch,
+  },
+  {
+    section: "git",
+    labelKey: "sidebar.git",
+    icon: faCodeBranch,
+  },
+  {
+    section: "history",
+    labelKey: "sidebar.history",
+    icon: faClock,
+  },
+];
+
+const SETTINGS_ACTIVITY_ITEM: ActivityItemConfig = {
+  section: "settings",
+  labelKey: "sidebar.settings",
+  icon: faCog,
 };
+
+interface ActivityBarButtonProps {
+  label: string;
+  icon: IconDefinition;
+  active: boolean;
+  perfTarget?: string;
+  onClick: () => void;
+}
+
+const ActivityBarButton = React.memo<ActivityBarButtonProps>(
+  ({ label, icon, active, perfTarget, onClick }) => (
+    <Tooltip label={label} position="right">
+      <ActionIcon
+        type="button"
+        size={32}
+        radius="sm"
+        variant={active ? "light" : "subtle"}
+        color={active ? "blue" : "gray"}
+        aria-label={label}
+        aria-pressed={active}
+        onClick={onClick}
+        {...(perfTarget ? { "data-perf-target": perfTarget } : {})}
+      >
+        <FontAwesomeIcon
+          icon={icon}
+          aria-hidden="true"
+          style={{ width: 16, height: 16 }}
+        />
+      </ActionIcon>
+    </Tooltip>
+  ),
+);
+
+interface GalleryCategoryConfig {
+  id: Category;
+  label: string;
+  icon: IconDefinition;
+}
+
+const GALLERY_CATEGORIES: GalleryCategoryConfig[] = [
+  { id: "colors", label: "Colors", icon: faPalette },
+  { id: "math", label: "Math", icon: faCalculator },
+  { id: "graphics", label: "Graphics", icon: faImage },
+  { id: "tables", label: "Tables", icon: faTable },
+  { id: "code", label: "Code", icon: faCode },
+  { id: "layout", label: "Layout", icon: faLayerGroup },
+  { id: "misc", label: "Miscellaneous", icon: faBoxOpen },
+];
+
+const PACKAGES_BY_CATEGORY: Partial<Record<Category, typeof PACKAGES_DB>> =
+  PACKAGES_DB.reduce<Partial<Record<Category, typeof PACKAGES_DB>>>(
+    (acc, pkg) => {
+      const list = acc[pkg.category];
+      if (list) {
+        list.push(pkg);
+      } else {
+        acc[pkg.category] = [pkg];
+      }
+      return acc;
+    },
+    {},
+  );
 
 export const Sidebar = React.memo<SidebarProps>(
   ({
@@ -298,60 +485,37 @@ export const Sidebar = React.memo<SidebarProps>(
     onExportDtex,
     onExportToTex,
   }) => {
-    // --- Local State ---
     const { t } = useTranslation();
     const [activeSymbolCategory, setActiveSymbolCategory] =
       useState<SymbolCategory | null>("greek");
 
-    // Mounting the database panel costs ~270 ms of React work (measured with
-    // the perf harness), so once it has been visited it stays mounted and is
-    // only hidden while another section is active.
-    // Starts false on purpose: the effect below mounts the panel right after
-    // the first paint, so its ~270 ms mount never sits inside the render that
-    // produces the first contentful paint.
+    // The performance harness measured a database panel mount time of about
+    // 270 ms. Keep the panel mounted after its first visit, but hide it while
+    // another section is active. Start with false so the first render can
+    // paint before the effect mounts the panel. This keeps the mount work
+    // from delaying the first contentful paint.
     const [databasePanelMounted, setDatabasePanelMounted] = useState(false);
-    React.useEffect(() => {
+    useEffect(() => {
       if (activeSection === "database") setDatabasePanelMounted(true);
     }, [activeSection]);
 
-    const getVariant = useCallback(
-      (section: SidebarSection) =>
-        activeSection === section && isOpen ? "light" : "subtle",
-      [activeSection, isOpen],
-    );
-    const getColor = useCallback(
-      (section: SidebarSection) =>
-        activeSection === section && isOpen ? "blue" : "gray.5",
-      [activeSection, isOpen],
+    const handleGitOpenFile = useCallback(
+      (path: string) => {
+        const node: FileSystemNode = {
+          id: path,
+          name: path.split(/[/\\]/).pop() || path,
+          type: "file",
+          path,
+          children: [],
+        };
+        onOpenFileNode(node);
+      },
+      [onOpenFileNode],
     );
 
-    const packageCategories: Record<string, React.ReactNode> = {
-      colors: (
-        <FontAwesomeIcon icon={faPalette} style={{ width: 16, height: 16 }} />
-      ),
-      math: (
-        <FontAwesomeIcon
-          icon={faCalculator}
-          style={{ width: 16, height: 16 }}
-        />
-      ),
-      graphics: (
-        <FontAwesomeIcon icon={faImage} style={{ width: 16, height: 16 }} />
-      ),
-      tables: (
-        <FontAwesomeIcon icon={faTable} style={{ width: 16, height: 16 }} />
-      ),
-      code: <FontAwesomeIcon icon={faCode} style={{ width: 16, height: 16 }} />,
-      layout: (
-        <FontAwesomeIcon
-          icon={faLayerGroup}
-          style={{ width: 16, height: 16 }}
-        />
-      ),
-      misc: (
-        <FontAwesomeIcon icon={faBoxOpen} style={{ width: 16, height: 16 }} />
-      ),
-    };
+    const resolvedSectionTitle = t(`sidebar.${activeSection}`, {
+      defaultValue: activeSection,
+    });
 
     return (
       <Group
@@ -360,411 +524,307 @@ export const Sidebar = React.memo<SidebarProps>(
         align="stretch"
         style={{ flexShrink: 0, zIndex: 10 }}
       >
-        {/* Activity Bar */}
         <Stack
+          component="nav"
+          aria-label={t("sidebar.navigation", { defaultValue: "Sidebar" })}
           w={48}
           h="100%"
           gap={0}
           justify="space-between"
-          py="md"
+          py="sm"
           style={{
             backgroundColor: "var(--app-sidebar-bg)",
             borderRight: "1px solid var(--mantine-color-default-border)",
             zIndex: 20,
           }}
         >
-          <Stack gap={20} align="center">
-            {/* Database button now first since Explorer is merged into it */}
-            <Tooltip label={t("sidebar.database")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("database")}
-                color={getColor("database")}
-                onClick={() => onToggleSection("database")}
-                {...({ "data-perf-target": "database-nav" } as Record<
-                  string,
-                  string
-                >)}
-              >
-                <FontAwesomeIcon
-                  icon={faDatabase}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip
-              label={t("sidebar.bibliography", {
-                defaultValue: "Bibliography",
-              })}
-              position="right"
-            >
-              <ActionIcon
-                size="sm"
-                variant={getVariant("bibliography")}
-                color={getColor("bibliography")}
-                onClick={() => onToggleSection("bibliography")}
-              >
-                <FontAwesomeIcon
-                  icon={faBookOpen}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip
-              label={t("sidebar.packages", {
-                defaultValue: "Packages",
-              })}
-              position="right"
-            >
-              <ActionIcon
-                size="sm"
-                variant={getVariant("packages")}
-                color={getColor("packages")}
-                onClick={() => onToggleSection("packages")}
-              >
-                <FontAwesomeIcon
-                  icon={faBoxOpen}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t("sidebar.structure")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("outline")}
-                color={getColor("outline")}
-                onClick={() => onToggleSection("outline")}
-                {...({ "data-perf-target": "outline-nav" } as Record<
-                  string,
-                  string
-                >)}
-              >
-                <FontAwesomeIcon
-                  icon={faList}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t("sidebar.symbols")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("symbols")}
-                color={getColor("symbols")}
-                onClick={() => onToggleSection("symbols")}
-              >
-                <FontAwesomeIcon
-                  icon={faSquareRootAlt}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t("sidebar.gallery")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("gallery")}
-                color={getColor("gallery")}
-                onClick={() => onToggleSection("gallery")}
-              >
-                <FontAwesomeIcon
-                  icon={faCube}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t("sidebar.search")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("search")}
-                color={getColor("search")}
-                onClick={() => onToggleSection("search")}
-              >
-                <FontAwesomeIcon
-                  icon={faSearch}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t("sidebar.git")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("git")}
-                color={getColor("git")}
-                onClick={() => onToggleSection("git")}
-              >
-                <FontAwesomeIcon
-                  icon={faCodeBranch}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t("sidebar.history")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("history")}
-                color={getColor("history")}
-                onClick={() => onToggleSection("history")}
-              >
-                <FontAwesomeIcon
-                  icon={faClock}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
+          <Stack gap={8} align="center">
+            {PRIMARY_ACTIVITY_ITEMS.map((item) => (
+              <ActivityBarButton
+                key={item.section}
+                label={
+                  item.defaultLabel
+                    ? t(item.labelKey, { defaultValue: item.defaultLabel })
+                    : t(item.labelKey)
+                }
+                icon={item.icon}
+                active={activeSection === item.section && isOpen}
+                perfTarget={item.perfTarget}
+                onClick={() => onToggleSection(item.section)}
+              />
+            ))}
           </Stack>
           <Stack gap={4} align="center">
-            <Tooltip label={t("sidebar.settings")} position="right">
-              <ActionIcon
-                size="sm"
-                variant={getVariant("settings")}
-                color={getColor("settings")}
-                onClick={() => onToggleSection("settings")}
-              >
-                <FontAwesomeIcon
-                  icon={faCog}
-                  style={{ width: 20, height: 20 }}
-                />
-              </ActionIcon>
-            </Tooltip>
+            <ActivityBarButton
+              label={t(SETTINGS_ACTIVITY_ITEM.labelKey)}
+              icon={SETTINGS_ACTIVITY_ITEM.icon}
+              active={activeSection === SETTINGS_ACTIVITY_ITEM.section && isOpen}
+              onClick={() => onToggleSection(SETTINGS_ACTIVITY_ITEM.section)}
+            />
           </Stack>
         </Stack>
 
-        {/* Sidebar Content Panel with Transition */}
-        <>
-          <Box
-            className="sidebar-content-panel"
-            w={isOpen ? width : 0}
-            h="100%"
-            style={{
+        <Box
+          id="sidebar-content-panel"
+          className="sidebar-content-panel"
+          data-open={isOpen ? "true" : "false"}
+          aria-hidden={!isOpen}
+          inert={!isOpen}
+          h="100%"
+          style={
+            {
+              "--sidebar-panel-width":
+                typeof width === "number" ? `${width}px` : width,
               display: "flex",
               flexDirection: "column",
+              position: "relative",
               overflow: "hidden",
               backgroundColor: "var(--app-sidebar-bg)",
               minWidth: 0,
               flexShrink: 0,
               opacity: isOpen ? 1 : 0,
               whiteSpace: "nowrap",
-            }}
-          >
+              contain: "layout paint",
+            } as React.CSSProperties
+          }
+        >
+          <Box className="sidebar-content-panel__content">
             {isOpen && (
               <React.Suspense
                 fallback={
-                  <Box p="md">
+                  <Box p="md" role="status" aria-live="polite">
                     <Text size="sm" c="dimmed">
-                      Loading…
+                      {t("sidebar.loadingPanel", {
+                        defaultValue: "Loading the panel...",
+                      })}
                     </Text>
                   </Box>
                 }
               >
                 {activeSection !== "symbols" && (
                   <Group
-                h={35}
-                px="sm"
-                justify="space-between"
-                style={{
-                  backgroundColor: "var(--app-header-bg)",
-                  borderBottom: "1px solid var(--mantine-color-default-border)",
-                  flexShrink: 0,
-                }}
-              >
-                <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-                  {t(`sidebar.${activeSection}`, {
-                    defaultValue: activeSection,
-                  })}
-                </Text>
+                    h={36}
+                    px="sm"
+                    justify="space-between"
+                    style={{
+                      backgroundColor: "var(--app-header-bg)",
+                      borderBottom:
+                        "1px solid var(--mantine-color-default-border)",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Text size="xs" fw={600} truncate>
+                      {resolvedSectionTitle}
+                    </Text>
                   </Group>
                 )}
 
                 {activeSection === "symbols" ? (
                   <Group
-                h="100%"
-                gap={0}
-                align="stretch"
-                style={{ overflow: "hidden" }}
-              >
-                <SymbolSidebar
-                  activeCategory={activeSymbolCategory}
-                  onSelectCategory={setActiveSymbolCategory}
-                />
-                {activeSymbolCategory ? (
-                  <Box style={{ flex: 1, height: "100%", overflow: "hidden" }}>
-                    <SymbolPanel
-                      category={activeSymbolCategory}
-                      onInsert={(code) =>
-                        onInsertSymbol && onInsertSymbol(code)
-                      }
-                      width="100%"
+                    h="100%"
+                    gap={0}
+                    align="stretch"
+                    style={{ overflow: "hidden" }}
+                  >
+                    <SymbolSidebar
+                      activeCategory={activeSymbolCategory}
+                      onSelectCategory={setActiveSymbolCategory}
                     />
-                  </Box>
+                    {activeSymbolCategory ? (
+                      <Box
+                        style={{ flex: 1, height: "100%", overflow: "hidden" }}
+                      >
+                        <SymbolPanel
+                          category={activeSymbolCategory}
+                          onInsert={(code) =>
+                            onInsertSymbol && onInsertSymbol(code)
+                          }
+                          width="100%"
+                        />
+                      </Box>
+                    ) : (
+                      <Box p="md" style={{ flex: 1 }}>
+                        <Text c="dimmed" size="sm" ta="center">
+                          {t("sidebar.selectCategory")}
+                        </Text>
+                      </Box>
+                    )}
+                  </Group>
                 ) : (
-                  <Box p="md" style={{ flex: 1 }}>
-                    <Text c="dimmed" size="sm" ta="center">
-                      {t("sidebar.selectCategory")}
-                    </Text>
-                  </Box>
-                )}
-              </Group>
-            ) : (
-              <ScrollArea
-                style={{
-                  flex: 1,
-                  // The database panel is a sibling of this block (see below), so
-                  // it owns the space while it is the active section.
-                  display: activeSection === "database" ? "none" : "flex",
-                }}
-              >
-                {activeSection === "outline" && (
-                  <OutlineView
-                    content={outlineSource || ""}
-                    onNavigate={onScrollToLine || (() => {})}
-                  />
-                )}
-
-                {activeSection === "bibliography" && (
-                  <BibliographySidebarPanel
-                    activeFilePath={activeFilePath}
-                    activeFileContent={activeFileContent}
-                    onOpenWorkspace={() => onNavigate("bibliography-workspace")}
-                  />
-                )}
-
-                {activeSection === "packages" && (
-                  <PackageStudioSidebarPanel
-                    activeBuilderId={activePackageStudioBuilderId}
-                    onOpenWorkspace={(builderId) => {
-                      if (onOpenPackageStudioBuilder) {
-                        onOpenPackageStudioBuilder(builderId);
-                      } else {
-                        onNavigate("package-studio");
-                      }
+                  <ScrollArea
+                    style={{
+                      flex: 1,
+                      // The database and Git panels manage their own scrolling.
+                      // Hide this outer scroll area while either panel is active.
+                      display:
+                        activeSection === "database" || activeSection === "git"
+                          ? "none"
+                          : "flex",
                     }}
-                    onOpenLegacyBrowser={() => onNavigate("package-browser")}
-                  />
-                )}
+                  >
+                    {activeSection === "outline" && (
+                      <OutlineView
+                        content={outlineSource || ""}
+                        onNavigate={onScrollToLine || NOOP}
+                      />
+                    )}
 
-                {activeSection === "search" && (
-                  <SearchPanel
-                    onOpenFile={(path, lineNumber) => {
-                      if (onOpenFileAtLine) {
-                        onOpenFileAtLine(path, lineNumber);
-                      } else {
-                        // Fallback to normal file opening
-                        const node: FileSystemNode = {
-                          id: path,
-                          name: path.split(/[/\\]/).pop() || path,
-                          type: "file",
-                          path,
-                          children: [],
-                        };
-                        onOpenFileNode(node);
-                      }
-                    }}
-                  />
+                    {activeSection === "bibliography" && (
+                      <BibliographySidebarPanel
+                        activeFilePath={activeFilePath}
+                        activeFileContent={activeFileContent}
+                        onOpenWorkspace={() =>
+                          onNavigate("bibliography-workspace")
+                        }
+                      />
+                    )}
+
+                    {activeSection === "packages" && (
+                      <PackageStudioSidebarPanel
+                        activeBuilderId={activePackageStudioBuilderId}
+                        onOpenWorkspace={(builderId) => {
+                          if (onOpenPackageStudioBuilder) {
+                            onOpenPackageStudioBuilder(builderId);
+                          } else {
+                            onNavigate("package-studio");
+                          }
+                        }}
+                        onOpenLegacyBrowser={() =>
+                          onNavigate("package-browser")
+                        }
+                      />
+                    )}
+
+                    {activeSection === "search" && (
+                      <SearchPanel
+                        onOpenFile={(path, lineNumber) => {
+                          if (onOpenFileAtLine) {
+                            onOpenFileAtLine(path, lineNumber);
+                          } else {
+                            const node: FileSystemNode = {
+                              id: path,
+                              name: path.split(/[/\\]/).pop() || path,
+                              type: "file",
+                              path,
+                              children: [],
+                            };
+                            onOpenFileNode(node);
+                          }
+                        }}
+                      />
+                    )}
+
+                    {activeSection === "history" && (
+                      <HistoryPanel
+                        activeFilePath={activeFilePath || null}
+                        currentContent={activeFileContent || ""}
+                        onRestoreContent={onRestoreContent || NOOP}
+                      />
+                    )}
+
+                    {activeSection === "gallery" && (
+                      <Stack gap={4} p="xs">
+                        <Button
+                          variant="light"
+                          color="blue"
+                          size="xs"
+                          radius="sm"
+                          fullWidth
+                          leftSection={
+                            <FontAwesomeIcon
+                              icon={faDatabase}
+                              aria-hidden="true"
+                              style={{ width: 14, height: 14 }}
+                            />
+                          }
+                          onClick={() => onNavigate("package-browser")}
+                          mb="xs"
+                        >
+                          {t("sidebar.openPackageDatabase")}
+                        </Button>
+                        {GALLERY_CATEGORIES.map(({ id, label, icon }) => {
+                          const pkgs = PACKAGES_BY_CATEGORY[id];
+                          if (!pkgs || pkgs.length === 0) return null;
+                          return (
+                            <Box key={id} mt="xs">
+                              <Group gap={8} px="xs" mb={4}>
+                                <Box
+                                  w={16}
+                                  h={16}
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    color: "var(--mantine-color-dimmed)",
+                                  }}
+                                >
+                                  <FontAwesomeIcon
+                                    icon={icon}
+                                    aria-hidden="true"
+                                    style={{ width: 14, height: 14 }}
+                                  />
+                                </Box>
+                                <Text size="xs" fw={600} c="dimmed">
+                                  {label}
+                                </Text>
+                              </Group>
+                              <Stack gap={2}>
+                                {pkgs.map((pkg) => (
+                                  <NavLink
+                                    key={pkg.id}
+                                    label={pkg.name}
+                                    description={
+                                      <Text size="xs" c="dimmed" truncate>
+                                        {pkg.description}
+                                      </Text>
+                                    }
+                                    onClick={() => {
+                                      if (onSelectPackage)
+                                        onSelectPackage(pkg.id);
+                                      const wizardConfig = getWizardConfig(
+                                        pkg.id,
+                                      );
+                                      if (wizardConfig?.wizardView) {
+                                        onNavigate(wizardConfig.wizardView);
+                                      } else {
+                                        onNavigate("gallery");
+                                      }
+                                    }}
+                                    active={pkg.id === activePackageId}
+                                    variant="light"
+                                    px="xs"
+                                    py={6}
+                                    style={{ borderRadius: 6 }}
+                                  />
+                                ))}
+                              </Stack>
+                            </Box>
+                          );
+                        })}
+                      </Stack>
+                    )}
+                  </ScrollArea>
                 )}
 
                 {activeSection === "git" && (
-                  <GitPanelWithDbFallback
-                    projectPath={projectPath}
-                    onOpenFile={(path) => {
-                      const node: FileSystemNode = {
-                        id: path,
-                        name: path.split(/[/\\]/).pop() || path,
-                        type: "file",
-                        path,
-                        children: [],
-                      };
-                      onOpenFileNode(node);
-                    }}
-                  />
-                )}
-
-                {activeSection === "history" && (
-                  <HistoryPanel
-                    activeFilePath={activeFilePath || null}
-                    currentContent={activeFileContent || ""}
-                    onRestoreContent={onRestoreContent || (() => {})}
-                  />
-                )}
-
-                {activeSection === "gallery" && (
-                  <Stack gap={4} p="xs">
-                    <Button
-                      variant="light"
-                      color="blue"
-                      size="xs"
-                      fullWidth
-                      leftSection={<FontAwesomeIcon icon={faDatabase} />}
-                      onClick={() => onNavigate("package-browser")}
-                      mb="sm"
-                    >
-                      {t("sidebar.openPackageDatabase")}
-                    </Button>
-                    {(Object.keys(packageCategories) as Category[]).map(
-                      (cat) => {
-                        const pkgs = PACKAGES_DB.filter(
-                          (p) => p.category === cat,
-                        );
-                        if (pkgs.length === 0) return null;
-                        return (
-                          <Box key={cat} mb="sm">
-                            <Group gap="xs" px="xs" mb={4}>
-                              {packageCategories[cat]}
-                              <Text
-                                size="xs"
-                                fw={700}
-                                tt="uppercase"
-                                c="dimmed"
-                              >
-                                {cat}
-                              </Text>
-                            </Group>
-                            {pkgs.map((pkg) => (
-                              <NavLink
-                                key={pkg.id}
-                                label={pkg.name}
-                                description={
-                                  <Text size="xs" truncate>
-                                    {pkg.description}
-                                  </Text>
-                                }
-                                onClick={() => {
-                                  if (onSelectPackage) onSelectPackage(pkg.id);
-                                  // Direct navigation if package has a wizard view
-                                  const wizardConfig = getWizardConfig(pkg.id);
-                                  if (wizardConfig?.wizardView) {
-                                    onNavigate(wizardConfig.wizardView);
-                                  } else {
-                                    onNavigate("gallery");
-                                  }
-                                }}
-                                active={pkg.id === activePackageId}
-                                variant="light"
-                                style={{ borderRadius: 4 }}
-                              />
-                            ))}
-                          </Box>
-                        );
-                      },
-                    )}
-                  </Stack>
-                )}
-                  </ScrollArea>
+                  <Box className="sidebar-panel-slot">
+                    <GitPanelWithDbFallback
+                      projectPath={projectPath}
+                      onOpenFile={handleGitOpenFile}
+                    />
+                  </Box>
                 )}
               </React.Suspense>
             )}
 
-            {/* Database panel: mounted on first visit and kept alive. It sits
-                outside the `isOpen` gate so closing and reopening the sidebar
-                reuses it instead of paying its ~270 ms mount again. */}
+            {/* Mount the database panel on its first visit. Keep it outside the
+                `isOpen` condition so reopening the sidebar does not mount it again. */}
             {databasePanelMounted && (
               <Box
+                className="sidebar-panel-slot"
                 style={{
                   display:
                     isOpen && activeSection === "database" ? "flex" : "none",
-                  flexDirection: "column",
-                  flex: 1,
-                  minHeight: 0,
-                  minWidth: 0,
-                  overflow: "hidden",
                 }}
               >
                 <React.Suspense fallback={null}>
@@ -783,15 +843,18 @@ export const Sidebar = React.memo<SidebarProps>(
               </Box>
             )}
           </Box>
+        </Box>
 
-          {/* Resizer Handle - Visible only when sidebar is effectively open */}
-          {isOpen && (
-            <ResizerHandle
-              onPointerDown={onResizeStart}
-              orientation="vertical"
-            />
-          )}
-        </>
+        {isOpen && (
+          <ResizerHandle
+            onPointerDown={onResizeStart}
+            orientation="vertical"
+            label={t("sidebar.resize", { defaultValue: "Resize sidebar" })}
+            controls="sidebar-content-panel"
+            getKeyboardRange={getSidebarResizeRange}
+            onKeyboardResize={resizeSidebarFromKeyboard}
+          />
+        )}
       </Group>
     );
   },

@@ -1,0 +1,185 @@
+/* Document-level actions: compile and collection.
+   Two visual levels only: filled (compile) and light (collection). */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Compile: split button with a filled surface */
+.split {
+  display: inline-flex;
+  align-items: stretch;
+  height: 26px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-color-white);
+  flex-shrink: 0;
+}
+
+.split:hover {
+  background: var(--mantine-primary-color-filled-hover);
+}
+
+.danger {
+  background: var(--mantine-color-red-6);
+}
+
+.danger:hover {
+  background: var(--mantine-color-red-7);
+}
+
+/* Native disabled buttons swallow pointer events, so Tooltip needs a wrapper. */
+.slot {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.main,
+.arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.main:hover:not(:disabled),
+.arrow:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.main:disabled,
+.arrow:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.arrow {
+  padding: 0 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+/* Collection: light surface, so it reads as secondary to compile */
+.menuButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  max-width: 240px;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.secondary {
+  background: var(--mantine-color-blue-light);
+  color: var(--mantine-color-blue-light-color);
+}
+
+.secondary:hover {
+  background: var(--mantine-color-blue-light-hover);
+}
+
+.secondaryActive {
+  background: var(--mantine-color-blue-light);
+  color: var(--mantine-color-blue-light-color);
+  border-color: var(--mantine-color-blue-4);
+}
+
+.secondaryActive:hover {
+  background: var(--mantine-color-blue-light-hover);
+}
+
+/* PDF toggle: view action, icon only */
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mantine-color-gray-4);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.iconButton:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.iconButtonActive {
+  color: var(--mantine-color-blue-4);
+  border-color: var(--mantine-color-blue-4);
+}
+
+.main:focus-visible,
+.arrow:focus-visible,
+.menuButton:focus-visible,
+.iconButton:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.arrowIcon {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.label {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.check {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Narrow windows keep the icons and drop the words. */
+@media (max-width: 900px) {
+  .label {
+    display: none;
+  }
+
+  .main,
+  .arrow,
+  .menuButton {
+    padding: 0 8px;
+  }
+}

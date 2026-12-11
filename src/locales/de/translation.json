@@ -564,6 +564,24 @@
     "search": "Suchen",
     "git": "Quellcodeverwaltung",
     "settings": "Einstellungen",
+    "navigation": "Seitenleistennavigation",
+    "resize": "Breite der Seitenleiste ändern",
+    "loadingPanel": "Panel wird geladen...",
+    "outlineLoading": "Gliederung wird geladen...",
+    "outlineError": "Gliederung konnte nicht geladen werden. Bitte erneut versuchen.",
+    "retry": "Erneut versuchen",
+    "symbolCategories": {
+      "operators": "Operatoren",
+      "relations": "Relationen",
+      "arrows": "Pfeile",
+      "delimiters": "Begrenzer",
+      "greek": "Griechisch",
+      "cyrillic": "Kyrillisch",
+      "miscMath": "Weitere mathematische Symbole",
+      "miscText": "Weitere Textsymbole",
+      "fontAwesome": "Font Awesome",
+      "special": "Spezial"
+    },
     "openPackageDatabase": "Paketdatenbank öffnen",
     "selectCategory": "Kategorie wählen",
     "noStructure": "Keine Struktur gefunden.",
@@ -644,6 +662,34 @@
       "moveTo": "Verschieben nach...",
       "removeFromDatabase": "Aus Datenbank entfernen"
     },
+    "table": {
+      "collectionsCount": "{{count}} Sammlungen",
+      "filesCount": "{{shown}} / {{total}} Dateien",
+      "filesCountTitle": "{{shown}} von {{total}} Dateien werden angezeigt",
+      "insertMode": "EINFÜGEN",
+      "enterInsertMode": "Einfügemodus einschalten",
+      "exitInsertMode": "Einfügemodus ausschalten",
+      "kindFilter": "Typ",
+      "toggleFilters": "Spaltenfilter",
+      "tableView": "Tabellenansicht",
+      "graphView": "Graphansicht",
+      "columns": "Spalten",
+      "visibleColumns": "Sichtbare Spalten",
+      "filterColumn": "Filter: {{label}}",
+      "noResults": "Keine Dateien passen zu diesen Filtern.",
+      "removeConfirm": "Aus der Datenbank entfernen? Die Datei wird nicht vom Datenträger gelöscht.",
+      "selectCollectionFirst": "Wählen Sie zuerst eine Sammlung.",
+      "loadingGraph": "Graph wird geladen…",
+      "kinds": {
+        "all": "Alle",
+        "file": "LaTeX (.tex)",
+        "bibliography": "Bibliografie (.bib)",
+        "package": "Pakete (.sty)",
+        "class": "Klassen (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "graph": {
       "title": "Graphansicht",
       "controls": {
@@ -666,11 +712,18 @@
       "radial": "Radial",
       "view": "Ansicht",
       "focusMode": "Fokus-Modus",
+      "groupByCollection": "Nach Sammlung gruppieren",
       "physics": "Physik",
       "linkDistance": "Verbindungsabstand",
       "repulsion": "Abstoßung",
+      "nodesSummary": "{{nodes}} Knoten · {{links}} Verbindungen",
+      "nodeTooltip": "Name: {{name}}\nTyp: {{kind}}\nSammlung: {{collection}}\nPfad: {{path}}\nVerbindungen: {{connections}}",
+      "openFile": "Datei öffnen",
+      "compileAction": "Kompilieren",
+      "revealInFolder": "Im Ordner anzeigen",
       "legend": {
         "title": "Legende",
+        "toggleHint": "Klicken, um diese Dateiart ein- oder auszublenden",
         "document": "Dokument",
         "preamble": "Präambel",
         "dependency": "Abhängigkeit",
@@ -758,7 +811,19 @@
     "horizontalSpace": "Horizontaler Abstand (\\hspace)",
     "verticalSpace": "Vertikaler Abstand (\\vspace)",
     "link": "Link (\\href)",
-    "unlink": "Link entfernen"
+    "unlink": "Link entfernen",
+    "toolbarLabel": "Symbolleiste für Textformatierung",
+    "moreOptions": "Weitere Formatierungsoptionen",
+    "structureOptions": "Optionen für {{label}}",
+    "numbered": "Nummeriert",
+    "unnumbered": "Nicht nummeriert"
+  },
+  "documentActions": {
+    "compile": "Kompilieren",
+    "compiling": "Wird kompiliert…",
+    "stop": "Stopp",
+    "compileUnavailable": "Öffnen Sie eine .tex-Datei zum Kompilieren",
+    "addToCollection": "Zu Sammlung hinzufügen"
   },
   "editorActionBar": {
     "compileTooltip": "Kompilieren ({{engine}})",
@@ -801,7 +866,12 @@
     "addToCollectionTooltip": "Zur Sammlung hinzufügen",
     "addToCollectionAria": "Zur Sammlung hinzufügen",
     "addToCollectionLabel": "Zur Sammlung hinzufügen...",
-    "noCollectionsFound": "Keine Sammlungen gefunden"
+    "noCollectionsFound": "Keine Sammlungen gefunden",
+    "insertImage": "Bild einfügen",
+    "showEditorToolbar": "Symbolleiste anzeigen",
+    "hideEditorToolbar": "Symbolleiste ausblenden",
+    "showMathSidebar": "Mathe-Seitenleiste anzeigen",
+    "hideMathSidebar": "Mathe-Seitenleiste ausblenden"
   },
   "ai": {
     "settings": {

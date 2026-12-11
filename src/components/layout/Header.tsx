@@ -807,30 +807,31 @@ export const HeaderContent: React.FC<HeaderProps> = ({
         )}
 
         {/* Window Controls */}
-        <Group gap={0} ml="xs">
+        <Group gap={0} ml="xs" mr="-xs" style={{ userSelect: "none" }}>
           <ActionIcon
             variant="subtle"
             color="gray"
-            size="sm"
+            size="md"
             onClick={() => getCurrentWindow().minimize()}
           >
-            <IconMinus size={16} />
+            <IconMinus size={18} />
           </ActionIcon>
           <ActionIcon
             variant="subtle"
             color="gray"
-            size="sm"
+            size="md"
             onClick={() => getCurrentWindow().toggleMaximize()}
           >
-            <IconSquare size={14} />
+            <IconSquare size={18} />
           </ActionIcon>
           <ActionIcon
             variant="subtle"
-            color="red"
+            color="white"
             onClick={() => getCurrentWindow().close()}
-            size="sm"
+            size="md"
+            style={{ marginRight: -4, backgroundColor: "var(--mantine-color-red-6)" }}
           >
-            <IconX size={16} />
+            <IconX size={18} />
           </ActionIcon>
         </Group>
       </Group>

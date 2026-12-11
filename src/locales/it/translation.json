@@ -564,6 +564,24 @@
     "search": "Cerca",
     "git": "Controllo Sorgente",
     "settings": "Impostazioni",
+    "navigation": "Navigazione della barra laterale",
+    "resize": "Ridimensiona la barra laterale",
+    "loadingPanel": "Caricamento del pannello...",
+    "outlineLoading": "Caricamento della struttura...",
+    "outlineError": "Impossibile caricare la struttura. Riprova.",
+    "retry": "Riprova",
+    "symbolCategories": {
+      "operators": "Operatori",
+      "relations": "Relazioni",
+      "arrows": "Frecce",
+      "delimiters": "Delimitatori",
+      "greek": "Greco",
+      "cyrillic": "Cirillico",
+      "miscMath": "Altri simboli matematici",
+      "miscText": "Altri simboli di testo",
+      "fontAwesome": "Font Awesome",
+      "special": "Speciali"
+    },
     "openPackageDatabase": "Apri Database Pacchetti",
     "selectCategory": "Seleziona una categoria",
     "noStructure": "Nessuna struttura trovata.",
@@ -758,7 +776,12 @@
     "horizontalSpace": "Spazio Orizzontale (\\hspace)",
     "verticalSpace": "Spazio Verticale (\\vspace)",
     "link": "Link (\\href)",
-    "unlink": "Rimuovi Link"
+    "unlink": "Rimuovi Link",
+    "toolbarLabel": "Barra degli strumenti di formattazione",
+    "moreOptions": "Altre opzioni di formattazione",
+    "structureOptions": "Opzioni {{label}}",
+    "numbered": "Numerato",
+    "unnumbered": "Non numerato"
   },
   "ai": {
     "settings": {

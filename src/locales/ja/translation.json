@@ -589,6 +589,24 @@
     "search": "検索",
     "git": "ソース管理",
     "settings": "設定",
+    "navigation": "サイドバー ナビゲーション",
+    "resize": "サイドバーの幅を変更",
+    "loadingPanel": "パネルを読み込み中...",
+    "outlineLoading": "アウトラインを読み込み中...",
+    "outlineError": "アウトラインを読み込めませんでした。もう一度お試しください。",
+    "retry": "再試行",
+    "symbolCategories": {
+      "operators": "演算子",
+      "relations": "関係記号",
+      "arrows": "矢印",
+      "delimiters": "区切り記号",
+      "greek": "ギリシャ文字",
+      "cyrillic": "キリル文字",
+      "miscMath": "その他の数学記号",
+      "miscText": "その他のテキスト記号",
+      "fontAwesome": "Font Awesome",
+      "special": "特殊記号"
+    },
     "openPackageDatabase": "パッケージ DB を開く",
     "selectCategory": "カテゴリを選択",
     "noStructure": "構造が見つかりません。",
@@ -758,7 +776,12 @@
     "horizontalSpace": "水平スペース (\\hspace)",
     "verticalSpace": "垂直スペース (\\vspace)",
     "link": "リンク (\\href)",
-    "unlink": "リンクを解除"
+    "unlink": "リンクを解除",
+    "toolbarLabel": "書式設定ツールバー",
+    "moreOptions": "その他の書式設定オプション",
+    "structureOptions": "{{label}}のオプション",
+    "numbered": "番号付き",
+    "unnumbered": "番号なし"
   },
   "ai": {
     "settings": {

@@ -41,7 +41,11 @@ import {
   faColumns,
   faExchangeAlt,
   faFileImport,
+  faFileCirclePlus,
+  faFilter,
+  faDatabase,
 } from "@fortawesome/free-solid-svg-icons";
+import { EmptyState } from "../ui";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { markPerf } from "../../services/perfMarks";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
@@ -81,6 +85,17 @@ export const DatabaseView = React.memo(
     canInsert,
   }: DatabaseViewProps) => {
     const { t } = useTranslation();
+    // Kind labels come from i18n, so the select follows the app language.
+    const kindOptions = useMemo(
+      () =>
+        KIND_OPTIONS.map((option) => ({
+          value: option.value,
+          label: t(`database.table.kinds.${option.value}`, {
+            defaultValue: option.label,
+          }),
+        })),
+      [t],
+    );
     // Granular selectors - prevents re-renders when unrelated state changes
     const allLoadedResources = useDatabaseStore(
       (state) => state.allLoadedResources,
@@ -178,8 +193,10 @@ export const DatabaseView = React.memo(
       direction: null,
     });
     const [viewMode, setViewMode] = useState<"table" | "graph">("table");
+    const [showColumnFilters, setShowColumnFilters] = useState(false);
     const scrollViewportRef = useRef<HTMLDivElement>(null);
     const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
+    const [focusRowId, setFocusRowId] = useState<string | null>(null);
     // First non-empty table render is the one the perf harness times.
     const rowsRenderMarked = useRef(false);
 
@@ -190,7 +207,12 @@ export const DatabaseView = React.memo(
 
     // New: Kind filter and column visibility state with persistence
     const [kindFilter, setKindFilter] = useState<string>(() => {
-      return loadColumnPreferences().kindFilter;
+      const saved = loadColumnPreferences().kindFilter;
+      // Drop a saved kind that no longer exists in the table (for example an
+      // old "document" value), so the table cannot start empty.
+      return KIND_OPTIONS.some((option) => option.value === saved)
+        ? saved
+        : "all";
     });
     const [visibleColumns, setVisibleColumns] = useState<string[]>(() => {
       const saved = loadColumnPreferences().visibleColumns;
@@ -267,9 +289,20 @@ export const DatabaseView = React.memo(
       return getColumnsWithDiscoveredMeta(activeKind, discoveredMetaKeys);
     }, [kindFilter, discoveredMetaKeys]);
 
-    // Final visible columns filtered by user preferences
+    // Final visible columns filtered by user preferences. If the saved list
+    // only names columns of another kind, fall back to the standard columns so
+    // the table never renders with no columns.
     const columns = useMemo(() => {
-      return availableColumns.filter((col) => visibleColumns.includes(col.key));
+      const selected = availableColumns.filter((col) =>
+        visibleColumns.includes(col.key),
+      );
+      if (selected.length > 0) return selected;
+      const standardColumns = availableColumns.filter((col) =>
+        ["title", "collection", "kind"].includes(col.key),
+      );
+      return standardColumns.length > 0
+        ? standardColumns
+        : availableColumns.slice(0, 3);
     }, [availableColumns, visibleColumns]);
 
     const toggleColumnVisibility = useCallback((key: string) => {
@@ -379,6 +412,43 @@ export const DatabaseView = React.memo(
       }
     }, [filteredData.length]);
 
+    const openRow = useCallback(
+      (path: string) => {
+        if (!onOpenFile || insertMode) return;
+        markPerf("db:open-dispatch", { path });
+        onOpenFile(path);
+      },
+      [onOpenFile, insertMode],
+    );
+
+    // Roving tabindex: only one row is a tab stop. Arrow keys move between rows.
+    const tabStopRowId =
+      (focusRowId && filteredData.some((row) => row.id === focusRowId)
+        ? focusRowId
+        : null) ??
+      filteredData.find((row) => row.id === activeResourceId)?.id ??
+      filteredData[0]?.id;
+
+    const moveRowFocus = useCallback(
+      (id: string, key: string) => {
+        const index = filteredData.findIndex((row) => row.id === id);
+        if (index === -1) return;
+        let target = index;
+        if (key === "ArrowDown")
+          target = Math.min(index + 1, filteredData.length - 1);
+        else if (key === "ArrowUp") target = Math.max(index - 1, 0);
+        else if (key === "Home") target = 0;
+        else if (key === "End") target = filteredData.length - 1;
+        const nextId = filteredData[target]?.id;
+        if (!nextId) return;
+        setFocusRowId(nextId);
+        const element = rowRefs.current[nextId];
+        element?.focus();
+        element?.scrollIntoView({ block: "nearest" });
+      },
+      [filteredData],
+    );
+
     const handleRowClick = useCallback(
       (id: string, path: string, event: React.MouseEvent) => {
         // Multi-selection logic
@@ -417,13 +487,11 @@ export const DatabaseView = React.memo(
           markPerf("db:selected", { id });
         }
 
-        // In Insert Mode, do NOT open files in main editor - just select for preview
+        // In insert mode, do not open files in the main editor. Only select
+        // for the preview.
         if (onOpenFile && !event.ctrlKey && !event.shiftKey && !insertMode) {
-          // Optional: automatically open file on single click?
-          // current behavior in original code was select + open
-          // Keeping it consistent but maybe debounce this if single click is select
           markPerf("db:open-dispatch", { path });
-          onOpenFile(path); // This was original behavior
+          onOpenFile(path);
         }
       },
       [selectResource, onOpenFile, filteredData, lastClickedId, insertMode],
@@ -455,14 +523,12 @@ export const DatabaseView = React.memo(
     const handleDelete = useCallback(async () => {
       if (activeResourceId) {
         if (
-          confirm(
-            "Are you sure you want to remove this file from the database? The physical file will NOT be deleted.",
-          )
+          confirm(t("database.table.removeConfirm"))
         ) {
           await deleteResource(activeResourceId);
         }
       }
-    }, [activeResourceId, deleteResource]);
+    }, [activeResourceId, deleteResource, t]);
 
     const handleOpenInEditor = useCallback(() => {
       if (activeResource && onOpenFile) {
@@ -502,7 +568,7 @@ export const DatabaseView = React.memo(
 
     const handleCreateFile = async (type: "empty" | "template" | "wizard") => {
       if (loadedCollections.length === 0) {
-        alert("Please select a collection first.");
+        alert(t("database.table.selectCollectionFirst"));
         return;
       }
 
@@ -519,7 +585,7 @@ export const DatabaseView = React.memo(
 
     const handleAddExistingFile = async () => {
       if (loadedCollections.length === 0) {
-        alert("Please select a collection first.");
+        alert(t("database.table.selectCollectionFirst"));
         return;
       }
       const collection = loadedCollections[0];
@@ -563,9 +629,10 @@ export const DatabaseView = React.memo(
 
     if (loadedCollections.length === 0) {
       return (
-        <Text p="xl" c="dimmed" ta="center">
-          Select one or more collections to view their contents.
-        </Text>
+        <EmptyState
+          icon={faDatabase}
+          message={t("database.selectCollectionToView")}
+        />
       );
     }
 
@@ -591,7 +658,11 @@ export const DatabaseView = React.memo(
           display: "flex",
           flexDirection: "column",
           borderRight: "1px solid var(--mantine-color-gray-8)",
-          border: insertMode ? "2px solid var(--app-accent-color)" : undefined,
+          // Inset shadow marks insert mode without changing the layout size or
+          // overriding the right border.
+          boxShadow: insertMode
+            ? "inset 0 0 0 2px var(--app-accent-color)"
+            : undefined,
         }}
       >
         {/* Toolbar */}
@@ -602,46 +673,93 @@ export const DatabaseView = React.memo(
             zIndex: 10,
           }}
         >
-          <Group justify="space-between">
+          <Group justify="space-between" wrap="wrap">
             <Group gap="xs">
               <Text fw={700} size="sm">
                 {loadedCollections.length === 1
                   ? loadedCollections[0]
-                  : `${loadedCollections.length} Collections`}
+                  : t("database.table.collectionsCount", {
+                      count: loadedCollections.length,
+                    })}
               </Text>
-              <Badge size="xs" variant="light">
-                {filteredData.length} files
+              <Badge
+                size="xs"
+                variant="light"
+                title={t("database.table.filesCountTitle", {
+                  shown: filteredData.length,
+                  total: filteredByKind.length,
+                })}
+              >
+                {t("database.table.filesCount", {
+                  shown: filteredData.length,
+                  total: filteredByKind.length,
+                })}
               </Badge>
               {insertMode && (
                 <Badge size="xs" color="blue" variant="filled">
-                  INSERT MODE
+                  {t("database.table.insertMode")}
                 </Badge>
               )}
             </Group>
 
-            <Group gap="xs">
-              {/* Kind Filter */}
-              <Select
-                size="xs"
-                placeholder="Τύπος"
-                data={KIND_OPTIONS}
-                value={kindFilter}
-                onChange={(val) => setKindFilter(val || "all")}
-                clearable={false}
-                styles={{ input: { width: 100 } }}
-              />
+            <Group gap="xs" wrap="wrap">
+              {/* Search and kind filter. They only change the table, so they
+                  are hidden in graph view. */}
+              {viewMode === "table" && (
+                <>
+                  <TextInput
+                    size="xs"
+                    w={180}
+                    placeholder={t("database.searchPlaceholder")}
+                    aria-label={t("database.searchPlaceholder")}
+                    leftSection={
+                      <FontAwesomeIcon
+                        icon={faSearch}
+                        style={{ width: 12, height: 12 }}
+                      />
+                    }
+                    value={globalSearch}
+                    onChange={(e) => setGlobalSearch(e.currentTarget.value)}
+                  />
+                  <Select
+                    size="xs"
+                    w={150}
+                    placeholder={t("database.table.kindFilter")}
+                    aria-label={t("database.table.kindFilter")}
+                    data={kindOptions}
+                    value={kindFilter}
+                    onChange={(val) => setKindFilter(val || "all")}
+                    clearable={false}
+                  />
+                  <Tooltip label={t("database.table.toggleFilters")}>
+                    <ActionIcon
+                      variant={showColumnFilters ? "filled" : "default"}
+                      size="md"
+                      aria-label={t("database.table.toggleFilters")}
+                      aria-pressed={showColumnFilters}
+                      onClick={() => setShowColumnFilters((prev) => !prev)}
+                    >
+                      <FontAwesomeIcon icon={faFilter} style={{ width: 14 }} />
+                    </ActionIcon>
+                  </Tooltip>
+                </>
+              )}
 
               {/* Column Visibility */}
               <Menu shadow="md" width={200} closeOnItemClick={false}>
                 <Menu.Target>
-                  <Tooltip label="Στήλες">
-                    <ActionIcon variant="default" size="md">
+                  <Tooltip label={t("database.table.columns")}>
+                    <ActionIcon
+                      variant="default"
+                      size="md"
+                      aria-label={t("database.table.columns")}
+                    >
                       <FontAwesomeIcon icon={faColumns} style={{ width: 14 }} />
                     </ActionIcon>
                   </Tooltip>
                 </Menu.Target>
                 <Menu.Dropdown>
-                  <Menu.Label>Ορατές Στήλες</Menu.Label>
+                  <Menu.Label>{t("database.table.visibleColumns")}</Menu.Label>
                   {availableColumns.map((col) => (
                     <Menu.Item
                       key={col.key}
@@ -650,7 +768,6 @@ export const DatabaseView = React.memo(
                       <Group gap="xs">
                         <Checkbox
                           checked={visibleColumns.includes(col.key)}
-                          onChange={() => toggleColumnVisibility(col.key)}
                           size="xs"
                           readOnly
                         />
@@ -666,14 +783,18 @@ export const DatabaseView = React.memo(
                 <ActionIcon
                   variant={viewMode === "table" ? "filled" : "default"}
                   onClick={() => setViewMode("table")}
-                  title="Table View"
+                  title={t("database.table.tableView")}
+                  aria-label={t("database.table.tableView")}
+                  aria-pressed={viewMode === "table"}
                 >
                   <FontAwesomeIcon icon={faTable} />
                 </ActionIcon>
                 <ActionIcon
                   variant={viewMode === "graph" ? "filled" : "default"}
                   onClick={() => setViewMode("graph")}
-                  title="Graph View"
+                  title={t("database.table.graphView")}
+                  aria-label={t("database.table.graphView")}
+                  aria-pressed={viewMode === "graph"}
                 >
                   <FontAwesomeIcon icon={faProjectDiagram} />
                 </ActionIcon>
@@ -692,10 +813,15 @@ export const DatabaseView = React.memo(
                   <Menu shadow="md" width={200}>
                     <Tooltip label={t("common.create")}>
                       <Menu.Target>
-                        <ActionIcon size="xs" color="gray.5" variant="subtle">
+                        <ActionIcon
+                          size={26}
+                          color="gray.5"
+                          variant="subtle"
+                          aria-label={t("common.create")}
+                        >
                           <FontAwesomeIcon
                             icon={faPlus}
-                            style={{ height: 12 }}
+                            style={{ height: 14 }}
                           />
                         </ActionIcon>
                       </Menu.Target>
@@ -740,40 +866,43 @@ export const DatabaseView = React.memo(
 
                   <Tooltip label={t("database.actions.addExistingFile")}>
                     <ActionIcon
-                      size="xs"
+                      size={26}
                       variant="subtle"
                       color="gray.5"
                       onClick={handleAddExistingFile}
+                      aria-label={t("database.actions.addExistingFile")}
                     >
                       <FontAwesomeIcon
-                        icon={faFolderOpen}
-                        style={{ height: 12 }}
+                        icon={faFileCirclePlus}
+                        style={{ height: 14 }}
                       />
                     </ActionIcon>
                   </Tooltip>
                   <Tooltip label={t("database.actions.openInEditor")}>
-                    <ActionIcon
-                      variant="subtle"
-                      size="xs"
-                      onClick={handleOpenInEditor}
-                      color="gray.5"
-                    >
-                      <FontAwesomeIcon
-                        icon={faExternalLinkAlt}
-                        style={{ height: 12 }}
-                      />
-                    </ActionIcon>
+                                          <ActionIcon
+                        variant="subtle"
+                        size={26}
+                        onClick={handleOpenInEditor}
+                        color="gray.5"
+                        aria-label={t("database.actions.openInEditor")}
+                      >
+                        <FontAwesomeIcon
+                          icon={faExternalLinkAlt}
+                          style={{ height: 14 }}
+                        />
+                      </ActionIcon>
                   </Tooltip>
                   <Tooltip label={t("database.actions.revealInExplorer")}>
                     <ActionIcon
                       variant="subtle"
-                      size="xs"
+                      size={26}
                       onClick={handleRevealInFileExplorer}
                       color="gray.5"
+                      aria-label={t("database.actions.revealInExplorer")}
                     >
                       <FontAwesomeIcon
                         icon={faFolderOpen}
-                        style={{ height: 12 }}
+                        style={{ height: 14 }}
                       />
                     </ActionIcon>
                   </Tooltip>
@@ -781,10 +910,15 @@ export const DatabaseView = React.memo(
                   <Menu shadow="md" width={200}>
                     <Tooltip label={t("database.actions.moveToCollection")}>
                       <Menu.Target>
-                        <ActionIcon variant="subtle" size="xs" color="gray.5">
+                        <ActionIcon
+                          variant="subtle"
+                          size={26}
+                          color="gray.5"
+                          aria-label={t("database.actions.moveToCollection")}
+                        >
                           <FontAwesomeIcon
                             icon={faExchangeAlt}
-                            style={{ height: 12 }}
+                            style={{ height: 14 }}
                           />
                         </ActionIcon>
                       </Menu.Target>
@@ -807,14 +941,15 @@ export const DatabaseView = React.memo(
                     </Menu.Dropdown>
                   </Menu>
                   <Tooltip label={t("database.actions.removeFromDatabase")}>
-                    <ActionIcon
-                      variant="subtle"
-                      size="xs"
-                      onClick={handleDelete}
-                      color="red"
-                    >
-                      <FontAwesomeIcon icon={faTrash} style={{ height: 12 }} />
-                    </ActionIcon>
+                                          <ActionIcon
+                        variant="subtle"
+                        size={26}
+                        onClick={handleDelete}
+                        color="red"
+                        aria-label={t("database.actions.removeFromDatabase")}
+                      >
+                        <FontAwesomeIcon icon={faTrash} style={{ height: 14 }} />
+                      </ActionIcon>
                   </Tooltip>
                 </Group>
               )}
@@ -822,13 +957,23 @@ export const DatabaseView = React.memo(
               {/* Insert Mode Toggle Button */}
               {canInsert && (
                 <Tooltip
-                  label={insertMode ? "Exit Insert Mode" : "Enter Insert Mode"}
+                  label={
+                    insertMode
+                      ? t("database.table.exitInsertMode")
+                      : t("database.table.enterInsertMode")
+                  }
                 >
                   <ActionIcon
                     size="sm"
                     variant={insertMode ? "filled" : "default"}
                     color={insertMode ? "blue" : "gray"}
                     onClick={() => toggleInsertMode(insertTargetDocumentId)}
+                    aria-label={
+                      insertMode
+                        ? t("database.table.exitInsertMode")
+                        : t("database.table.enterInsertMode")
+                    }
+                    aria-pressed={insertMode}
                   >
                     <FontAwesomeIcon
                       icon={faFileImport}
@@ -845,9 +990,9 @@ export const DatabaseView = React.memo(
         <Box
           style={{
             flex: 1,
-            overflow: "hidden",
             display: "flex",
             flexDirection: "column",
+            minHeight: 0,
           }}
         >
           {viewMode === "graph" ? (
@@ -855,7 +1000,7 @@ export const DatabaseView = React.memo(
               fallback={
                 <Box p="md">
                   <Text size="sm" c="dimmed">
-                    Loading graph…
+                    {t("database.table.loadingGraph")}
                   </Text>
                 </Box>
               }
@@ -865,8 +1010,20 @@ export const DatabaseView = React.memo(
           ) : (
             <>
               {/* Table Area */}
+              {filteredData.length === 0 ? (
+                <EmptyState
+                  icon={faSearch}
+                  message={t("database.table.noResults")}
+                />
+              ) : (
               <ScrollArea style={{ flex: 1 }} viewportRef={scrollViewportRef}>
-                <Table stickyHeader highlightOnHover striped>
+                <Table
+                  role="grid"
+                  aria-rowcount={filteredData.length + 1}
+                  stickyHeader
+                  highlightOnHover
+                  striped
+                >
                   <Table.Thead>
                     <Table.Tr>
                       {columns.map((col) => {
@@ -875,8 +1032,17 @@ export const DatabaseView = React.memo(
                           <Table.Th
                             key={col.key}
                             style={{ whiteSpace: "nowrap", minWidth: 100 }}
+                            aria-sort={
+                              isSorted
+                                ? sort.direction === "asc"
+                                  ? "ascending"
+                                  : "descending"
+                                : "none"
+                            }
                           >
                             <Box
+                              component="button"
+                              type="button"
                               onClick={() => handleSort(col.key)}
                               style={{
                                 cursor: "pointer",
@@ -884,6 +1050,12 @@ export const DatabaseView = React.memo(
                                 alignItems: "center",
                                 gap: 4,
                                 marginBottom: 4,
+                                background: "none",
+                                border: 0,
+                                padding: 0,
+                                color: "inherit",
+                                font: "inherit",
+                                width: "100%",
                               }}
                             >
                               <Text
@@ -907,26 +1079,33 @@ export const DatabaseView = React.memo(
                                 }}
                               />
                             </Box>
-                            <TextInput
-                              placeholder={`${col.label}...`}
-                              size="xs"
-                              value={columnFilters[col.key] || ""}
-                              onChange={(e) =>
-                                handleColumnFilterChange(
-                                  col.key,
-                                  e.currentTarget.value,
-                                )
-                              }
-                              variant="filled"
-                              styles={{
-                                input: {
-                                  height: 22,
-                                  fontSize: 10,
-                                  padding: "0 4px",
-                                },
-                              }}
-                              onClick={(e) => e.stopPropagation()} // Prevent sort when clicking input
-                            />
+                            {showColumnFilters && (
+                              <TextInput
+                                placeholder={t(
+                                  "database.table.filterColumn",
+                                  { label: col.label },
+                                )}
+                                aria-label={t("database.table.filterColumn", {
+                                  label: col.label,
+                                })}
+                                size="xs"
+                                value={columnFilters[col.key] || ""}
+                                onChange={(e) =>
+                                  handleColumnFilterChange(
+                                    col.key,
+                                    e.currentTarget.value,
+                                  )
+                                }
+                                variant="filled"
+                                styles={{
+                                  input: {
+                                    height: 22,
+                                    fontSize: 10,
+                                    padding: "0 4px",
+                                  },
+                                }}
+                              />
+                            )}
                           </Table.Th>
                         );
                       })}
@@ -934,7 +1113,8 @@ export const DatabaseView = React.memo(
                   </Table.Thead>
                   <Table.Tbody>
                     {filteredData.map((row) => {
-                      const isSelected = row.id === activeResourceId;
+                      const isActive = row.id === activeResourceId;
+                      const isSelected = selectedIds.has(row.id);
                       const filename =
                         row.path.split(/[/\\]/).pop() || row.title || row.id;
                       const isLatexResource =
@@ -955,20 +1135,42 @@ export const DatabaseView = React.memo(
                               ? preloadLocalMonaco
                               : undefined
                           }
-                          onFocus={
-                            isLatexResource && !insertMode
-                              ? preloadLocalMonaco
-                              : undefined
-                          }
-                          onClick={(e) =>
-                            handleRowClick(row.id, row.path, e)
-                          }
+                          onFocus={() => {
+                            setFocusRowId(row.id);
+                            if (isLatexResource && !insertMode) preloadLocalMonaco();
+                          }}
+                          onClick={(e) => handleRowClick(row.id, row.path, e)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              openRow(row.path);
+                              return;
+                            }
+                            if (
+                              e.key === "ArrowDown" ||
+                              e.key === "ArrowUp" ||
+                              e.key === "Home" ||
+                              e.key === "End"
+                            ) {
+                              e.preventDefault();
+                              moveRowFocus(row.id, e.key);
+                            }
+                          }}
+                          tabIndex={row.id === tabStopRowId ? 0 : -1}
+                          aria-selected={isActive || isSelected}
                           bg={
-                            selectedIds.has(row.id) || isSelected
+                            isActive
                               ? "var(--app-accent-color-dimmed)"
-                              : undefined
+                              : isSelected
+                                ? "var(--mantine-color-default-hover)"
+                                : undefined
                           }
-                          style={{ cursor: "pointer" }}
+                          style={{
+                            cursor: "pointer",
+                            boxShadow: isActive
+                              ? "inset 3px 0 0 var(--app-accent-color)"
+                              : undefined,
+                          }}
                         >
                           {columns.map((col) => {
                             // Get raw value
@@ -997,23 +1199,7 @@ export const DatabaseView = React.memo(
                   </Table.Tbody>
                 </Table>
               </ScrollArea>
-              <Group style={{ position: "sticky", bottom: 0, zIndex: 10 }}>
-                <TextInput
-                  flex={1}
-                  style={{ padding: 4 }}
-                  placeholder={t("database.searchPlaceholder")}
-                  leftSection={
-                    <FontAwesomeIcon
-                      icon={faSearch}
-                      style={{ width: 12, height: 12 }}
-                    />
-                  }
-                  value={globalSearch}
-                  onChange={(e) => setGlobalSearch(e.currentTarget.value)}
-                  size="xs"
-                  styles={{ input: { height: 28 } }}
-                />
-              </Group>
+              )}
             </>
           )}
         </Box>

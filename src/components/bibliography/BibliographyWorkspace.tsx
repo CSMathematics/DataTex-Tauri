@@ -203,7 +203,6 @@ interface BibliographyCollectionFederationSummary {
   updated_at?: string | null;
 }
 
-const ENTRY_LIMIT = 500;
 const ALL_TYPES = ALL_BIBLIOGRAPHY_ENTRY_TYPES;
 const DOI_PROVIDERS = [
   { value: "auto", label: "Auto" },
@@ -211,8 +210,8 @@ const DOI_PROVIDERS = [
   { value: "datacite", label: "DataCite" },
 ];
 const EXPORT_FORMATS = [
-  { value: "bibtex", label: "BibTeX/BibLaTeX" },
-  { value: "csl-json", label: "CSL JSON / Zotero" },
+  { value: "bibtex", label: "BibTeX or BibLaTeX" },
+  { value: "csl-json", label: "CSL JSON for Zotero" },
 ];
 type CitationPreviewStyle = "apa" | "mla" | "chicago";
 const CITATION_PREVIEW_STYLES: Array<{
@@ -245,7 +244,7 @@ const FEDERATION_REMOTE_KIND_OPTIONS = [
 const FEDERATION_SYNC_MODE_OPTIONS = [
   { value: "manual", label: "Manual" },
   { value: "pull_only", label: "Pull only" },
-  { value: "push_pull", label: "Push / pull" },
+  { value: "push_pull", label: "Push and pull" },
 ];
 const FEDERATION_CONFLICT_POLICY_OPTIONS = [
   { value: "manual", label: "Manual review" },
@@ -439,7 +438,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               entryType: entryType === ALL_TYPES ? null : entryType,
               smartView,
               tag: selectedTag,
-              limit: ENTRY_LIMIT,
+              limit: null,
             },
           ),
           invoke<BibliographyCollectionFederationSummary[]>(
@@ -506,7 +505,11 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
       await loadWorkspace();
 
       if (failed.length > 0) {
-        setError(`Failed to reparse ${failed.length} bibliography source(s).`);
+        setError(
+          `Failed to reparse ${failed.length} bibliography ${
+            failed.length === 1 ? "source" : "sources"
+          }.`,
+        );
       }
     } catch (caught) {
       console.error("Failed to refresh bibliography workspace:", caught);
@@ -1166,7 +1169,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
             : `filtered-bibliography.${extension}`,
         filters:
           exportFormat === "csl-json"
-            ? [{ name: "CSL JSON / Zotero", extensions: ["json"] }]
+            ? [{ name: "CSL JSON", extensions: ["json"] }]
             : [{ name: "BibTeX", extensions: ["bib"] }],
       });
       if (!filePath) return;
@@ -1194,7 +1197,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
           { name: "RIS", extensions: ["ris"] },
           { name: "CSL JSON", extensions: ["json", "csl"] },
           { name: "EndNote", extensions: ["enw", "txt"] },
-          { name: "PubMed/NBIB", extensions: ["nbib", "txt"] },
+          { name: "PubMed NBIB", extensions: ["nbib", "txt"] },
         ],
       });
       if (!selectedPath || Array.isArray(selectedPath)) return;
@@ -1367,11 +1370,16 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
       style={{
         height: "100%",
         minHeight: 0,
-        overflow: "hidden",
         background: "var(--app-main-bg)",
+        display: "flex",
+        flexDirection: "column",
       }}
     >
-      <Stack h="100%" gap="md" style={{ minHeight: 0, overflow: "hidden" }}>
+      <Stack
+        h="100%"
+        gap="md"
+        style={{ minHeight: 0, flex: 1, overflow: "hidden" }}
+      >
         <Group justify="space-between" align="flex-start" flex="0 0 auto">
           <Box>
             <Group gap="xs">
@@ -1470,7 +1478,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
             flex: 1,
             minHeight: 0,
             minWidth: 0,
-            overflow: "hidden",
+            display: "flex",
           }}
         >
           <Paper
@@ -1664,10 +1672,10 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                <Group justify="space-between" gap="xs">
 	                  <Box>
 	                    <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-	                      Team / federation
+	                      Team federation
 	                    </Text>
 	                    <Text size="xs" c="dimmed">
-	                      Collection-level sharing strategy
+	                      Collection sharing settings
 	                    </Text>
 	                  </Box>
 	                  {selectedFederationSetting?.is_enabled && (
@@ -1723,8 +1731,8 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                    </Group>
 	                    <TextInput
 	                      size="xs"
-	                      label="Remote URL / path"
-	                      placeholder="file:///shared/refs, git URL, Zotero library id..."
+	                      label="Remote URL or path"
+	                      placeholder="file:///shared/refs, Git URL, or Zotero library ID"
 	                      value={federationRemoteUrl}
 	                      onChange={(event) =>
 	                        setFederationRemoteUrl(event.currentTarget.value)
@@ -1845,6 +1853,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               minWidth: 0,
               display: "flex",
               flexDirection: "column",
+              minHeight: 0,
               overflow: "hidden",
             }}
           >
@@ -1856,7 +1865,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                   })}
                 </Text>
                 <Text size="xs" c="dimmed">
-                  {entries.length} / {ENTRY_LIMIT}{" "}
+                  {entries.length}{" "}
                   {t("bibliography.workspace.loaded", {
                     defaultValue: "loaded",
                   })}
@@ -1951,8 +1960,19 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               </>
             )}
             <Divider />
-            <ScrollArea style={{ flex: 1 }}>
-              <Table striped highlightOnHover stickyHeader>
+            <div
+              className="bibliography-entry-scroll"
+              tabIndex={0}
+              aria-label={t("bibliography.workspace.results", {
+                defaultValue: "Bibliography entries",
+              })}
+            >
+              <Table
+                striped
+                highlightOnHover
+                stickyHeader
+                stickyHeaderOffset={0}
+              >
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th w={42}>
@@ -2058,7 +2078,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                   })}
                 </Text>
               )}
-            </ScrollArea>
+            </div>
           </Paper>
 
           <Paper
@@ -2105,7 +2125,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                           Citation preview
                         </Text>
                         <Text size="xs" c="dimmed">
-                          CSL-style rendering from the structured fields
+                          Formatted from the structured entry fields
                         </Text>
                       </Box>
                       <Select
@@ -2138,7 +2158,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                         }}
                       >
                         {citationPreview?.bibliography ||
-                          "Not enough metadata for a useful preview yet."}
+                          "Not enough metadata to build a preview."}
                       </Text>
                     </Paper>
 		                    {citationPreview?.inText && (
@@ -2151,7 +2171,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                    <Group justify="space-between" gap="xs">
 		                      <Box>
 		                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-		                          Used by / citation graph
+		                          Citation graph
 		                        </Text>
 		                        <Text size="xs" c="dimmed">
 		                          Documents that cite this entry and entries cited with it
@@ -2175,7 +2195,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                      (!citationGraph || citationGraph.used_by.length === 0) ? (
 		                        <Text size="xs" c="dimmed">
 		                          No scanned resources cite this entry yet. Open or scan a LaTeX
-		                          resource to populate usage.
+		                          file to record citations.
 		                        </Text>
 		                      ) : (
 		                        <>
@@ -2480,7 +2500,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                                  overflowWrap: "anywhere",
 	                                }}
 	                              >
-	                                “{annotation.selected_text}”
+	                                "{annotation.selected_text}"
 	                              </Text>
 	                            )}
 	                            {annotation.comment && (
@@ -2599,7 +2619,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                            size="xs"
 	                            autosize
 	                            minRows={2}
-	                            label="Selected text / quote"
+	                            label="Selected text or quote"
 	                            value={annotationSelectedText}
 	                            onChange={(event) =>
 	                              setAnnotationSelectedText(
@@ -2804,7 +2824,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                     <TextInput
                       size="xs"
                       label="Add tag"
-                      placeholder="e.g. algebra"
+                      placeholder="For example, algebra"
                       value={entryTagInput}
                       onChange={(event) =>
                         setEntryTagInput(event.currentTarget.value)
@@ -2951,7 +2971,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                           <TextInput
                             size="xs"
                             label="Add field"
-                            placeholder="e.g. pages"
+                            placeholder="For example, pages"
                             value={newFieldName}
                             onChange={(event) =>
                               setNewFieldName(event.currentTarget.value)

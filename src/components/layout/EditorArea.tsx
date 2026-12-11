@@ -12,6 +12,7 @@ import {
 import type { OnMount } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import { useDroppable } from "@dnd-kit/core";
+import { useTranslation } from "react-i18next";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faFileCode,
@@ -20,9 +21,7 @@ import {
   faImage,
   faFile,
   faTimes,
-  faPlay,
   faCode,
-  faStop,
   faHome,
   faChevronRight,
   faFilePdf,
@@ -35,9 +34,6 @@ import {
   faCut,
   faPaste,
   faDatabase,
-  faPlusCircle,
-  faTrash,
-  faExchangeAlt,
   faFileCirclePlus,
   faFolderOpen,
   faAngleLeft,
@@ -52,6 +48,7 @@ import { writeText, readText } from "@tauri-apps/plugin-clipboard-manager";
 import { AppTab } from "./Sidebar";
 import { StartPage } from "./StartPage";
 import { EditorToolbar } from "./EditorToolbar";
+import { DocumentActions } from "./DocumentActions";
 import { LeftMathToolbar } from "./LeftMathToolbar";
 import { EditorSettings } from "../../hooks/useSettings";
 import { LogPanel } from "../ui/LogPanel";
@@ -210,7 +207,7 @@ const getFileIcon = (name: string, type: string) => {
       return (
         <FontAwesomeIcon
           icon={faFilePdf}
-          style={{ width: 14, height: 14, color: "#fa5252" }}
+          style={{ width: 22, height: 22, color: "#fa5252" }}
         />
       );
     case "png":
@@ -397,6 +394,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
     onContentChange,
     onMount,
     onTogglePdf,
+    showPdf,
     isTexFile,
     onCompile,
     isCompiling,
@@ -425,6 +423,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
     lspClient,
     shortcuts,
   }) => {
+    const { t } = useTranslation();
     const activeFile = files.find((f) => f.id === activeFileId);
     const [editorInstance, setEditorInstance] = React.useState<any>(null);
 
@@ -1250,40 +1249,105 @@ export const EditorArea = React.memo<EditorAreaProps>(
           </Menu>
         </Box>
 
-        {/* Toolbar */}
-        {activeFile?.type !== "start-page" && (
-          <Stack gap={0} style={{ flexShrink: 0 }}>
-            <Group
-              h={32}
-              px="md"
-              bg="var(--mantine-color-body)"
-              justify="space-between"
-              style={{
-                borderBottom: "1px solid var(--mantine-color-default-border)",
-              }}
-            >
-              <Group gap={4}>
-                <Text size="xs" c="dimmed">
-                  {currentResource?.collection}
-                </Text>
-                {activeFile && (
-                  <>
-                    <FontAwesomeIcon
-                      icon={faChevronRight}
-                      style={{ width: 12, height: 12, color: "gray" }}
-                    />
+                  {/* Document bar: permanent home for document-level actions */}
+          {activeFile?.type !== "start-page" && (
+            <Stack gap={0} style={{ flexShrink: 0, minWidth: 0 }}>
+              <Group
+                h={36}
+                px="md"
+                bg="var(--mantine-color-body)"
+                justify="space-between"
+                wrap="nowrap"
+                gap={8}
+                style={{
+                  borderBottom: "1px solid var(--mantine-color-default-border)",
+                  minWidth: 0,
+                }}
+              >
+                <Group
+                  gap={4}
+                  wrap="nowrap"
+                  style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden" }}
+                >
+                  {currentResource?.collection && (
+                    <>
+                      <FontAwesomeIcon
+                        icon={faDatabase}
+                        style={{
+                          width: 11,
+                          height: 11,
+                          color: "var(--mantine-color-dimmed)",
+                        }}
+                      />
+                      <Text size="xs" c="dimmed" truncate>
+                        {currentResource.collection}
+                      </Text>
+                      <FontAwesomeIcon
+                        icon={faChevronRight}
+                        style={{ width: 12, height: 12, color: "gray" }}
+                      />
+                    </>
+                  )}
+                  {activeFile && (
                     <Text size="xs" c="white" truncate>
                       {activeFile.title}
                     </Text>
-                  </>
+                  )}
+                </Group>
+
+                {activeFile?.type === "editor" && isTexFile && (
+                  <DocumentActions
+                    isTexFile={isTexFile}
+                    isCompiling={isCompiling}
+                    selectedEngine={selectedEngine}
+                    onCompile={handleCompileClick}
+                    onStopCompile={onStopCompile}
+                    onSelectEngine={handleSelectEngine}
+                    collection={currentResource?.collection}
+                    collections={collections}
+                    onAddToCollection={(name) => importFile(activeFileId, name)}
+                    onRemoveFromCollection={() =>
+                      deleteResource(currentResource!.id)
+                    }
+                    onMoveToCollection={(name) =>
+                      moveResource(currentResource!.id, name)
+                    }
+                    showPdf={showPdf}
+                    onTogglePdf={onTogglePdf}
+                  />
                 )}
               </Group>
-              <Group gap="4px">
+
+              {/* Text tools only: clipboard, search, insert and view toggles */}
+              {activeFile?.type === "editor" && isTexFile && (
+                  <Group
+                    role="group"
+                    aria-label={t("editorActionBar.toolbarLabel")}
+                    h={32}
+                    px="md"
+                    bg="var(--mantine-color-body)"
+                    gap={4}
+                    wrap="nowrap"
+                    style={{
+                      borderBottom:
+                        "1px solid var(--mantine-color-default-border)",
+                      minWidth: 0,
+                      overflowX: "auto",
+                      overflowY: "hidden",
+                      flexShrink: 0,
+                    }}
+                  >
                 {/* New File Split Button */}
                 <Menu shadow="md" width={180}>
                   <Menu.Target>
-                    <Tooltip label="New File">
-                      <ActionIcon size="xs" variant="subtle" color="gray.5">
+                    <Tooltip label={t("menu.file.newFile")}>
+                      <ActionIcon
+                        size="xs"
+                        variant="subtle"
+                        color="gray.5"
+                        aria-label={t("menu.file.newFile")}
+                        aria-haspopup="menu"
+                      >
                         <FontAwesomeIcon
                           icon={faFileCirclePlus}
                           style={{ width: 14, height: 14 }}
@@ -1293,24 +1357,25 @@ export const EditorArea = React.memo<EditorAreaProps>(
                   </Menu.Target>
                   <Menu.Dropdown bg="var(--mantine-color-default)">
                     <Menu.Item onClick={onCreateEmpty}>
-                      New Empty File
+                      {t("database.actions.emptyFile")}
                     </Menu.Item>
                     <Menu.Item onClick={onOpenTemplateModal}>
-                      From Template
+                      {t("database.actions.fromTemplate")}
                     </Menu.Item>
                     <Menu.Item onClick={onOpenWizard}>
-                      Preamble Wizard
+                      {t("menu.tools.preambleWizard")}
                     </Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
 
                 {/* Open File Button */}
-                <Tooltip label="Open File">
+                <Tooltip label={t("menu.file.openFile")}>
                   <ActionIcon
                     size="xs"
                     variant="subtle"
                     color="gray.5"
                     onClick={handleOpenFile}
+                    aria-label={t("menu.file.openFile")}
                   >
                     <FontAwesomeIcon
                       icon={faFolderOpen}
@@ -1321,183 +1386,16 @@ export const EditorArea = React.memo<EditorAreaProps>(
 
                 <Box bg="var(--mantine-color-dimmed)" h="16px" w="1px" />
 
-                {/* Compile Split Button */}
-                <Group gap={0} style={{ backgroundColor: "transparent" }}>
-                  <Tooltip label={`Compile (${selectedEngine})`}>
-                    <ActionIcon
-                      size="xs"
-                      variant="subtle"
-                      color="green"
-                      onClick={handleCompileClick}
-                      loading={isCompiling}
-                      disabled={!isTexFile || isCompiling}
-                      style={{
-                        borderTopRightRadius: 0,
-                        borderBottomRightRadius: 0,
-                      }}
-                    >
-                      {!isCompiling && (
-                        <FontAwesomeIcon
-                          icon={faPlay}
-                          style={{ width: 14, height: 14 }}
-                        />
-                      )}
-                    </ActionIcon>
-                  </Tooltip>
-                  <Menu shadow="md" width={150} position="bottom-end">
-                    <Menu.Target>
-                      <ActionIcon
-                        size="xs"
-                        variant="subtle"
-                        color="green"
-                        disabled={!isTexFile || isCompiling}
-                        style={{
-                          borderTopLeftRadius: 0,
-                          borderBottomLeftRadius: 0,
-                          borderLeft: "1px solid rgba(255,255,255,0.1)",
-                        }}
-                      >
-                        <FontAwesomeIcon
-                          icon={faChevronRight}
-                          style={{
-                            width: 8,
-                            height: 8,
-                            transform: "rotate(90deg)",
-                          }}
-                        />
-                      </ActionIcon>
-                    </Menu.Target>
-                    <Menu.Dropdown bg="var(--mantine-color-default)">
-                      <Menu.Label>Select Engine</Menu.Label>
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("pdflatex")}
-                        rightSection={
-                          selectedEngine === "pdflatex" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        PdfLaTeX
-                      </Menu.Item>
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("xelatex")}
-                        rightSection={
-                          selectedEngine === "xelatex" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        XeLaTeX
-                      </Menu.Item>
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("lualatex")}
-                        rightSection={
-                          selectedEngine === "lualatex" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        LuaLaTeX
-                      </Menu.Item>
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("pythontex")}
-                        rightSection={
-                          selectedEngine === "pythontex" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        PythonTeX
-                      </Menu.Item>
-                      <Menu.Divider />
-
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("latex")}
-                        rightSection={
-                          selectedEngine === "latex" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        LaTeX
-                      </Menu.Item>
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("bibtex")}
-                        rightSection={
-                          selectedEngine === "bibtex" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        BibTeX
-                      </Menu.Item>
-                      <Menu.Item
-                        onClick={() => handleSelectEngine("biber")}
-                        rightSection={
-                          selectedEngine === "biber" && (
-                            <Text size="xs" c="dimmed">
-                              ✓
-                            </Text>
-                          )
-                        }
-                      >
-                        Biber
-                      </Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
-                </Group>
-
-                {isCompiling && (
-                  <Tooltip label="Stop">
-                    <ActionIcon
-                      size="xs"
-                      variant="subtle"
-                      color="red"
-                      onClick={onStopCompile}
-                    >
-                      <FontAwesomeIcon
-                        icon={faStop}
-                        style={{ width: 14, height: 14 }}
-                      />
-                    </ActionIcon>
-                  </Tooltip>
-                )}
-                {activeFile?.type === "editor" && isTexFile && (
-                  <Tooltip label="PDF">
-                    <ActionIcon
-                      size="xs"
-                      variant="subtle"
-                      color="gray.5"
-                      onClick={onTogglePdf}
-                    >
-                      <FontAwesomeIcon
-                        icon={faFilePdf}
-                        style={{ width: 14, height: 14 }}
-                      />
-                    </ActionIcon>
-                  </Tooltip>
-                )}
                 {/* Editor Toolbars Toggles */}
                 {activeFile?.type === "editor" && isTexFile && (
                   <>
-                    <Tooltip label="Save changes">
+                    <Tooltip label={t("editorActionBar.saveTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleSaveClick}
+                        aria-label={t("editorActionBar.saveAria")}
                       >
                         <FontAwesomeIcon
                           icon={faSave}
@@ -1510,12 +1408,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                       h="16px"
                       w="1px"
                     ></Box>
-                    <Tooltip label="Copy">
+                    <Tooltip label={t("editorActionBar.copyTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleCopy}
+                        aria-label={t("editorActionBar.copyAria")}
                       >
                         <FontAwesomeIcon
                           icon={faCopy}
@@ -1523,12 +1422,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Cut">
+                    <Tooltip label={t("editorActionBar.cutTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleCut}
+                        aria-label={t("editorActionBar.cutAria")}
                       >
                         <FontAwesomeIcon
                           icon={faCut}
@@ -1536,12 +1436,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Paste">
+                    <Tooltip label={t("editorActionBar.pasteTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handlePaste}
+                        aria-label={t("editorActionBar.pasteAria")}
                       >
                         <FontAwesomeIcon
                           icon={faPaste}
@@ -1549,12 +1450,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Undo">
+                    <Tooltip label={t("editorActionBar.undoTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleUndo}
+                        aria-label={t("editorActionBar.undoAria")}
                       >
                         <FontAwesomeIcon
                           icon={faUndo}
@@ -1562,12 +1464,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Redo">
+                    <Tooltip label={t("editorActionBar.redoTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleRedo}
+                        aria-label={t("editorActionBar.redoAria")}
                       >
                         <FontAwesomeIcon
                           icon={faRedo}
@@ -1575,12 +1478,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Find">
+                    <Tooltip label={t("editorActionBar.findTooltip")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleFind}
+                        aria-label={t("editorActionBar.findAria")}
                       >
                         <FontAwesomeIcon
                           icon={faSearch}
@@ -1590,12 +1494,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     </Tooltip>
 
                     {/* Insert Image Button */}
-                    <Tooltip label="Insert Image">
+                    <Tooltip label={t("editorActionBar.insertImage")}>
                       <ActionIcon
                         size="xs"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleInsertImage}
+                        aria-label={t("editorActionBar.insertImage")}
                       >
                         <FontAwesomeIcon
                           icon={faImage}
@@ -1604,153 +1509,11 @@ export const EditorArea = React.memo<EditorAreaProps>(
                       </ActionIcon>
                     </Tooltip>
 
-                    {/* Collection Status */}
-                    <Box bg="var(--mantine-color-dimmed)" h="16px" w="1px" />
-                    {currentResource ? (
-                      // File IS in a collection
-                      <Menu shadow="md" width={200}>
-                        <Menu.Target>
-                          <Tooltip
-                            label={`In collection: ${currentResource.collection}`}
-                          >
-                            <ActionIcon
-                              variant="light"
-                              size="xs"
-                              color="blue"
-                              w="auto"
-                              px={6}
-                            >
-                              <Group gap={4}>
-                                <FontAwesomeIcon
-                                  icon={faDatabase}
-                                  style={{ fontSize: 10 }}
-                                />
-                                <Text size="xs" fw={700}>
-                                  {currentResource.collection}
-                                </Text>
-                                <FontAwesomeIcon
-                                  icon={faChevronRight}
-                                  style={{
-                                    fontSize: 8,
-                                    opacity: 0.7,
-                                    transform: "rotate(90deg)",
-                                  }}
-                                />
-                              </Group>
-                            </ActionIcon>
-                          </Tooltip>
-                        </Menu.Target>
-                        <Menu.Dropdown
-                          bg="var(--mantine-color-default)"
-                          style={{
-                            border:
-                              "1px solid var(--mantine-color-default-border)",
-                          }}
-                        >
-                          <Menu.Label>Collection Actions</Menu.Label>
-                          <Menu.Item
-                            color="red"
-                            leftSection={
-                              <FontAwesomeIcon
-                                icon={faTrash}
-                                style={{ width: 12 }}
-                              />
-                            }
-                            onClick={async () => {
-                              if (
-                                confirm(
-                                  "Remove file from collection? (File will not be deleted)",
-                                )
-                              ) {
-                                await deleteResource(currentResource.id);
-                              }
-                            }}
-                          >
-                            Remove from Collection
-                          </Menu.Item>
-                          <Menu.Divider />
-                          <Menu.Label>Move to...</Menu.Label>
-                          {collections
-                            .filter(
-                              (c) => c.name !== currentResource.collection,
-                            )
-                            .map((c) => (
-                              <Menu.Item
-                                key={c.name}
-                                leftSection={
-                                  <FontAwesomeIcon
-                                    icon={faExchangeAlt}
-                                    style={{ width: 12 }}
-                                  />
-                                }
-                                onClick={async () => {
-                                  await moveResource(
-                                    currentResource.id,
-                                    c.name,
-                                  );
-                                }}
-                              >
-                                {c.name}
-                              </Menu.Item>
-                            ))}
-                        </Menu.Dropdown>
-                      </Menu>
-                    ) : (
-                      // File NOT in collection
-                      <Menu shadow="md" width={200}>
-                        <Menu.Target>
-                          <Tooltip label="Add to Collection">
-                            <ActionIcon
-                              variant="subtle"
-                              size="xs"
-                              color="gray.5"
-                            >
-                              <FontAwesomeIcon icon={faPlusCircle} />
-                            </ActionIcon>
-                          </Tooltip>
-                        </Menu.Target>
-                        <Menu.Dropdown
-                          bg="var(--mantine-color-default)"
-                          style={{
-                            border:
-                              "1px solid var(--mantine-color-default-border)",
-                          }}
-                        >
-                          <Menu.Label>Add to Collection...</Menu.Label>
-                          {collections.length > 0 ? (
-                            collections.map((c) => (
-                              <Menu.Item
-                                key={c.name}
-                                leftSection={
-                                  <FontAwesomeIcon
-                                    icon={faDatabase}
-                                    style={{ width: 12 }}
-                                  />
-                                }
-                                onClick={async () => {
-                                  await importFile(activeFileId, c.name);
-                                }}
-                              >
-                                {c.name}
-                              </Menu.Item>
-                            ))
-                          ) : (
-                            <Menu.Item disabled>No collections found</Menu.Item>
-                          )}
-                        </Menu.Dropdown>
-                      </Menu>
-                    )}
-
-                    <Box
-                      bg="var(--mantine-color-dimmed)"
-                      h="16px"
-                      w="1px"
-                    ></Box>
                     <Tooltip
                       label={
                         showTopEditorToolbar
-                          ? "Hide Editor Toolbar"
-                          : "Show Editor Toolbar"
+                          ? t("editorActionBar.hideEditorToolbar")
+                          : t("editorActionBar.showEditorToolbar")
                       }
                     >
                       <ActionIcon
@@ -1758,6 +1521,11 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         variant="subtle"
                         color="gray.5"
                         onClick={handleToggleTopToolbar}
+                        aria-label={
+                          showTopEditorToolbar
+                            ? t("editorActionBar.hideEditorToolbar")
+                            : t("editorActionBar.showEditorToolbar")
+                        }
                       >
                         <IconLayoutBottombarCollapseFilled
                           style={{ transform: "rotate(180deg)" }}
@@ -1767,8 +1535,8 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     <Tooltip
                       label={
                         showLeftMathToolbar
-                          ? "Hide Math Sidebar"
-                          : "Show Math Sidebar"
+                          ? t("editorActionBar.hideMathSidebar")
+                          : t("editorActionBar.showMathSidebar")
                       }
                     >
                       <ActionIcon
@@ -1776,14 +1544,19 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         variant="subtle"
                         color="gray.5"
                         onClick={handleToggleMathToolbar}
+                        aria-label={
+                          showLeftMathToolbar
+                            ? t("editorActionBar.hideMathSidebar")
+                            : t("editorActionBar.showMathSidebar")
+                        }
                       >
                         <IconLayoutSidebarLeftCollapseFilled />
                       </ActionIcon>
                     </Tooltip>
                   </>
                 )}
-              </Group>
-            </Group>
+                </Group>
+              )}
             {activeFile?.type === "editor" &&
               isTexFile &&
               editorInstance &&

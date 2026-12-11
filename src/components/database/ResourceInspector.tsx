@@ -900,10 +900,6 @@ const ResourceInspectorComponent = ({
     if (effectivePdfUrl) markPerf("pdf:url-ready");
   }, [effectivePdfUrl]);
 
-  const filename = resource
-    ? resource.title || resource.path.split(/[/\\]/).pop() || "Untitled"
-    : "PDF Preview";
-
   return (
     <>
       <Stack
@@ -914,8 +910,6 @@ const ResourceInspectorComponent = ({
           string
         >)}
       >
-        <PanelHeader icon={faInfoCircle} title={filename} />
-
         <Tabs
           value={activeInspectorTab}
           onChange={setActiveInspectorTab}

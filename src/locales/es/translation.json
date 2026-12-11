@@ -564,6 +564,24 @@
     "search": "Buúsqueda",
     "git": "Control de Código Fuente",
     "settings": "Configuración",
+    "navigation": "Navegación de la barra lateral",
+    "resize": "Cambiar el ancho de la barra lateral",
+    "loadingPanel": "Cargando el panel...",
+    "outlineLoading": "Cargando la estructura...",
+    "outlineError": "No se pudo cargar la estructura. Inténtalo de nuevo.",
+    "retry": "Reintentar",
+    "symbolCategories": {
+      "operators": "Operadores",
+      "relations": "Relaciones",
+      "arrows": "Flechas",
+      "delimiters": "Delimitadores",
+      "greek": "Griego",
+      "cyrillic": "Cirílico",
+      "miscMath": "Otros símbolos matemáticos",
+      "miscText": "Otros símbolos de texto",
+      "fontAwesome": "Font Awesome",
+      "special": "Especiales"
+    },
     "openPackageDatabase": "Abrir Base de Datos de Paquetes",
     "selectCategory": "Seleccione una categoría",
     "noStructure": "No se encontró estructura.",
@@ -758,7 +776,12 @@
     "horizontalSpace": "Espacio Horizontal (\\hspace)",
     "verticalSpace": "Espacio Vertical (\\vspace)",
     "link": "Enlace (\\href)",
-    "unlink": "Desvincular"
+    "unlink": "Desvincular",
+    "toolbarLabel": "Barra de herramientas de formato",
+    "moreOptions": "Más opciones de formato",
+    "structureOptions": "Opciones de {{label}}",
+    "numbered": "Numerado",
+    "unnumbered": "Sin numerar"
   },
   "ai": {
     "settings": {

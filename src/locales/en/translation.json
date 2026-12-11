@@ -655,6 +655,24 @@
     "search": "Search",
     "git": "Source Control",
     "settings": "Settings",
+    "navigation": "Sidebar navigation",
+    "resize": "Resize sidebar",
+    "loadingPanel": "Loading the panel...",
+    "outlineLoading": "Loading outline...",
+    "outlineError": "Could not load the outline. Try again.",
+    "retry": "Retry",
+    "symbolCategories": {
+      "operators": "Operators",
+      "relations": "Relations",
+      "arrows": "Arrows",
+      "delimiters": "Delimiters",
+      "greek": "Greek",
+      "cyrillic": "Cyrillic",
+      "miscMath": "Miscellaneous math",
+      "miscText": "Miscellaneous text",
+      "fontAwesome": "Font Awesome",
+      "special": "Special"
+    },
     "openPackageDatabase": "Open Package Database",
     "selectCategory": "Select a category",
     "noStructure": "No structure found.",
@@ -917,6 +935,34 @@
       "moveTo": "Move to...",
       "removeFromDatabase": "Remove from Database"
     },
+    "table": {
+      "collectionsCount": "{{count}} collections",
+      "filesCount": "{{shown}} / {{total}} files",
+      "filesCountTitle": "Showing {{shown}} of {{total}} files",
+      "insertMode": "INSERT",
+      "enterInsertMode": "Turn on insert mode",
+      "exitInsertMode": "Turn off insert mode",
+      "kindFilter": "Type",
+      "toggleFilters": "Column filters",
+      "tableView": "Table view",
+      "graphView": "Graph view",
+      "columns": "Columns",
+      "visibleColumns": "Visible columns",
+      "filterColumn": "Filter: {{label}}",
+      "noResults": "No files match these filters.",
+      "removeConfirm": "Remove from the database? The file will not be deleted from the disk.",
+      "selectCollectionFirst": "Select a collection first.",
+      "loadingGraph": "Loading graph…",
+      "kinds": {
+        "all": "All",
+        "file": "LaTeX (.tex)",
+        "bibliography": "Bibliography (.bib)",
+        "package": "Packages (.sty)",
+        "class": "Classes (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "graph": {
       "title": "Graph View",
       "controls": {
@@ -939,11 +985,18 @@
       "radial": "Radial",
       "view": "View",
       "focusMode": "Focus Mode",
+      "groupByCollection": "Group by collection",
       "physics": "Physics",
       "linkDistance": "Link Distance",
       "repulsion": "Repulsion",
+      "nodesSummary": "{{nodes}} nodes · {{links}} links",
+      "nodeTooltip": "Name: {{name}}\nType: {{kind}}\nCollection: {{collection}}\nPath: {{path}}\nConnections: {{connections}}",
+      "openFile": "Open File",
+      "compileAction": "Compile",
+      "revealInFolder": "Reveal in Folder",
       "legend": {
         "title": "Legend",
+        "toggleHint": "Click to hide or show this kind of file",
         "document": "Document",
         "preamble": "Preamble",
         "dependency": "Dependency",
@@ -1033,7 +1086,19 @@
     "horizontalSpace": "Horizontal Space (\\hspace)",
     "verticalSpace": "Vertical Space (\\vspace)",
     "link": "Link (\\href)",
-    "unlink": "Unlink (Remove Link)"
+    "unlink": "Unlink (Remove Link)",
+    "toolbarLabel": "Editor formatting toolbar",
+    "moreOptions": "More formatting options",
+    "structureOptions": "{{label}} options",
+    "numbered": "Numbered",
+    "unnumbered": "Unnumbered"
+  },
+  "documentActions": {
+    "compile": "Compile",
+    "compiling": "Compiling…",
+    "stop": "Stop",
+    "compileUnavailable": "Open a .tex file to compile",
+    "addToCollection": "Add to collection"
   },
   "editorActionBar": {
     "compileTooltip": "Compile ({{engine}})",
@@ -1076,7 +1141,19 @@
     "addToCollectionTooltip": "Add to Collection",
     "addToCollectionAria": "Add to collection",
     "addToCollectionLabel": "Add to Collection...",
-    "noCollectionsFound": "No collections found"
+    "noCollectionsFound": "No collections found",
+    "insertImage": "Insert Image",
+    "showEditorToolbar": "Show Editor Toolbar",
+    "hideEditorToolbar": "Hide Editor Toolbar",
+    "showMathSidebar": "Show Math Sidebar",
+    "hideMathSidebar": "Hide Math Sidebar",
+    "toolbarLabel": "Editor actions",
+    "selectTextFirst": "Select text in the editor first.",
+    "clipboardCopied": "Selection copied.",
+    "clipboardCut": "Selection cut.",
+    "clipboardPasted": "Text pasted.",
+    "clipboardEmpty": "The clipboard is empty.",
+    "clipboardError": "Clipboard access failed. Check app permissions and try again."
   },
   "ai": {
     "settings": {

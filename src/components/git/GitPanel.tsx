@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Stack,
   Text,
@@ -92,11 +92,316 @@ interface GitPanelProps {
   onOpenFile: (path: string) => void;
 }
 
-export const GitPanel: React.FC<GitPanelProps> = ({
+interface StashInfo {
+  index: number;
+  message: string;
+  commit_id: string;
+}
+
+interface TagInfo {
+  name: string;
+  commit_id: string;
+  message: string | null;
+  tagger: string | null;
+  timestamp: number | null;
+}
+
+const NOOP_SELECT_COMMIT = (_commit: GitCommitInfo) => {};
+
+function fileNameFromPath(path: string): string {
+  const lastSlash = path.lastIndexOf("/");
+  return lastSlash === -1 ? path : path.slice(lastSlash + 1) || path;
+}
+
+function formatTimestamp(ts: number): string {
+  return new Date(ts * 1000).toLocaleDateString();
+}
+
+function getStatusColor(status: string): string {
+  switch (status) {
+    case "modified":
+      return "yellow";
+    case "new":
+    case "untracked":
+      return "green";
+    case "deleted":
+      return "red";
+    case "renamed":
+      return "blue";
+    default:
+      return "gray";
+  }
+}
+
+function getStatusIcon(status: string): string {
+  switch (status) {
+    case "modified":
+      return "M";
+    case "new":
+    case "untracked":
+      return "A";
+    case "deleted":
+      return "D";
+    case "renamed":
+      return "R";
+    default:
+      return "?";
+  }
+}
+
+const GitCommitComposer = React.memo<{
+  repoPath: string;
+  stagedCount: number;
+  hasCommits: boolean;
+  hasChanges: boolean;
+  onOpenStashModal: () => void;
+  onCommitted: () => Promise<void>;
+  onError: (message: string) => void;
+}>(({
+  repoPath,
+  stagedCount,
+  hasCommits,
+  hasChanges,
+  onOpenStashModal,
+  onCommitted,
+  onError,
+}) => {
+  const [commitMessage, setCommitMessage] = useState("");
+  const [amendMode, setAmendMode] = useState(false);
+
+  const handleAmendToggle = async (checked: boolean) => {
+    setAmendMode(checked);
+    if (checked) {
+      try {
+        const lastMsg = await invoke<string>(
+          "git_get_last_commit_message_cmd",
+          { repoPath },
+        );
+        setCommitMessage(lastMsg);
+      } catch (err) {
+        console.error("Failed to get last commit message:", err);
+      }
+    }
+  };
+
+  const handleCommit = async () => {
+    if (!commitMessage.trim()) return;
+    try {
+      await invoke("git_commit_cmd", {
+        repoPath,
+        message: commitMessage,
+      });
+      setCommitMessage("");
+      await onCommitted();
+    } catch (err) {
+      console.error("Failed to commit:", err);
+      onError(String(err));
+    }
+  };
+
+  return (
+    <>
+      <Textarea
+        placeholder="Commit message..."
+        value={commitMessage}
+        onChange={(e) => setCommitMessage(e.currentTarget.value)}
+        minRows={2}
+        maxRows={4}
+        size="xs"
+      />
+
+      <Group gap="xs">
+        <Checkbox
+          size="xs"
+          label="Amend"
+          checked={amendMode}
+          onChange={(e) => void handleAmendToggle(e.currentTarget.checked)}
+          disabled={!hasCommits}
+        />
+        <Tooltip label="Stash changes">
+          <Button
+            size="xs"
+            variant="light"
+            onClick={onOpenStashModal}
+            disabled={!hasChanges}
+          >
+            Stash
+          </Button>
+        </Tooltip>
+      </Group>
+
+      <Button
+        size="xs"
+        disabled={!commitMessage.trim() || (stagedCount === 0 && !amendMode)}
+        onClick={() => void handleCommit()}
+        leftSection={<FontAwesomeIcon icon={faCheck} />}
+      >
+        {amendMode ? "Amend Commit" : `Commit (${stagedCount} staged)`}
+      </Button>
+    </>
+  );
+});
+
+const GitFileRow = React.memo<{
+  file: GitFileStatus;
+  variant: "staged" | "unstaged";
+  selected: boolean;
+  onToggleSelect: (path: string) => void;
+  onOpenFile?: (path: string) => void;
+  onBlame: (path: string) => void;
+  onViewDiff?: (file: GitFileStatus) => void;
+  onPrimaryAction: (file: GitFileStatus) => void;
+  onDiscard?: (file: GitFileStatus) => void;
+}>(({
+  file,
+  variant,
+  selected,
+  onToggleSelect,
+  onOpenFile,
+  onBlame,
+  onViewDiff,
+  onPrimaryAction,
+  onDiscard,
+}) => {
+  const fileName = fileNameFromPath(file.path);
+  return (
+    <Paper
+      p={4}
+      withBorder
+      style={{
+        contentVisibility: "auto",
+        containIntrinsicSize: "auto 32px",
+      }}
+    >
+      <Group justify="space-between" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap" style={{ overflow: "hidden" }}>
+          <Checkbox
+            size="xs"
+            checked={selected}
+            onChange={() => onToggleSelect(file.path)}
+          />
+          <Badge
+            size="xs"
+            color={getStatusColor(file.status)}
+            variant="light"
+            style={{ minWidth: 22 }}
+          >
+            {getStatusIcon(file.status)}
+          </Badge>
+          {getFileIcon(fileName, "file")}
+          <Text
+            size="xs"
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              cursor: onOpenFile ? "pointer" : undefined,
+            }}
+            onClick={onOpenFile ? () => onOpenFile(file.path) : undefined}
+          >
+            {fileName}
+          </Text>
+        </Group>
+        <Group gap={2}>
+          <Tooltip label="Blame">
+            <ActionIcon
+              size="xs"
+              variant="subtle"
+              color={variant === "unstaged" ? "gray" : undefined}
+              onClick={() => onBlame(file.path)}
+            >
+              <FontAwesomeIcon
+                icon={faHistory}
+                size={variant === "unstaged" ? "xs" : undefined}
+              />
+            </ActionIcon>
+          </Tooltip>
+          {variant === "unstaged" && onViewDiff && (
+            <Tooltip label="View diff">
+              <ActionIcon
+                size="xs"
+                variant="subtle"
+                color="gray"
+                onClick={() => onViewDiff(file)}
+              >
+                <FontAwesomeIcon icon={faEye} size="xs" />
+              </ActionIcon>
+            </Tooltip>
+          )}
+          <Tooltip label={variant === "staged" ? "Unstage" : "Stage"}>
+            <ActionIcon
+              size="xs"
+              variant="subtle"
+              color={variant === "unstaged" ? "green" : undefined}
+              onClick={() => onPrimaryAction(file)}
+            >
+              <FontAwesomeIcon
+                icon={variant === "staged" ? faMinus : faPlus}
+                size={variant === "unstaged" ? "xs" : undefined}
+              />
+            </ActionIcon>
+          </Tooltip>
+          {variant === "unstaged" && onDiscard && (
+            <Tooltip label="Discard">
+              <ActionIcon
+                size="xs"
+                variant="subtle"
+                color="red"
+                onClick={() => onDiscard(file)}
+              >
+                <FontAwesomeIcon icon={faUndo} size="xs" />
+              </ActionIcon>
+            </Tooltip>
+          )}
+        </Group>
+      </Group>
+    </Paper>
+  );
+});
+
+const GitCommitListRow = React.memo<{ commit: GitCommitInfo }>(({ commit }) => {
+  const newlineIdx = commit.message.indexOf("\n");
+  const firstLine =
+    newlineIdx === -1 ? commit.message : commit.message.slice(0, newlineIdx);
+  return (
+    <Paper
+      p={4}
+      withBorder
+      style={{
+        contentVisibility: "auto",
+        containIntrinsicSize: "auto 44px",
+      }}
+    >
+      <Group gap="xs" wrap="nowrap">
+        <Badge size="xs" variant="light" color="gray">
+          {commit.short_id}
+        </Badge>
+        <Text
+          size="xs"
+          style={{
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {firstLine}
+        </Text>
+      </Group>
+      <Text size="xs" c="dimmed">
+        {commit.author_name} • {formatTimestamp(commit.timestamp)}
+      </Text>
+    </Paper>
+  );
+});
+
+export const GitPanel: React.FC<GitPanelProps> = React.memo(({
   projectPath,
   onOpenFile,
 }) => {
   const [repoInfo, setRepoInfo] = useState<GitRepoInfo | null>(null);
+  const repoInfoPathRef = useRef<string | null>(null);
+  repoInfoPathRef.current = repoInfo?.path ?? null;
+
   const [stagedFiles, setStagedFiles] = useState<GitFileStatus[]>([]);
   const [unstagedFiles, setUnstagedFiles] = useState<GitFileStatus[]>([]);
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
@@ -104,7 +409,6 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [commitMessage, setCommitMessage] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [initLoading, setInitLoading] = useState(false);
 
@@ -118,27 +422,12 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   const [viewMode, setViewMode] = useState<"list" | "graph">("graph");
 
   // Stash state
-  interface StashInfo {
-    index: number;
-    message: string;
-    commit_id: string;
-  }
   const [stashes, setStashes] = useState<StashInfo[]>([]);
   const [showStashes, setShowStashes] = useState(false);
   const [stashMessage, setStashMessage] = useState("");
   const [stashModalOpen, setStashModalOpen] = useState(false);
 
-  // Amend state
-  const [amendMode, setAmendMode] = useState(false);
-
   // Tags state
-  interface TagInfo {
-    name: string;
-    commit_id: string;
-    message: string | null;
-    tagger: string | null;
-    timestamp: number | null;
-  }
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [showTags, setShowTags] = useState(false);
   const [createTagOpen, setCreateTagOpen] = useState(false);
@@ -161,12 +450,6 @@ export const GitPanel: React.FC<GitPanelProps> = ({
 
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [branchToMerge, setBranchToMerge] = useState("");
-  const [availableBranches, setAvailableBranches] = useState<BranchInfo[]>([]);
-
-  // We reuse availableBranches from local state but might want to refresh before opening modal
-  useEffect(() => {
-    setAvailableBranches(branches);
-  }, [branches]);
 
   const handleRenameBranch = async () => {
     if (!branchToRename || !newBranchName) return;
@@ -207,11 +490,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       });
       setMergeModalOpen(false);
       setBranchToMerge("");
-      // Check conflicts immediately if result indicates conflicts
-      if (result.includes("Conflict") || result.includes("conflict")) {
-        checkConflicts(repoInfo.path);
-      }
-      refreshStatus(repoInfo.path);
+      await refreshStatus(repoInfo.path);
     } catch (err) {
       notifications.show({
         title: "Error",
@@ -258,6 +537,70 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     }
   }, []);
 
+  const refreshStatus = useCallback(
+    async (repoPath: string, options?: { skipDetect?: boolean }) => {
+      try {
+        const [statuses, branchList, remoteList, hasConflicts, info] =
+          await Promise.all([
+            invoke<GitFileStatus[]>("git_status_cmd", { repoPath }),
+            invoke<BranchInfo[]>("git_list_branches_cmd", { repoPath }),
+            invoke<RemoteInfo[]>("git_list_remotes_cmd", { repoPath }).catch(
+              (e) => {
+                console.warn("Failed to list remotes:", e);
+                return null;
+              },
+            ),
+            invoke<boolean>("git_has_conflicts_cmd", { repoPath }).catch(
+              (e) => {
+                console.error("Failed to check conflicts:", e);
+                return false;
+              },
+            ),
+            options?.skipDetect
+              ? Promise.resolve<GitRepoInfo | null>(null)
+              : invoke<GitRepoInfo | null>("git_detect_repo_cmd", {
+                  path: repoPath,
+                }),
+          ]);
+
+        const nextStaged: GitFileStatus[] = [];
+        const nextUnstaged: GitFileStatus[] = [];
+        for (let i = 0; i < statuses.length; i++) {
+          const item = statuses[i];
+          if (item.is_staged) {
+            nextStaged.push(item);
+          } else {
+            nextUnstaged.push(item);
+          }
+        }
+        setStagedFiles(nextStaged);
+        setUnstagedFiles(nextUnstaged);
+
+        setBranches(branchList.filter((b) => !b.is_remote));
+        if (remoteList !== null) {
+          setRemotes(remoteList);
+        }
+        if (info) {
+          setRepoInfo(info);
+        }
+
+        if (hasConflicts) {
+          const conflictFiles = await invoke<ConflictFile[]>(
+            "git_get_conflict_files_cmd",
+            { repoPath },
+          );
+          setConflicts(conflictFiles);
+        } else {
+          setConflicts([]);
+          setShowConflictResolver(false);
+        }
+      } catch (err) {
+        console.error("Failed to get status:", err);
+      }
+    },
+    [],
+  );
+
   // Detect repo on project path change
   const detectRepo = useCallback(async () => {
     if (!projectPath) {
@@ -275,7 +618,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       setRepoInfo(info);
 
       if (info) {
-        await refreshStatus(info.path);
+        await refreshStatus(info.path, { skipDetect: true });
       }
     } catch (err) {
       console.error("Failed to detect repo:", err);
@@ -283,118 +626,99 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [projectPath]);
+  }, [projectPath, refreshStatus]);
 
   useEffect(() => {
-    detectRepo();
+    void detectRepo();
   }, [detectRepo]);
 
   // Debounced refresh
   const debouncedRefresh = useDebouncedCallback((path: string) => {
-    refreshStatus(path);
+    void refreshStatus(path);
   }, 500);
+
+  const repoPathForWatch = repoInfo?.path ?? null;
 
   // Watch for changes
   useEffect(() => {
-    if (!repoInfo) return;
+    if (!repoPathForWatch) return;
 
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
     const startWatching = async () => {
-      // Start watcher backend
       try {
-        await invoke("git_watch_repo_cmd", { repoPath: repoInfo.path });
+        await invoke("git_watch_repo_cmd", { repoPath: repoPathForWatch });
       } catch (e) {
         console.warn("Failed to start git watcher:", e);
       }
+      if (disposed) return;
 
-      // Listen for event
-      unlisten = await listen("git-refresh", () => {
-        debouncedRefresh(repoInfo.path);
+      const unlistenFn = await listen("git-refresh", () => {
+        debouncedRefresh(repoPathForWatch);
       });
+      if (disposed) {
+        unlistenFn();
+      } else {
+        unlisten = unlistenFn;
+      }
     };
 
-    startWatching();
+    void startWatching();
 
     return () => {
-      // Cleanup
+      disposed = true;
+      debouncedRefresh.cancel();
       if (unlisten) unlisten();
       invoke("git_unwatch_repo_cmd").catch((e) =>
         console.warn("Failed to stop git watcher:", e),
       );
     };
-  }, [repoInfo?.path, debouncedRefresh]); // Depends on path changes
-
-  const refreshStatus = async (repoPath: string) => {
-    try {
-      const statuses = await invoke<GitFileStatus[]>("git_status_cmd", {
-        repoPath,
-      });
-
-      setStagedFiles(statuses.filter((f) => f.is_staged));
-      setUnstagedFiles(statuses.filter((f) => !f.is_staged));
-
-      // Fetch branches
-      const branchList = await invoke<BranchInfo[]>("git_list_branches_cmd", {
-        repoPath,
-      });
-      setBranches(branchList.filter((b) => !b.is_remote)); // Filter out remote branches for main list if desired, or keep all. Backend sorts them.
-
-      // Fetch remotes
-      try {
-        const remoteList = await invoke<RemoteInfo[]>("git_list_remotes_cmd", {
-          repoPath,
-        });
-        setRemotes(remoteList);
-      } catch (e) {
-        console.warn("Failed to list remotes:", e);
-      }
-
-      // Refresh repo info to ensure current branch is up to date
-      const info = await invoke<GitRepoInfo | null>("git_detect_repo_cmd", {
-        path: repoPath,
-      });
-      if (info) setRepoInfo(info);
-
-      // Check for conflicts
-      checkConflicts(repoPath);
-    } catch (err) {
-      console.error("Failed to get status:", err);
-    }
-  };
+  }, [repoPathForWatch, debouncedRefresh]);
 
   const handleViewDiff = useCallback(
     (file: GitFileStatus) => {
-      if (!repoInfo) return;
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
       openTab({
         id: `git-diff-${file.path}`,
-        title: file.path.split("/").pop() || "Diff",
+        title: fileNameFromPath(file.path) || "Diff",
         type: "git-view",
         gitData: {
-          repoPath: repoInfo.path,
+          repoPath,
           filePath: file.path,
           initialView: "diff",
         },
       });
     },
-    [repoInfo, openTab],
+    [openTab],
   );
 
   const handleBlame = useCallback(
     (filePath: string) => {
-      if (!repoInfo) return;
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
       openTab({
         id: `git-blame-${filePath}`,
-        title: filePath.split("/").pop() || "Blame",
+        title: fileNameFromPath(filePath) || "Blame",
         type: "git-view",
         gitData: {
-          repoPath: repoInfo.path,
-          filePath: filePath,
+          repoPath,
+          filePath,
           initialView: "blame",
         },
       });
     },
-    [repoInfo, openTab],
+    [openTab],
+  );
+
+  const handleOpenRepoFile = useCallback(
+    (relativePath: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      onOpenFile(`${repoPath}/${relativePath}`);
+    },
+    [onOpenFile],
   );
 
   const handleCreateBranch = async () => {
@@ -527,17 +851,18 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   // Stash Handlers
   // ============================================================================
 
-  const loadStashes = async () => {
-    if (!repoInfo) return;
+  const loadStashes = useCallback(async (targetPath?: string) => {
+    const repoPath = targetPath ?? repoInfoPathRef.current;
+    if (!repoPath) return;
     try {
       const list = await invoke<StashInfo[]>("git_list_stashes_cmd", {
-        repoPath: repoInfo.path,
+        repoPath,
       });
       setStashes(list);
     } catch (err) {
       console.error("Failed to load stashes:", err);
     }
-  };
+  }, []);
 
   const handleCreateStash = async () => {
     if (!repoInfo) return;
@@ -548,8 +873,10 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       });
       setStashMessage("");
       setStashModalOpen(false);
-      await refreshStatus(repoInfo.path);
-      await loadStashes();
+      await Promise.all([
+        refreshStatus(repoInfo.path),
+        loadStashes(repoInfo.path),
+      ]);
     } catch (err) {
       console.error("Failed to create stash:", err);
       setError("Failed to create stash: " + String(err));
@@ -571,8 +898,10 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     if (!repoInfo) return;
     try {
       await invoke("git_pop_stash_cmd", { repoPath: repoInfo.path, index });
-      await refreshStatus(repoInfo.path);
-      await loadStashes();
+      await Promise.all([
+        refreshStatus(repoInfo.path),
+        loadStashes(repoInfo.path),
+      ]);
     } catch (err) {
       console.error("Failed to pop stash:", err);
       setError("Failed to pop stash: " + String(err));
@@ -583,7 +912,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     if (!repoInfo) return;
     try {
       await invoke("git_drop_stash_cmd", { repoPath: repoInfo.path, index });
-      await loadStashes();
+      await loadStashes(repoInfo.path);
     } catch (err) {
       console.error("Failed to drop stash:", err);
       setError("Failed to drop stash: " + String(err));
@@ -591,30 +920,10 @@ export const GitPanel: React.FC<GitPanelProps> = ({
   };
 
   // ============================================================================
-  // Amend Handler
-  // ============================================================================
-
-  const handleAmendToggle = async (checked: boolean) => {
-    setAmendMode(checked);
-    if (checked && repoInfo) {
-      // Pre-fill message from last commit
-      try {
-        const lastMsg = await invoke<string>(
-          "git_get_last_commit_message_cmd",
-          { repoPath: repoInfo.path },
-        );
-        setCommitMessage(lastMsg);
-      } catch (err) {
-        console.error("Failed to get last commit message:", err);
-      }
-    }
-  };
-
-  // ============================================================================
   // Multi-select Handlers
   // ============================================================================
 
-  const toggleUnstagedSelection = (path: string) => {
+  const toggleUnstagedSelection = useCallback((path: string) => {
     setSelectedUnstaged((prev) => {
       const next = new Set(prev);
       if (next.has(path)) {
@@ -624,9 +933,9 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       }
       return next;
     });
-  };
+  }, []);
 
-  const toggleStagedSelection = (path: string) => {
+  const toggleStagedSelection = useCallback((path: string) => {
     setSelectedStaged((prev) => {
       const next = new Set(prev);
       if (next.has(path)) {
@@ -636,7 +945,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       }
       return next;
     });
-  };
+  }, []);
 
   const handleStageSelected = async () => {
     if (!repoInfo || selectedUnstaged.size === 0) return;
@@ -676,12 +985,13 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     }
   };
 
-  const loadCommitHistory = async () => {
-    if (!repoInfo) return;
+  const loadCommitHistory = useCallback(async (targetPath?: string) => {
+    const repoPath = targetPath ?? repoInfoPathRef.current;
+    if (!repoPath) return;
 
     try {
       const log = await invoke<GitCommitInfo[]>("git_log_cmd", {
-        repoPath: repoInfo.path,
+        repoPath,
         limit: 200,
         all: true,
       });
@@ -689,72 +999,91 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     } catch (err) {
       console.error("Failed to load commits:", err);
     }
-  };
+  }, []);
 
   // ============================================================================
   // Checkout & Cherry-pick Handlers
   // ============================================================================
 
-  const handleCheckoutCommit = async (commitId: string) => {
-    if (!repoInfo) return;
-    try {
-      await invoke("git_checkout_commit_cmd", {
-        repoPath: repoInfo.path,
-        commitId,
-      });
-      await refreshStatus(repoInfo.path);
-      await loadCommitHistory();
-    } catch (err) {
-      console.error("Failed to checkout commit:", err);
-      setError("Failed to checkout commit: " + String(err));
-    }
-  };
+  const handleCheckoutCommit = useCallback(
+    async (commitId: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      try {
+        await invoke("git_checkout_commit_cmd", {
+          repoPath,
+          commitId,
+        });
+        await Promise.all([
+          refreshStatus(repoPath),
+          loadCommitHistory(repoPath),
+        ]);
+      } catch (err) {
+        console.error("Failed to checkout commit:", err);
+        setError("Failed to checkout commit: " + String(err));
+      }
+    },
+    [refreshStatus, loadCommitHistory],
+  );
 
-  const handleCherryPick = async (commitId: string) => {
-    if (!repoInfo) return;
-    try {
-      await invoke("git_cherry_pick_cmd", {
-        repoPath: repoInfo.path,
-        commitId,
-      });
-      await refreshStatus(repoInfo.path);
-      await loadCommitHistory();
-    } catch (err) {
-      console.error("Failed to cherry-pick:", err);
-      setError("Failed to cherry-pick: " + String(err));
-    }
-  };
+  const handleCherryPick = useCallback(
+    async (commitId: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      try {
+        await invoke("git_cherry_pick_cmd", {
+          repoPath,
+          commitId,
+        });
+        await Promise.all([
+          refreshStatus(repoPath),
+          loadCommitHistory(repoPath),
+        ]);
+      } catch (err) {
+        console.error("Failed to cherry-pick:", err);
+        setError("Failed to cherry-pick: " + String(err));
+      }
+    },
+    [refreshStatus, loadCommitHistory],
+  );
 
-  const handleRevertCommit = async (commitId: string) => {
-    if (!repoInfo) return;
-    try {
-      await invoke("git_revert_commit_cmd", {
-        repoPath: repoInfo.path,
-        commitId,
-      });
-      await refreshStatus(repoInfo.path);
-      await loadCommitHistory();
-    } catch (err) {
-      console.error("Failed to revert commit:", err);
-      setError("Failed to revert commit: " + String(err));
-    }
-  };
+  const handleRevertCommit = useCallback(
+    async (commitId: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      try {
+        await invoke("git_revert_commit_cmd", {
+          repoPath,
+          commitId,
+        });
+        await Promise.all([
+          refreshStatus(repoPath),
+          loadCommitHistory(repoPath),
+        ]);
+      } catch (err) {
+        console.error("Failed to revert commit:", err);
+        setError("Failed to revert commit: " + String(err));
+      }
+    },
+    [refreshStatus, loadCommitHistory],
+  );
 
   // ============================================================================
   // Tags Handlers
   // ============================================================================
 
-  const loadTags = async () => {
-    if (!repoInfo) return;
+  const loadTags = useCallback(async (targetPath?: string) => {
+    const repoPath = targetPath ?? repoInfoPathRef.current;
+    if (!repoPath) return;
     try {
       const list = await invoke<TagInfo[]>("git_list_tags_cmd", {
-        repoPath: repoInfo.path,
+        repoPath,
       });
       setTags(list);
     } catch (err) {
       console.error("Failed to load tags:", err);
     }
-  };
+  }, []);
 
   const handleCreateTag = async () => {
     if (!repoInfo || !newTagName.trim()) return;
@@ -768,7 +1097,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       setNewTagName("");
       setNewTagMessage("");
       setCreateTagOpen(false);
-      await loadTags();
+      await loadTags(repoInfo.path);
     } catch (err) {
       console.error("Failed to create tag:", err);
       setError("Failed to create tag: " + String(err));
@@ -782,52 +1111,62 @@ export const GitPanel: React.FC<GitPanelProps> = ({
         repoPath: repoInfo.path,
         name,
       });
-      await loadTags();
+      await loadTags(repoInfo.path);
     } catch (err) {
       console.error("Failed to delete tag:", err);
       setError("Failed to delete tag: " + String(err));
     }
   };
 
-  useEffect(() => {
-    if (showTags && repoInfo) {
-      loadTags();
-    }
-  }, [showTags, repoInfo]);
+  const repoHeadCommit = repoInfo?.head_commit ?? null;
 
   useEffect(() => {
-    if (showHistory && repoInfo) {
-      loadCommitHistory();
+    if (showTags && repoPathForWatch) {
+      void loadTags(repoPathForWatch);
     }
-  }, [showHistory, repoInfo]);
+  }, [showTags, repoPathForWatch, loadTags]);
 
-  const handleStageFile = async (file: GitFileStatus) => {
-    if (!repoInfo) return;
-
-    try {
-      await invoke("git_stage_file_cmd", {
-        repoPath: repoInfo.path,
-        filePath: file.path,
-      });
-      await refreshStatus(repoInfo.path);
-    } catch (err) {
-      console.error("Failed to stage file:", err);
+  useEffect(() => {
+    if (showHistory && repoPathForWatch) {
+      void loadCommitHistory(repoPathForWatch);
     }
-  };
+  }, [showHistory, repoPathForWatch, repoHeadCommit, loadCommitHistory]);
 
-  const handleUnstageFile = async (file: GitFileStatus) => {
-    if (!repoInfo) return;
+  const handleStageFile = useCallback(
+    async (file: GitFileStatus) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
 
-    try {
-      await invoke("git_unstage_file_cmd", {
-        repoPath: repoInfo.path,
-        filePath: file.path,
-      });
-      await refreshStatus(repoInfo.path);
-    } catch (err) {
-      console.error("Failed to unstage file:", err);
-    }
-  };
+      try {
+        await invoke("git_stage_file_cmd", {
+          repoPath,
+          filePath: file.path,
+        });
+        await refreshStatus(repoPath);
+      } catch (err) {
+        console.error("Failed to stage file:", err);
+      }
+    },
+    [refreshStatus],
+  );
+
+  const handleUnstageFile = useCallback(
+    async (file: GitFileStatus) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+
+      try {
+        await invoke("git_unstage_file_cmd", {
+          repoPath,
+          filePath: file.path,
+        });
+        await refreshStatus(repoPath);
+      } catch (err) {
+        console.error("Failed to unstage file:", err);
+      }
+    },
+    [refreshStatus],
+  );
 
   const handleStageAll = async () => {
     if (!repoInfo) return;
@@ -840,38 +1179,34 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     }
   };
 
-  const handleCommit = async () => {
-    if (!repoInfo || !commitMessage.trim()) return;
+  const handleCommitted = useCallback(async () => {
+    const repoPath = repoInfoPathRef.current;
+    if (!repoPath) return;
+    await Promise.all([refreshStatus(repoPath), loadCommitHistory(repoPath)]);
+  }, [refreshStatus, loadCommitHistory]);
 
-    try {
-      await invoke("git_commit_cmd", {
-        repoPath: repoInfo.path,
-        message: commitMessage,
-      });
-      setCommitMessage("");
-      await refreshStatus(repoInfo.path);
-      await loadCommitHistory();
-    } catch (err) {
-      console.error("Failed to commit:", err);
-      setError(String(err));
-    }
-  };
+  const handleOpenStashModal = useCallback(() => setStashModalOpen(true), []);
+  const handleSetError = useCallback((message: string) => setError(message), []);
 
-  const handleDiscardChanges = async (file: GitFileStatus) => {
-    if (!repoInfo) return;
+  const handleDiscardChanges = useCallback(
+    async (file: GitFileStatus) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
 
-    if (!window.confirm(`Discard changes in ${file.path}?`)) return;
+      if (!window.confirm(`Discard changes in ${file.path}?`)) return;
 
-    try {
-      await invoke("git_discard_changes_cmd", {
-        repoPath: repoInfo.path,
-        filePath: file.path,
-      });
-      await refreshStatus(repoInfo.path);
-    } catch (err) {
-      console.error("Failed to discard changes:", err);
-    }
-  };
+      try {
+        await invoke("git_discard_changes_cmd", {
+          repoPath,
+          filePath: file.path,
+        });
+        await refreshStatus(repoPath);
+      } catch (err) {
+        console.error("Failed to discard changes:", err);
+      }
+    },
+    [refreshStatus],
+  );
 
   const handleInitRepo = async () => {
     if (!projectPath) return;
@@ -892,42 +1227,7 @@ export const GitPanel: React.FC<GitPanelProps> = ({
     }
   };
 
-  const formatTimestamp = (ts: number) => {
-    const date = new Date(ts * 1000);
-    return date.toLocaleDateString();
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "modified":
-        return "yellow";
-      case "new":
-      case "untracked":
-        return "green";
-      case "deleted":
-        return "red";
-      case "renamed":
-        return "blue";
-      default:
-        return "gray";
-    }
-  };
-
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "modified":
-        return "M";
-      case "new":
-      case "untracked":
-        return "A";
-      case "deleted":
-        return "D";
-      case "renamed":
-        return "R";
-      default:
-        return "?";
-    }
-  };
+  const recentCommits = useMemo(() => commits.slice(0, 50), [commits]);
 
   if (!projectPath) {
     return (
@@ -1165,46 +1465,15 @@ export const GitPanel: React.FC<GitPanelProps> = ({
         </Text>
       )}
 
-      {/* Commit Message */}
-      <Textarea
-        placeholder="Commit message..."
-        value={commitMessage}
-        onChange={(e) => setCommitMessage(e.target.value)}
-        minRows={2}
-        maxRows={4}
-        size="xs"
+      <GitCommitComposer
+        repoPath={repoInfo.path}
+        stagedCount={stagedFiles.length}
+        hasCommits={commits.length > 0}
+        hasChanges={unstagedFiles.length > 0 || stagedFiles.length > 0}
+        onOpenStashModal={handleOpenStashModal}
+        onCommitted={handleCommitted}
+        onError={handleSetError}
       />
-
-      <Group gap="xs">
-        <Checkbox
-          size="xs"
-          label="Amend"
-          checked={amendMode}
-          onChange={(e) => handleAmendToggle(e.currentTarget.checked)}
-          disabled={commits.length === 0}
-        />
-        <Tooltip label="Stash changes">
-          <Button
-            size="xs"
-            variant="light"
-            onClick={() => setStashModalOpen(true)}
-            disabled={unstagedFiles.length === 0 && stagedFiles.length === 0}
-          >
-            Stash
-          </Button>
-        </Tooltip>
-      </Group>
-
-      <Button
-        size="xs"
-        disabled={
-          !commitMessage.trim() || (stagedFiles.length === 0 && !amendMode)
-        }
-        onClick={handleCommit}
-        leftSection={<FontAwesomeIcon icon={faCheck} />}
-      >
-        {amendMode ? "Amend Commit" : `Commit (${stagedFiles.length} staged)`}
-      </Button>
 
       <ScrollArea style={{ flex: 1 }}>
         <Stack gap="xs">
@@ -1267,63 +1536,15 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             ) : (
               <Stack gap={2}>
                 {stagedFiles.map((file) => (
-                  <Paper key={file.path} p={4} withBorder>
-                    <Group justify="space-between" wrap="nowrap">
-                      <Group
-                        gap="xs"
-                        wrap="nowrap"
-                        style={{ overflow: "hidden" }}
-                      >
-                        <Checkbox
-                          size="xs"
-                          checked={selectedStaged.has(file.path)}
-                          onChange={() => toggleStagedSelection(file.path)}
-                        />
-                        <Badge
-                          size="xs"
-                          color={getStatusColor(file.status)}
-                          variant="light"
-                          style={{ minWidth: 22 }}
-                        >
-                          {getStatusIcon(file.status)}
-                        </Badge>
-                        {getFileIcon(
-                          file.path.split("/").pop() || file.path,
-                          "file",
-                        )}
-                        <Text
-                          size="xs"
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {file.path.split("/").pop()}
-                        </Text>
-                      </Group>
-                      <Group gap={2}>
-                        <Tooltip label="Blame">
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            onClick={() => handleBlame(file.path)}
-                          >
-                            <FontAwesomeIcon icon={faHistory} />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label="Unstage">
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            onClick={() => handleUnstageFile(file)}
-                          >
-                            <FontAwesomeIcon icon={faMinus} />
-                          </ActionIcon>
-                        </Tooltip>
-                      </Group>
-                    </Group>
-                  </Paper>
+                  <GitFileRow
+                    key={file.path}
+                    file={file}
+                    variant="staged"
+                    selected={selectedStaged.has(file.path)}
+                    onToggleSelect={toggleStagedSelection}
+                    onBlame={handleBlame}
+                    onPrimaryAction={handleUnstageFile}
+                  />
                 ))}
               </Stack>
             )}
@@ -1389,89 +1610,18 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             ) : (
               <Stack gap={2}>
                 {unstagedFiles.map((file) => (
-                  <Paper key={file.path} p={4} withBorder>
-                    <Group justify="space-between" wrap="nowrap">
-                      <Group
-                        gap="xs"
-                        wrap="nowrap"
-                        style={{ overflow: "hidden" }}
-                      >
-                        <Checkbox
-                          size="xs"
-                          checked={selectedUnstaged.has(file.path)}
-                          onChange={() => toggleUnstagedSelection(file.path)}
-                        />
-                        <Badge
-                          size="xs"
-                          color={getStatusColor(file.status)}
-                          variant="light"
-                          style={{ minWidth: 22 }}
-                        >
-                          {getStatusIcon(file.status)}
-                        </Badge>
-                        {getFileIcon(
-                          file.path.split("/").pop() || file.path,
-                          "file",
-                        )}
-                        <Text
-                          size="xs"
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                            cursor: "pointer",
-                          }}
-                          onClick={() =>
-                            onOpenFile(repoInfo.path + "/" + file.path)
-                          }
-                        >
-                          {file.path.split("/").pop()}
-                        </Text>
-                      </Group>
-                      <Group gap={2}>
-                        <Tooltip label="Blame">
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            color="gray"
-                            onClick={() => handleBlame(file.path)}
-                          >
-                            <FontAwesomeIcon icon={faHistory} size="xs" />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label="View diff">
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            color="gray"
-                            onClick={() => handleViewDiff(file)}
-                          >
-                            <FontAwesomeIcon icon={faEye} size="xs" />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label="Stage">
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            color="green"
-                            onClick={() => handleStageFile(file)}
-                          >
-                            <FontAwesomeIcon icon={faPlus} size="xs" />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label="Discard">
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            color="red"
-                            onClick={() => handleDiscardChanges(file)}
-                          >
-                            <FontAwesomeIcon icon={faUndo} size="xs" />
-                          </ActionIcon>
-                        </Tooltip>
-                      </Group>
-                    </Group>
-                  </Paper>
+                  <GitFileRow
+                    key={file.path}
+                    file={file}
+                    variant="unstaged"
+                    selected={selectedUnstaged.has(file.path)}
+                    onToggleSelect={toggleUnstagedSelection}
+                    onOpenFile={handleOpenRepoFile}
+                    onBlame={handleBlame}
+                    onViewDiff={handleViewDiff}
+                    onPrimaryAction={handleStageFile}
+                    onDiscard={handleDiscardChanges}
+                  />
                 ))}
               </Stack>
             )}
@@ -1529,42 +1679,23 @@ export const GitPanel: React.FC<GitPanelProps> = ({
             <Collapse in={showHistory}>
               <Box h={400} style={{ position: "relative", overflow: "auto" }}>
                 {/* Fixed height for graph container */}
-                {viewMode === "graph" ? (
-                  <GitGraph
-                    commits={commits}
-                    activeCommitId={repoInfo?.head_commit || null}
-                    onSelectCommit={(_commit) => {}}
-                    onCheckoutCommit={handleCheckoutCommit}
-                    onCherryPick={handleCherryPick}
-                    onRevertCommit={handleRevertCommit}
-                  />
-                ) : (
-                  <Stack gap={2}>
-                    {commits.slice(0, 50).map((commit) => (
-                      <Paper key={commit.id} p={4} withBorder>
-                        <Group gap="xs" wrap="nowrap">
-                          <Badge size="xs" variant="light" color="gray">
-                            {commit.short_id}
-                          </Badge>
-                          <Text
-                            size="xs"
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {commit.message.split("\n")[0]}
-                          </Text>
-                        </Group>
-                        <Text size="xs" c="dimmed">
-                          {commit.author_name} •{" "}
-                          {formatTimestamp(commit.timestamp)}
-                        </Text>
-                      </Paper>
-                    ))}
-                  </Stack>
-                )}
+                {showHistory &&
+                  (viewMode === "graph" ? (
+                    <GitGraph
+                      commits={commits}
+                      activeCommitId={repoInfo?.head_commit || null}
+                      onSelectCommit={NOOP_SELECT_COMMIT}
+                      onCheckoutCommit={handleCheckoutCommit}
+                      onCherryPick={handleCherryPick}
+                      onRevertCommit={handleRevertCommit}
+                    />
+                  ) : (
+                    <Stack gap={2}>
+                      {recentCommits.map((commit) => (
+                        <GitCommitListRow key={commit.id} commit={commit} />
+                      ))}
+                    </Stack>
+                  ))}
               </Box>
             </Collapse>
           </Box>
@@ -1692,21 +1823,22 @@ export const GitPanel: React.FC<GitPanelProps> = ({
           </Text>
           <ScrollArea.Autosize mah={200}>
             <Stack gap="xs">
-              {availableBranches
-                .filter((b) => b.name !== repoInfo?.branch)
-                .map((b) => (
-                  <Button
-                    key={b.name}
-                    variant={branchToMerge === b.name ? "filled" : "outline"}
-                    color={b.is_remote ? "red" : "blue"}
-                    size="xs"
-                    onClick={() => setBranchToMerge(b.name)}
-                    fullWidth
-                    justify="flex-start"
-                  >
-                    {b.name} {b.is_remote ? "(Remote)" : ""}
-                  </Button>
-                ))}
+              {mergeModalOpen &&
+                branches
+                  .filter((b) => b.name !== repoInfo?.branch)
+                  .map((b) => (
+                    <Button
+                      key={b.name}
+                      variant={branchToMerge === b.name ? "filled" : "outline"}
+                      color={b.is_remote ? "red" : "blue"}
+                      size="xs"
+                      onClick={() => setBranchToMerge(b.name)}
+                      fullWidth
+                      justify="flex-start"
+                    >
+                      {b.name} {b.is_remote ? "(Remote)" : ""}
+                    </Button>
+                  ))}
             </Stack>
           </ScrollArea.Autosize>
           <Group justify="flex-end" mt="md">
@@ -1902,4 +2034,4 @@ export const GitPanel: React.FC<GitPanelProps> = ({
       </Modal>
     </Stack>
   );
-};
+});

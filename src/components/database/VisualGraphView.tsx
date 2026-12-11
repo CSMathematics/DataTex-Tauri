@@ -9,7 +9,6 @@ import {
   Group,
   Badge,
   Stack,
-  Checkbox,
   Slider,
   Select,
   Divider,
@@ -19,6 +18,8 @@ import {
   Autocomplete,
   Switch,
   Menu,
+  UnstyledButton,
+  useComputedColorScheme,
 } from "@mantine/core";
 import {
   IconZoomIn,
@@ -36,6 +37,27 @@ import { invoke } from "@tauri-apps/api/core";
 interface VisualGraphViewProps {
   onOpenFile?: (path: string) => void;
 }
+
+/**
+ * The backend returns `resources.type` as one of: file, bibliography, package,
+ * class, dtx, ins, figure, folder, preamble. The graph shows `file` as a
+ * document and `figure` as an image.
+ */
+const normalizeKind = (kind: unknown) => {
+  const value = String(kind ?? "file").toLowerCase();
+  if (value === "file" || value === "document") return "document";
+  if (value === "figure" || value === "image") return "image";
+  return value;
+};
+
+const NODE_RADIUS_MIN = 4;
+const NODE_RADIUS_MAX = 12;
+
+/** Screen-stable radius: a well connected node is bigger, but every dot keeps
+ *  the same size on screen at any zoom level. */
+const nodeRadius = (degree: number) =>
+  NODE_RADIUS_MIN +
+  Math.min(Math.sqrt(degree) * 2, NODE_RADIUS_MAX - NODE_RADIUS_MIN);
 
 export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
   const { t } = useTranslation();
@@ -59,17 +81,12 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
     node: any;
   } | null>(null);
 
-  // Filters State
-  const [filters, setFilters] = React.useState({
-    showPackages: false,
-    showBibliographies: false,
-    showImages: false,
-    showClasses: false,
-    showDtx: false,
-    showIns: false,
+  // Physics State: the draft follows the slider, the applied values follow
+  // the draft after a short pause.
+  const [physicsDraft, setPhysicsDraft] = React.useState({
+    linkDistance: 30,
+    chargeStrength: -100,
   });
-
-  // Physics State
   const [physics, setPhysics] = React.useState({
     linkDistance: 30,
     chargeStrength: -100,
@@ -81,6 +98,13 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
   const [focusMode, setFocusMode] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState("");
   const [showControls, setShowControls] = React.useState(true);
+  const [hoveredNodeId, setHoveredNodeId] = React.useState<string | null>(null);
+  const [hiddenKinds, setHiddenKinds] = React.useState<Set<string>>(new Set());
+  const [groupByCollection, setGroupByCollection] = React.useState(false);
+  const lastClickRef = React.useRef<{ id: string; time: number }>({
+    id: "",
+    time: 0,
+  });
 
   useEffect(() => {
     fetchGraphLinks();
@@ -115,7 +139,14 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
       // Re-heat simulation
       graphRef.current.d3ReheatSimulation();
     }
-  }, [physics, graphRef.current]);
+  }, [physics]);
+
+  // Sliders write the draft. Forces apply after the drag pauses, so the
+  // simulation is not re-heated on every pixel of movement.
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setPhysics(physicsDraft), 150);
+    return () => window.clearTimeout(timeout);
+  }, [physicsDraft]);
 
   // Graph Data State (fetched from Rust backend)
   const [graphData, setGraphData] = React.useState<{
@@ -142,18 +173,40 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
           "get_graph_data_cmd",
           {
             collections: loadedCollections,
+            // Every kind is fetched once. The legend is the only filter and
+            // it works on the client, so the layout never restarts.
             filters: {
-              showPackages: filters.showPackages,
-              showBibliographies: filters.showBibliographies,
-              showImages: filters.showImages,
-              showClasses: filters.showClasses,
-              showDtx: filters.showDtx,
-              showIns: filters.showIns,
+              showPackages: true,
+              showBibliographies: true,
+              showImages: true,
+              showClasses: true,
+              showDtx: true,
+              showIns: true,
             },
           },
         );
         if (active) {
-          setGraphData(data);
+          // Keep the positions of known nodes, so the layout does not restart
+          // from scratch when a filter or a collection changes.
+          setGraphData((previous) => {
+            const previousNodes = new Map<string, any>(
+              previous.nodes.map((node) => [node.id, node]),
+            );
+            return {
+              nodes: data.nodes.map((node) => {
+                const old = previousNodes.get(node.id);
+                if (!old || typeof old.x !== "number") return node;
+                return {
+                  ...node,
+                  x: old.x,
+                  y: old.y,
+                  vx: old.vx,
+                  vy: old.vy,
+                };
+              }),
+              links: data.links,
+            };
+          });
         }
       } catch (err) {
         // Failed to fetch graph data
@@ -165,7 +218,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
     return () => {
       active = false;
     };
-  }, [loadedCollections, filters]);
+  }, [loadedCollections]);
 
   // Helper: Get connected nodes for focus mode
   const getNeighbors = useCallback((nodeId: string, links: any[]) => {
@@ -199,8 +252,8 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
         ) as any;
         if (node) {
           // Zoom to node with transition
-          graphRef.current.centerAt(node.x, node.y, 1000);
-          graphRef.current.zoom(4, 2000);
+          graphRef.current.centerAt(node.x, node.y, 600);
+          graphRef.current.zoom(Math.max(graphRef.current.zoom(), 1.5), 600);
         }
       } else if (graphData.nodes.length > 0) {
         // Initial Zoom to Fit if nothing selected
@@ -224,16 +277,19 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
     }
   }, [graphData, activeResourceId]);
 
+  // One click selects and keeps the view still. Two quick clicks open the
+  // file, so a single click never jumps the camera or leaves the graph.
   const handleNodeClick = useCallback(
     (node: any) => {
+      const now = Date.now();
+      const isDoubleClick =
+        lastClickRef.current.id === node.id &&
+        now - lastClickRef.current.time < 350;
+      lastClickRef.current = { id: node.id, time: now };
+
       selectResource(node.id);
-      if (onOpenFile && node.path) {
+      if (isDoubleClick && onOpenFile && node.path) {
         onOpenFile(node.path);
-      }
-      // Focus on click
-      if (graphRef.current) {
-        graphRef.current.centerAt(node.x, node.y, 1000);
-        graphRef.current.zoom(4, 2000);
       }
     },
     [onOpenFile, selectResource],
@@ -250,7 +306,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
   }, [theme]);
 
   const getNodeColor = (kind: string) => {
-    switch (kind.toLowerCase()) {
+    switch (normalizeKind(kind)) {
       case "preamble":
         return theme.colors.teal[7];
       case "package":
@@ -271,21 +327,177 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
   };
 
   const legendItems = [
-    { label: t("database.graph.legend.document"), color: theme.colors.blue[7] },
-    { label: t("database.graph.legend.preamble"), color: theme.colors.teal[7] },
     {
+      kind: "document",
+      label: t("database.graph.legend.document"),
+      color: theme.colors.blue[7],
+    },
+    {
+      kind: "preamble",
+      label: t("database.graph.legend.preamble"),
+      color: theme.colors.teal[7],
+    },
+    {
+      kind: "package",
       label: t("database.graph.legend.package"),
       color: theme.colors.orange[7],
     },
-    { label: t("database.graph.legend.class"), color: theme.colors.violet[7] },
     {
+      kind: "class",
+      label: t("database.graph.legend.class"),
+      color: theme.colors.violet[7],
+    },
+    {
+      kind: "bibliography",
       label: t("database.graph.legend.bibliography"),
       color: theme.colors.yellow[7],
     },
-    { label: t("database.graph.legend.image"), color: theme.colors.pink[7] },
-    { label: t("database.graph.legend.dtx"), color: theme.colors.cyan[7] },
-    { label: t("database.graph.legend.ins"), color: theme.colors.grape[7] },
+    {
+      kind: "image",
+      label: t("database.graph.legend.image"),
+      color: theme.colors.pink[7],
+    },
+    {
+      kind: "dtx",
+      label: t("database.graph.legend.dtx"),
+      color: theme.colors.cyan[7],
+    },
+    {
+      kind: "ins",
+      label: t("database.graph.legend.ins"),
+      color: theme.colors.grape[7],
+    },
   ];
+
+  const colorScheme = useComputedColorScheme("dark", {
+    getInitialValueInEffect: true,
+  });
+  const isDark = colorScheme === "dark";
+
+  const kindOf = (node: any) => normalizeKind(node.kind);
+
+  const kindCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    graphData.nodes.forEach((node) => {
+      const kind = kindOf(node);
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    });
+    return counts;
+  }, [graphData.nodes]);
+
+  // Legend clicks hide a kind. Hidden nodes and their links leave the graph.
+  const visibleGraphData = React.useMemo(() => {
+    if (hiddenKinds.size === 0) return graphData;
+    const nodes = graphData.nodes.filter(
+      (node) => !hiddenKinds.has(kindOf(node)),
+    );
+    const ids = new Set(nodes.map((node) => node.id));
+    const links = graphData.links.filter((link) => {
+      const source =
+        typeof link.source === "object" ? link.source.id : link.source;
+      const target =
+        typeof link.target === "object" ? link.target.id : link.target;
+      return ids.has(source) && ids.has(target);
+    });
+    return { nodes, links };
+  }, [graphData, hiddenKinds]);
+
+  const toggleKind = (kind: string) => {
+    setHiddenKinds((previous) => {
+      const next = new Set(previous);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  };
+
+  // Degree of every node, computed once per graph version instead of per frame.
+  const degreeById = React.useMemo(() => {
+    const degrees = new Map<string, number>();
+    visibleGraphData.nodes.forEach((node) => degrees.set(node.id, 0));
+    visibleGraphData.links.forEach((link) => {
+      const source =
+        typeof link.source === "object" ? link.source.id : link.source;
+      const target =
+        typeof link.target === "object" ? link.target.id : link.target;
+      degrees.set(source, (degrees.get(source) ?? 0) + 1);
+      degrees.set(target, (degrees.get(target) ?? 0) + 1);
+    });
+    return degrees;
+  }, [visibleGraphData]);
+
+  const averageDegree = React.useMemo(() => {
+    if (visibleGraphData.nodes.length === 0) return 0;
+    let total = 0;
+    degreeById.forEach((value) => {
+      total += value;
+    });
+    return total / visibleGraphData.nodes.length;
+  }, [degreeById, visibleGraphData.nodes.length]);
+
+  const focusNeighbors = React.useMemo(
+    () =>
+      activeResourceId
+        ? getNeighbors(activeResourceId, visibleGraphData.links)
+        : new Set<string>(),
+    [activeResourceId, visibleGraphData.links, getNeighbors],
+  );
+
+  const hoverNeighbors = React.useMemo(
+    () =>
+      hoveredNodeId
+        ? getNeighbors(hoveredNodeId, visibleGraphData.links)
+        : new Set<string>(),
+    [hoveredNodeId, visibleGraphData.links, getNeighbors],
+  );
+
+  // Grouping: one soft attraction point per collection. Nodes stay free to
+  // move, but every collection gathers in its own area.
+  React.useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph) return;
+
+    if (!groupByCollection) {
+      graph.d3Force("x", null);
+      graph.d3Force("y", null);
+      graph.d3ReheatSimulation();
+      return;
+    }
+
+    const names = Array.from(
+      new Set(
+        visibleGraphData.nodes.map((node: any) => node.collection || ""),
+      ),
+    );
+    const radius = 120 + names.length * 25;
+    const centers = new Map<string, { x: number; y: number }>();
+    names.forEach((name, index) => {
+      const angle = (2 * Math.PI * index) / Math.max(names.length, 1);
+      centers.set(name, {
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius,
+      });
+    });
+
+    const pull = (axis: "x" | "y") => {
+      let nodes: any[] = [];
+      const force: any = (alpha: number) => {
+        nodes.forEach((node) => {
+          const center = centers.get(node.collection || "");
+          if (!center) return;
+          node[axis] += (center[axis] - node[axis]) * 0.08 * alpha;
+        });
+      };
+      force.initialize = (list: any[]) => {
+        nodes = list;
+      };
+      return force;
+    };
+
+    graph.d3Force("x", pull("x"));
+    graph.d3Force("y", pull("y"));
+    graph.d3ReheatSimulation();
+  }, [groupByCollection, visibleGraphData.nodes.length]);
 
   return (
     <div
@@ -368,7 +580,14 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
                 <IconTarget size={14} />
               </ActionIcon>
             </Tooltip>
-            <Divider my={2} />
+            <div
+              style={{
+                width: 1,
+                height: 16,
+                margin: "0 4px",
+                backgroundColor: "var(--mantine-color-default-border)",
+              }}
+            />
             <Tooltip
               label={
                 showControls
@@ -392,7 +611,10 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
           </Group>
 
           <Badge size="xs" variant="light">
-            {graphData.nodes.length} nodes, {graphData.links.length} links
+            {t("database.graph.nodesSummary", {
+              nodes: graphData.nodes.length,
+              links: graphData.links.length,
+            })}
           </Badge>
         </Group>
       </Paper>
@@ -415,78 +637,6 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
           }}
         >
           <Stack gap="xs">
-            <Text size="xs" fw={700} c="dimmed">
-              {t("database.graph.filters")}
-            </Text>
-            <Checkbox
-              label={t("database.graph.packages")}
-              size="xs"
-              checked={filters.showPackages}
-              onChange={(event) =>
-                setFilters({
-                  ...filters,
-                  showPackages: event.currentTarget.checked,
-                })
-              }
-            />
-            <Checkbox
-              label={t("database.graph.bibliographies")}
-              size="xs"
-              checked={filters.showBibliographies}
-              onChange={(event) =>
-                setFilters({
-                  ...filters,
-                  showBibliographies: event.currentTarget.checked,
-                })
-              }
-            />
-            <Checkbox
-              label={t("database.graph.images")}
-              size="xs"
-              checked={filters.showImages}
-              onChange={(event) =>
-                setFilters({
-                  ...filters,
-                  showImages: event.currentTarget.checked,
-                })
-              }
-            />
-            <Checkbox
-              label={t("database.graph.classes")}
-              size="xs"
-              checked={filters.showClasses}
-              onChange={(event) =>
-                setFilters({
-                  ...filters,
-                  showClasses: event.currentTarget.checked,
-                })
-              }
-            />
-            <Checkbox
-              label={t("database.graph.dtx")}
-              size="xs"
-              checked={filters.showDtx}
-              onChange={(event) =>
-                setFilters({
-                  ...filters,
-                  showDtx: event.currentTarget.checked,
-                })
-              }
-            />
-            <Checkbox
-              label={t("database.graph.ins")}
-              size="xs"
-              checked={filters.showIns}
-              onChange={(event) =>
-                setFilters({
-                  ...filters,
-                  showIns: event.currentTarget.checked,
-                })
-              }
-            />
-
-            <Divider my="xs" />
-
             <Text size="xs" fw={700} c="dimmed">
               {t("database.graph.layout")}
             </Text>
@@ -516,6 +666,16 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
                 onChange={(event) => setFocusMode(event.currentTarget.checked)}
               />
             </Group>
+            <Group justify="space-between">
+              <Text size="xs">{t("database.graph.groupByCollection")}</Text>
+              <Switch
+                size="xs"
+                checked={groupByCollection}
+                onChange={(event) =>
+                  setGroupByCollection(event.currentTarget.checked)
+                }
+              />
+            </Group>
             <Divider my="xs" />
 
             <Text size="xs" fw={700} c="dimmed">
@@ -527,8 +687,10 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
               size="xs"
               min={0}
               max={200}
-              value={physics.linkDistance}
-              onChange={(val) => setPhysics({ ...physics, linkDistance: val })}
+              value={physicsDraft.linkDistance}
+              onChange={(val) =>
+                setPhysicsDraft({ ...physicsDraft, linkDistance: val })
+              }
             />
 
             <Text size="xs">{t("database.graph.repulsion")}</Text>
@@ -536,9 +698,9 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
               size="xs"
               min={-500}
               max={0}
-              value={physics.chargeStrength}
+              value={physicsDraft.chargeStrength}
               onChange={(val) =>
-                setPhysics({ ...physics, chargeStrength: val })
+                setPhysicsDraft({ ...physicsDraft, chargeStrength: val })
               }
             />
           </Stack>
@@ -557,19 +719,40 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
             left: 10,
             zIndex: 100,
             backgroundColor: "var(--mantine-color-body)",
-            pointerEvents: "none", // Allow clicking through if needed, but usually legend is info only
           }}
         >
           <Stack gap={4}>
             <Text size="xs" fw={700} c="dimmed" mb={2}>
               {t("database.graph.legend.title")}
             </Text>
-            {legendItems.map((item) => (
-              <Group key={item.label} gap="xs">
-                <ColorSwatch color={item.color} size={10} />
-                <Text size="xs">{item.label}</Text>
-              </Group>
-            ))}
+            {legendItems.map((item) => {
+              const count = kindCounts.get(item.kind) ?? 0;
+              const hidden = hiddenKinds.has(item.kind);
+              return (
+                <UnstyledButton
+                  key={item.kind}
+                  onClick={() => toggleKind(item.kind)}
+                  aria-pressed={!hidden}
+                  title={t("database.graph.legend.toggleHint")}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "2px 4px",
+                    borderRadius: 4,
+                    opacity: hidden ? 0.35 : count === 0 ? 0.5 : 1,
+                  }}
+                >
+                  <ColorSwatch color={item.color} size={10} />
+                  <Text size="xs" td={hidden ? "line-through" : undefined}>
+                    {item.label}
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    {count}
+                  </Text>
+                </UnstyledButton>
+              );
+            })}
             <Divider my={4} />
             <Group gap="xs">
               <div
@@ -610,7 +793,8 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
           ref={graphRef}
           width={dimensions.width}
           height={dimensions.height}
-          graphData={graphData}
+          graphData={visibleGraphData}
+          cooldownTicks={120}
           dagMode={
             dagMode as
               | "td"
@@ -628,86 +812,112 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
             ctx: CanvasRenderingContext2D,
             globalScale: number,
           ) => {
-            // Node Sizing Application
-            const sizeMult = Math.sqrt(node.val || 1);
-
-            const label = node.name;
-            const fontSize = (12 * sizeMult) / globalScale; // Scale font with centrality
-            ctx.font = `${fontSize}px Sans-Serif`;
-            const textWidth = ctx.measureText(label).width;
-            const bckgDimensions = [textWidth + fontSize * 2, fontSize * 2]; // Increased padding
-
-            // Highlight if active
+            const degree = degreeById.get(node.id) ?? 0;
             const isActive = node.id === activeResourceId;
-
-            // Focus Mode Logic
-            let opacity = 1.0;
-            if (focusMode && activeResourceId) {
-              const neighbors = getNeighbors(activeResourceId, graphData.links);
-              if (!neighbors.has(node.id)) {
-                opacity = 0.1;
-              }
-            }
-
+            const isHovered = node.id === hoveredNodeId;
             const color = getNodeColor(node.kind || "document");
 
-            // Begin path is CRITICAL to prevent ghosting/trails
-            ctx.beginPath();
+            // Screen-stable size: the dot keeps 4-12 px at every zoom level.
+            const radius = nodeRadius(degree) / globalScale;
 
-            // Calculate position
-            const x = node.x - bckgDimensions[0] / 2;
-            const y = node.y - bckgDimensions[1] / 2;
-
-            // Draw Shape
-            if (ctx.roundRect) {
-              ctx.roundRect(
-                x,
-                y,
-                bckgDimensions[0],
-                bckgDimensions[1],
-                4 * sizeMult,
-              );
-            } else {
-              ctx.rect(x, y, bckgDimensions[0], bckgDimensions[1]);
+            let opacity = 1;
+            if (focusMode && activeResourceId && !focusNeighbors.has(node.id)) {
+              opacity = 0.12;
+            } else if (
+              isHovered &&
+              hoverNeighbors.size > 0 &&
+              !hoverNeighbors.has(node.id)
+            ) {
+              opacity = 0.18;
             }
 
-            // Fill with opacity
-            const accentColor = getAccentColor();
-            ctx.globalAlpha = (isActive ? 0.8 : 0.5) * opacity;
-            ctx.fillStyle = isActive ? accentColor : color; // Highlight background if active
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+            ctx.globalAlpha = opacity;
+            ctx.fillStyle = color;
             ctx.fill();
 
-            // Border with full opacity
-            ctx.globalAlpha = 1.0 * opacity;
-            ctx.strokeStyle = isActive ? accentColor : color;
-            ctx.lineWidth = (isActive ? 3 : 1.5) / globalScale; // Thicker border if active
+            ctx.strokeStyle =
+              isActive || isHovered
+                ? getAccentColor()
+                : "rgba(255,255,255,0.35)";
+            ctx.lineWidth = (isActive || isHovered ? 2 : 1) / globalScale;
             ctx.stroke();
 
-            // Draw Text
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillStyle = opacity < 0.5 ? "rgba(255,255,255,0.1)" : "white";
-            ctx.fillText(label, node.x, node.y);
+            if (isActive) {
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, radius + 3 / globalScale, 0, Math.PI * 2);
+              ctx.strokeStyle = getAccentColor();
+              ctx.lineWidth = 2 / globalScale;
+              ctx.stroke();
+            }
 
-            // Interaction area
-            node.__bckgDimensions = bckgDimensions;
+            // Labels only when they help: hovered, active, focus neighbours,
+            // or when the user zoomed in. Dense graphs stay clean when out.
+            const showLabel =
+              opacity > 0.3 &&
+              (isActive ||
+                isHovered ||
+                (focusMode && activeResourceId && focusNeighbors.has(node.id)) ||
+                globalScale >= 3 ||
+                (globalScale >= 1.5 &&
+                  degree > 0 &&
+                  degree >= averageDegree));
+
+            if (showLabel) {
+              const label = String(node.name ?? "");
+              const fontSize = (isActive || isHovered ? 13 : 11) / globalScale;
+              ctx.font = `600 ${fontSize}px Sans-Serif`;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+
+              const textWidth = ctx.measureText(label).width;
+              const boxWidth = textWidth + 10 / globalScale;
+              const boxHeight = fontSize + 4 / globalScale;
+              const boxY = node.y - radius - 4 / globalScale - boxHeight / 2;
+
+              ctx.globalAlpha = Math.min(opacity, 0.92);
+              ctx.fillStyle = isDark
+                ? "rgba(20,22,27,0.9)"
+                : "rgba(255,255,255,0.92)";
+              ctx.beginPath();
+              if (ctx.roundRect) {
+                ctx.roundRect(
+                  node.x - boxWidth / 2,
+                  boxY - boxHeight / 2,
+                  boxWidth,
+                  boxHeight,
+                  3 / globalScale,
+                );
+              } else {
+                ctx.rect(
+                  node.x - boxWidth / 2,
+                  boxY - boxHeight / 2,
+                  boxWidth,
+                  boxHeight,
+                );
+              }
+              ctx.fill();
+
+              ctx.fillStyle = isDark ? "#ffffff" : "#111418";
+              ctx.fillText(label, node.x, boxY);
+            }
+
+            ctx.globalAlpha = 1;
           }}
           nodePointerAreaPaint={(
             node: any,
             color: string,
             ctx: CanvasRenderingContext2D,
+            globalScale: number,
           ) => {
-            // Must match the shape drawn in nodeCanvasObject for correct hover detection
+            // Same circle as nodeCanvasObject, plus a few px for easy hovering
+            const degree = degreeById.get(node.id) ?? 0;
+            const radius = nodeRadius(degree) / globalScale;
             ctx.fillStyle = color;
-            const bckgDimensions = node.__bckgDimensions;
-            if (bckgDimensions) {
-              ctx.fillRect(
-                node.x - bckgDimensions[0] / 2,
-                node.y - bckgDimensions[1] / 2,
-                bckgDimensions[0],
-                bckgDimensions[1],
-              );
-            }
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, radius + 4 / globalScale, 0, Math.PI * 2);
+            ctx.fill();
           }}
           onNodeClick={handleNodeClick}
           onNodeRightClick={(node: any, event: any) => {
@@ -715,42 +925,33 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
             setContextMenu({ x: event.clientX, y: event.clientY, node });
           }}
           onNodeHover={(node: any) => {
-            if (node) {
-              if (containerRef.current)
-                containerRef.current.style.cursor = "pointer";
-            } else {
-              if (containerRef.current)
-                containerRef.current.style.cursor = "default";
+            setHoveredNodeId(node ? node.id : null);
+            if (containerRef.current) {
+              containerRef.current.style.cursor = node ? "pointer" : "default";
             }
           }}
           nodeLabel={(node: any) => {
-            const connections = (
-              graphData.links.filter((l) => {
-                const s =
-                  typeof l.source === "object"
-                    ? (l.source as any).id
-                    : l.source;
-                const t =
-                  typeof l.target === "object"
-                    ? (l.target as any).id
-                    : l.target;
-                return s === node.id || t === node.id;
-              }) || []
-            ).length;
-            return `Title: ${node.name}\nType: ${
-              node.kind || "file"
-            }\nCollection: ${node.collection}\nPath: ${
-              node.path
-            }\nConnections: ${connections}`;
+            return t("database.graph.nodeTooltip", {
+              name: node.name,
+              kind: node.kind || t("database.graph.legend.document"),
+              collection: node.collection || "—",
+              path: node.path || "—",
+              connections: degreeById.get(node.id) ?? 0,
+            });
           }}
           linkColor={(link: any) => {
-            if (focusMode && activeResourceId) {
-              const s =
-                typeof link.source === "object" ? link.source.id : link.source;
-              const t =
-                typeof link.target === "object" ? link.target.id : link.target;
+            const source =
+              typeof link.source === "object" ? link.source.id : link.source;
+            const target =
+              typeof link.target === "object" ? link.target.id : link.target;
 
-              if (s === activeResourceId || t === activeResourceId)
+            if (hoveredNodeId) {
+              if (source === hoveredNodeId || target === hoveredNodeId)
+                return theme.colors.gray[3];
+              return "rgba(128,128,128,0.06)";
+            }
+            if (focusMode && activeResourceId) {
+              if (source === activeResourceId || target === activeResourceId)
                 return theme.colors.gray[4];
               return "rgba(0,0,0,0.02)"; // Fade others
             }
@@ -790,7 +991,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
                 setContextMenu(null);
               }}
             >
-              Open File
+              {t("database.graph.openFile")}
             </Menu.Item>
             <Menu.Item
               leftSection={<IconTerminal size={14} />}
@@ -800,7 +1001,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
                 setContextMenu(null);
               }}
             >
-              Compile
+              {t("database.graph.compileAction")}
             </Menu.Item>
             <Menu.Item
               leftSection={<IconFolder size={14} />}
@@ -809,7 +1010,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
                 setContextMenu(null);
               }}
             >
-              Reveal in Folder
+              {t("database.graph.revealInFolder")}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>

@@ -269,16 +269,14 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
   ],
 };
 
-// Kind filter options for the UI
+// Kinds that the database table can show. They must match the extension
+// whitelist in DatabaseView and the kinds that the Rust backend emits.
 export const KIND_OPTIONS = [
   { value: "all", label: "Όλα" },
-  { value: "file", label: "Αρχεία" },
-  { value: "document", label: "Έγγραφα" },
-  { value: "figure", label: "Σχήματα" },
-  { value: "table", label: "Πίνακες" },
-  { value: "command", label: "Commands" },
-  { value: "preamble", label: "Preambles" },
-  { value: "class", label: "Classes" },
+  { value: "file", label: "LaTeX (.tex)" },
+  { value: "bibliography", label: "Βιβλιογραφία (.bib)" },
+  { value: "package", label: "Πακέτα (.sty)" },
+  { value: "class", label: "Κλάσεις (.cls)" },
   { value: "dtx", label: "DTX (Literate)" },
   { value: "ins", label: "INS (Installer)" },
 ];

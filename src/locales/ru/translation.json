@@ -589,6 +589,24 @@
     "search": "Поиск",
     "git": "Контроль Версий",
     "settings": "Настройки",
+    "navigation": "Навигация боковой панели",
+    "resize": "Изменить ширину боковой панели",
+    "loadingPanel": "Загрузка панели...",
+    "outlineLoading": "Загрузка структуры...",
+    "outlineError": "Не удалось загрузить структуру. Повторите попытку.",
+    "retry": "Повторить",
+    "symbolCategories": {
+      "operators": "Операторы",
+      "relations": "Отношения",
+      "arrows": "Стрелки",
+      "delimiters": "Разделители",
+      "greek": "Греческие буквы",
+      "cyrillic": "Кириллица",
+      "miscMath": "Другие математические символы",
+      "miscText": "Другие текстовые символы",
+      "fontAwesome": "Font Awesome",
+      "special": "Специальные символы"
+    },
     "openPackageDatabase": "Открыть БД Пакетов",
     "selectCategory": "Выберите категорию",
     "noStructure": "Структура не найдена.",
@@ -758,7 +776,12 @@
     "horizontalSpace": "Гор. пробел (\\hspace)",
     "verticalSpace": "Верт. пробел (\\vspace)",
     "link": "Ссылка (\\href)",
-    "unlink": "Удалить ссылку"
+    "unlink": "Удалить ссылку",
+    "toolbarLabel": "Панель форматирования",
+    "moreOptions": "Дополнительные параметры форматирования",
+    "structureOptions": "Параметры {{label}}",
+    "numbered": "Нумерованный",
+    "unnumbered": "Без нумерации"
   },
   "ai": {
     "settings": {

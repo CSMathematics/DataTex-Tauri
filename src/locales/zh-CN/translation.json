@@ -587,6 +587,24 @@
     "search": "搜索",
     "git": "源代码管理",
     "settings": "设置",
+    "navigation": "侧边栏导航",
+    "resize": "调整侧边栏宽度",
+    "loadingPanel": "正在加载面板...",
+    "outlineLoading": "正在加载大纲...",
+    "outlineError": "无法加载大纲，请重试。",
+    "retry": "重试",
+    "symbolCategories": {
+      "operators": "运算符",
+      "relations": "关系符号",
+      "arrows": "箭头",
+      "delimiters": "定界符",
+      "greek": "希腊字母",
+      "cyrillic": "西里尔字母",
+      "miscMath": "其他数学符号",
+      "miscText": "其他文本符号",
+      "fontAwesome": "Font Awesome",
+      "special": "特殊符号"
+    },
     "openPackageDatabase": "打开宏包数据库",
     "selectCategory": "选择一个类别",
     "noStructure": "未找到结构。",
@@ -756,7 +774,12 @@
     "horizontalSpace": "水平间距 (\\hspace)",
     "verticalSpace": "垂直间距 (\\vspace)",
     "link": "链接 (\\href)",
-    "unlink": "取消链接"
+    "unlink": "取消链接",
+    "toolbarLabel": "格式工具栏",
+    "moreOptions": "更多格式选项",
+    "structureOptions": "{{label}}选项",
+    "numbered": "带编号",
+    "unnumbered": "不带编号"
   },
   "ai": {
     "settings": {

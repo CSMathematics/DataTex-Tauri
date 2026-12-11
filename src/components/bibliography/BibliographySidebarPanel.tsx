@@ -159,10 +159,13 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
           ),
         );
         const failed = results.filter((result) => result.status === "rejected");
+        const reparsedCount = resourceIds.length - failed.length;
         setMessage(
-          failed.length
-            ? `Reparsed ${resourceIds.length - failed.length}/${resourceIds.length} sources.`
-            : `Reparsed ${resourceIds.length} sources.`,
+          resourceIds.length === 0
+            ? "This project has no bibliography sources to reparse."
+            : failed.length
+              ? `Reparsing is complete. The app reparsed ${reparsedCount} of ${resourceIds.length} sources.`
+              : `The app reparsed all ${resourceIds.length} sources.`,
         );
         requestRefresh();
         await loadPanelData();
@@ -195,9 +198,15 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
             },
           },
         );
+        const importedLabel =
+          result.entries_imported === 1 ? "entry" : "entries";
+        const skippedLabel =
+          result.skipped_invalid === 1 ? "entry" : "entries";
         setMessage(
-          `Imported ${result.entries_imported} entries${
-            result.skipped_invalid ? `, skipped ${result.skipped_invalid}` : ""
+          `The import added ${result.entries_imported} ${importedLabel}${
+            result.skipped_invalid
+              ? ` and skipped ${result.skipped_invalid} invalid ${skippedLabel}`
+              : ""
           }.`,
         );
         requestRefresh();
@@ -309,7 +318,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
             <FontAwesomeIcon icon={faFilter} />
             <Text size="xs" fw={700} tt="uppercase" c="dimmed">
               {t("sidebar.bibliographyPanel.smartViews", {
-                defaultValue: "Smart views",
+                defaultValue: "Quick filters",
               })}
             </Text>
           </Group>
@@ -343,7 +352,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
           {topTags.length === 0 ? (
             <Text size="xs" c="dimmed">
               {t("sidebar.bibliographyPanel.noTags", {
-                defaultValue: "No tags yet.",
+                defaultValue: "There are no tags yet.",
               })}
             </Text>
           ) : (
@@ -391,11 +400,12 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
               ? activeDocument.declarations.join(", ")
               : activeDocument.fileName
                 ? t("sidebar.bibliographyPanel.noDeclarations", {
-                    defaultValue: "No bibliography declarations detected.",
+                    defaultValue:
+                      "No bibliography declarations are present in this document.",
                   })
                 : t("sidebar.bibliographyPanel.openTexContext", {
                     defaultValue:
-                      "Open a LaTeX document to see citation context.",
+                      "Open a LaTeX document to view its citations.",
                   })}
           </Text>
         </Card>
@@ -415,7 +425,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
             {sources.length === 0 ? (
               <Text size="xs" c="dimmed">
                 {t("sidebar.bibliographyPanel.noSources", {
-                  defaultValue: "No parsed bibliography sources yet.",
+                  defaultValue: "No bibliography sources have been parsed.",
                 })}
               </Text>
             ) : (

@@ -647,9 +647,9 @@ pub async fn list_workspace_bibliography_entries(
     entry_type: Option<&str>,
     smart_view: Option<&str>,
     tag: Option<&str>,
-    limit: i64,
+    limit: Option<i64>,
 ) -> Result<Vec<BibliographyEntrySummary>, String> {
-    let limit = limit.clamp(1, 1000);
+    let limit = limit.map(|l| l.clamp(1, 100000));
     let query_text = query_text.trim().to_ascii_lowercase();
     let entry_type = entry_type
         .map(str::trim)
@@ -772,9 +772,11 @@ pub async fn list_workspace_bibliography_entries(
                 ELSE 2
             END,
             lower(COALESCE(e.year, e.date, '')) DESC,
-            lower(e.citation_key) ASC
-          LIMIT ?",
+            lower(e.citation_key) ASC",
     );
+    if limit.is_some() {
+        sql.push_str(" LIMIT ?");
+    }
 
     let mut query = sqlx::query(&sql);
     if let Some(source_id) = source_id {
@@ -800,10 +802,11 @@ pub async fn list_workspace_bibliography_entries(
             .bind(&like_query);
     }
 
+    query = query.bind(&query_text).bind(&prefix_query);
+    if let Some(limit) = limit {
+        query = query.bind(limit);
+    }
     let rows = query
-        .bind(&query_text)
-        .bind(&prefix_query)
-        .bind(limit)
         .fetch_all(pool)
         .await
         .map_err(|error| format!("Failed to list bibliography workspace entries: {error}"))?;
@@ -5124,7 +5127,7 @@ mod tests {
             .iter()
             .any(|tag| tag.name == "geometry" && tag.entry_count == 1));
         let tagged_entries =
-            list_workspace_bibliography_entries(&pool, None, "", None, None, Some("geometry"), 20)
+            list_workspace_bibliography_entries(&pool, None, "", None, None, Some("geometry"), Some(20))
                 .await
                 .expect("tag filter");
         assert_eq!(tagged_entries.len(), 1);
@@ -5473,9 +5476,9 @@ mod tests {
         assert_eq!(result.entries_imported, 3);
         assert_eq!(result.skipped_invalid, 0);
 
-        let entries = list_workspace_bibliography_entries(&pool, None, "", None, None, None, 20)
+        let entries = list_workspace_bibliography_entries(&pool, None, "", None, None, None, None)
             .await
-            .expect("list backfilled workspace entries");
+            .expect("list all backfilled workspace entries without a limit");
         let keys = entries
             .iter()
             .map(|entry| entry.citation_key.as_str())
@@ -5560,7 +5563,7 @@ mod tests {
         assert!(sources.iter().all(|source| source.entry_count == 1));
 
         let entries =
-            list_workspace_bibliography_entries(&pool, None, "Rita", None, None, None, 20)
+            list_workspace_bibliography_entries(&pool, None, "Rita", None, None, None, Some(20))
                 .await
                 .expect("search imported csl author");
         assert_eq!(entries.len(), 1);
@@ -5886,7 +5889,7 @@ More text \parencite[see][12]{other} and \nocite{*}.
             None,
             None,
             None,
-            20,
+            Some(20),
         )
         .await
         .expect("workspace source filter");
@@ -5901,7 +5904,7 @@ More text \parencite[see][12]{other} and \nocite{*}.
             .any(|entry| entry.citation_key == "scopedOnly"));
 
         let workspace_author_search =
-            list_workspace_bibliography_entries(&pool, None, "scoped", None, None, None, 20)
+            list_workspace_bibliography_entries(&pool, None, "scoped", None, None, None, Some(20))
                 .await
                 .expect("workspace search");
         assert!(workspace_author_search
@@ -5909,7 +5912,7 @@ More text \parencite[see][12]{other} and \nocite{*}.
             .any(|entry| entry.citation_key == "scopedOnly"));
 
         let workspace_books =
-            list_workspace_bibliography_entries(&pool, None, "", Some("book"), None, None, 20)
+            list_workspace_bibliography_entries(&pool, None, "", Some("book"), None, None, Some(20))
                 .await
                 .expect("workspace type filter");
         assert_eq!(workspace_books.len(), 1);
@@ -5922,7 +5925,7 @@ More text \parencite[see][12]{other} and \nocite{*}.
             None,
             Some("missing_metadata"),
             None,
-            20,
+            Some(20),
         )
         .await
         .expect("missing metadata smart view");
@@ -5937,7 +5940,7 @@ More text \parencite[see][12]{other} and \nocite{*}.
             None,
             Some("duplicate_candidates"),
             None,
-            20,
+            Some(20),
         )
         .await
         .expect("duplicate candidates smart view");

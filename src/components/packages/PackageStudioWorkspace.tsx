@@ -968,8 +968,8 @@ const SIUNITX_PRESETS: Array<{
 ];
 
 const TABLE_MODES = [
-  { value: "booktabs", label: "Booktabs · professional" },
-  { value: "tabularray", label: "Tabularray · modern" },
+  { value: "booktabs", label: "Booktabs" },
+  { value: "tabularray", label: "Tabularray" },
   { value: "standard", label: "Standard tabular" },
 ];
 
@@ -1140,7 +1140,7 @@ const FANCYHDR_PRESETS: Array<{
   {
     id: "book-standard",
     label: "Book standard",
-    description: "Two-sided chapter/section marks with outside page numbers.",
+    description: "Two-sided chapter and section marks with outer page numbers.",
     request: {
       ...DEFAULT_FANCYHDR_REQUEST,
       documentType: "twoside",
@@ -1157,7 +1157,8 @@ const FANCYHDR_PRESETS: Array<{
   {
     id: "thesis-style",
     label: "Thesis style",
-    description: "Formal two-sided layout with a subtle footer rule.",
+    description:
+      "Two-sided layout with chapter and section marks, centered date, and a 0.2 pt footer rule.",
     request: {
       ...DEFAULT_FANCYHDR_REQUEST,
       documentType: "twoside",
@@ -1174,7 +1175,7 @@ const FANCYHDR_PRESETS: Array<{
   {
     id: "article-simple",
     label: "Article simple",
-    description: "One-sided article header with centered page footer.",
+    description: "One-sided header with centered page number in the footer.",
     request: {
       ...DEFAULT_FANCYHDR_REQUEST,
       documentType: "oneside",
@@ -1191,7 +1192,7 @@ const FANCYHDR_PRESETS: Array<{
   {
     id: "report-format",
     label: "Report format",
-    description: "Title/date header with page number in the footer.",
+    description: "Title and date header with page number in the footer.",
     request: {
       ...DEFAULT_FANCYHDR_REQUEST,
       documentType: "oneside",
@@ -1361,9 +1362,9 @@ const NATIVE_BUILDER_IDS = new Set([
 ]);
 
 /**
- * Returns `true` once `ref`'s element has been near the viewport (or right away
- * on platforms without IntersectionObserver), so heavy lazy renderers such as
- * the KaTeX preview chunk only load when their panel is actually reachable.
+ * Returns `true` once `ref`'s element enters the viewport margin, or right away
+ * when IntersectionObserver is unavailable. That delays lazy renderers such as
+ * the KaTeX preview chunk until the panel is reachable.
  */
 function useNearViewportOnce(
   ref: React.RefObject<HTMLElement | null>,
@@ -1405,8 +1406,8 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 }
 
 /**
- * Runs `generator(request)` immediately on first mount (avoiding a 90 ms dead
- * wait + extra loading-state commit) and debounces subsequent updates by 90 ms.
+ * Runs `generator(request)` immediately on first mount to avoid a 90 ms wait
+ * and an extra loading-state commit, then debounces subsequent updates by 90 ms.
  */
 function useDebouncedGenerate<TRequest, TOutput>(
   generator: (request: TRequest) => Promise<TOutput>,
@@ -1474,8 +1475,8 @@ const ActiveBuilderSubscriptionContext =
   });
 
 /**
- * Triggers document import only when this builder is active AND the document
- * key (`path + content`) has changed since the last completed import.
+ * Triggers document import only when this builder is active and the document
+ * key, combining path and content, has changed since the last completed import.
  */
 function useActiveDocumentImport(
   builderId: string,
@@ -1552,8 +1553,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   onOpenHostSettings,
 }) => {
   const { t } = useTranslation();
-  // Content settles 400ms after the last keystroke before expensive backend
-  // chains (graphics sha256 → discover → prepare) run.
+  // Wait 400 ms after the last keystroke before running backend graphics
+  // hashing, discovery, and preparation.
   const debouncedFileContent = useDebouncedValue(activeFileContent, 400);
   const [stoicheiaWorkspaceSessionId] = useState(
     nextStoicheiaWorkspaceSessionId,
@@ -1717,8 +1718,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     }
   }, [activeBuilderId, builders, onSelectBuilder]);
 
-  // Last source string actually sent to the backend; skips redundant invokes
-  // when the effect re-runs without the content having changed.
+  // Last source string sent to the backend; skips redundant invokes when the
+  // effect re-runs with unchanged content.
   const lastAnalyzedSourceRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -1737,7 +1738,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
       return;
     }
 
-    // Debounce: analyze once the user stops typing instead of per keystroke.
+    // Wait until typing pauses before analyzing packages.
     const timer = window.setTimeout(() => {
       const analyze = async () => {
         lastAnalyzedSourceRef.current = source;
@@ -1771,8 +1772,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
       null,
     [activeBuilderId, builders],
   );
-  // Computed here so `CompactBuilderContext` (memo) keeps identity-stable props
-  // while the editor is typed in; it only needs the boolean, not the source.
+  // Computed here so memoized `CompactBuilderContext` keeps identity-stable
+  // props during typing; it needs only the boolean, not the source.
   const activeBuilderHasGeneratedBlock = useMemo(
     () => hasGeneratedBlock(activeBuilder?.id, activeFileContent),
     [activeBuilder?.id, activeFileContent],
@@ -1800,8 +1801,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     }
   }, [activeBuilder?.id]);
 
-  // Defer mounting off-screen builder panels until first visit so initial
-  // workspace open only mounts the active panel and avoids 9x DOM + IPC fan-out.
+  // Defer mounting off-screen builder panels until first visit so opening the
+  // workspace mounts only the active panel instead of all nine panels.
   const [visitedBuilders, setVisitedBuilders] = useState<Set<string>>(() =>
     activeBuilderId && NATIVE_BUILDER_IDS.has(activeBuilderId)
       ? new Set([activeBuilderId])
@@ -2900,7 +2901,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
             <FontAwesomeIcon icon={faBoxOpen} />
           </ThemeIcon>
           <Box style={{ minWidth: 0 }}>
-            <Title order={4} style={{ lineHeight: 1.2 }}>
+            <Title order={2} fz="h4" style={{ lineHeight: 1.2 }}>
               {t("packageStudio.title", {
                 defaultValue: "Package Studio",
               })}
@@ -2908,7 +2909,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
             <Text size="xs" c="dimmed" truncate>
               {t("packageStudio.subtitle", {
                 defaultValue:
-                  "Native LaTeX package builders, previews, and insertion workflows.",
+                  "Configure LaTeX packages, preview output, and insert snippets.",
               })}
             </Text>
           </Box>
@@ -3002,7 +3003,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                       </Text>
                       {graphicsSessionMode.kind === "tikzpicture" && (
                         <Text size="xs" c="dimmed" truncate>
-                          Only this environment will be applied.
+                          Applies changes only to this environment.
                         </Text>
                       )}
                       {graphicsSessionMode.kind === "newDrawing" && (
@@ -3211,9 +3212,9 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   <Box>
                     <Title order={3}>Choose a drawing</Title>
                     <Text size="sm" c="dimmed">
-                      Graphics Studio isolates one real{" "}
-                      <code>tikzpicture</code> so canvas tools cannot modify a
-                      different figure or surrounding LaTeX.
+                      Graphics Studio isolates one <code>tikzpicture</code> so
+                      canvas tools cannot modify another figure or surrounding
+                      LaTeX.
                     </Text>
                   </Box>
 
@@ -3241,8 +3242,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                           <Box>
                             <Text fw={600}>Create a new TikZ drawing</Text>
                             <Text size="xs" c="dimmed">
-                              Start on a clean live canvas, then review its
-                              insertion into {activeFilePath}.
+                              Draw on a blank canvas, then review the insertion
+                              into {activeFilePath}.
                             </Text>
                           </Box>
                           <Badge color="blue" variant="light">
@@ -3304,7 +3305,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                             />
                             <TextInput
                               label="Label"
-                              description="For example fig:triangle"
+                              description="For example, fig:triangle"
                               value={newDrawingFigureLabel}
                               onChange={(event) =>
                                 setNewDrawingFigureLabel(inputValue(event))
@@ -3367,7 +3368,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                           <Box>
                             <Text fw={600}>Create a new drawing</Text>
                             <Text size="xs" c="dimmed">
-                              Build it on a clean canvas and insert only the
+                              Draw on a blank canvas and insert only the
                               generated TikZ into this document.
                             </Text>
                           </Box>
@@ -3422,11 +3423,11 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                         <Group justify="space-between" gap="md">
                           <Box>
                             <Text size="sm" fw={600}>
-                              Advanced: whole document
+                              Whole-document mode
                             </Text>
                             <Text size="xs" c="dimmed">
-                              Allows preamble and multi-figure edits, but the
-                              review may replace the complete source.
+                              Allows preamble and multi-figure edits. Review may
+                              replace the entire file.
                             </Text>
                           </Box>
                           <Button
@@ -3442,11 +3443,11 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   ) : graphicsDiscovery ? (
                     <Paper withBorder p="lg" radius="md">
                       <Stack gap="sm">
-                        <Text fw={600}>No TikZ drawing was found</Text>
+                        <Text fw={600}>No TikZ drawing found</Text>
                         <Text size="sm" c="dimmed">
-                          Start with a clean canvas. Graphics Studio will insert
-                          one reviewed <code>tikzpicture</code> and any missing
-                          dependencies without replacing the complete file.
+                          Start with a blank canvas. Graphics Studio inserts one
+                          reviewed <code>tikzpicture</code> and any missing
+                          dependencies without replacing the whole file.
                         </Text>
                         <Group>
                           <Button
@@ -3470,12 +3471,11 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                     <Paper withBorder p="lg" radius="md">
                       <Stack gap="sm">
                         <Text fw={600}>
-                          Target discovery could not be completed
+                          Target discovery failed
                         </Text>
                         <Text size="sm" c="dimmed">
-                          You can repair malformed TikZ source in explicit
-                          whole-document mode. All changes still require the
-                          normal DataTeX review.
+                          You can repair malformed TikZ source in whole-document
+                          mode. Every change still goes through DataTeX review.
                         </Text>
                         <Button
                           size="xs"
@@ -3520,7 +3520,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                         ? "Exporting the exact compiled SVG through DataTeX…"
                         : graphicsHostSaveLoading
                           ? "Saving the reviewed document through DataTeX…"
-                          : "Preparing a revision-safe source review…"}
+                          : "Preparing source review…"}
                   </Text>
                 </Group>
               ) : (
@@ -3581,7 +3581,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
             minHeight: 0,
             height: "100%",
             maxHeight: "100%",
-            overflowY: "scroll",
+            overflowY: "auto",
             overflowX: "hidden",
             paddingRight: 8,
             paddingBottom: 24,
@@ -3781,7 +3781,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   <Alert variant="light" color="blue">
                     {t("packageStudio.nextStepNote", {
                       defaultValue:
-                        "Next step: attach the first native forms to these builders and reuse the generated Rust output for insertion.",
+                        "Next, attach native forms to these builders and reuse the generated Rust output for insertion.",
                     })}
                   </Alert>
                 )}
@@ -3947,7 +3947,7 @@ const BuilderActivationBar: React.FC<BuilderActivationBarProps> = React.memo(({
                   })
                 : t("packageStudio.activation.hint", {
                     defaultValue:
-                      "The switch adds or removes the package. Option and setup changes are applied together after review.",
+                      "The switch adds or removes the package. Review applies option and setup changes together.",
                   })}
             </Text>
           </Box>
@@ -4091,7 +4091,7 @@ function BuilderPresetPanelBase<TRequest extends object>({
     if (!payload) {
       setError(
         t("packageStudio.presets.invalidPayload", {
-          defaultValue: "This preset cannot be loaded.",
+          defaultValue: "Cannot load this preset.",
         }),
       );
       return;
@@ -4099,7 +4099,7 @@ function BuilderPresetPanelBase<TRequest extends object>({
     onLoadPreset(mergeBuilderPresetRequest(defaultRequest, payload));
     setStatus(
       t("packageStudio.presets.loaded", {
-        defaultValue: "Preset loaded into the builder.",
+        defaultValue: "Loaded preset into the builder.",
       }),
     );
     setError(null);
@@ -4256,7 +4256,12 @@ function BuilderPresetPanelBase<TRequest extends object>({
         </Group>
 
         {(error || status) && (
-          <Text size="xs" c={error ? "red" : "dimmed"} lineClamp={2}>
+          <Text
+            size="xs"
+            c={error ? "red" : "dimmed"}
+            lineClamp={2}
+            role={error ? "alert" : "status"}
+          >
             {error || status}
           </Text>
         )}
@@ -4408,7 +4413,7 @@ const GeometryBuilderPanelBase: React.FC<{
             <Text size="xs" c="dimmed" mt={4}>
               {t("packageStudio.geometry.description", {
                 defaultValue:
-                  "Configure margins and page layout. Output is generated by the Rust geometry builder.",
+                  "Configure margins and page layout. The Rust geometry builder generates the output.",
               })}
             </Text>
           </Box>
@@ -4600,7 +4605,7 @@ const GeometryBuilderPanelBase: React.FC<{
                         <Text size="xs">
                           {t("packageStudio.geometry.asymmetricHint", {
                             defaultValue:
-                              "Asymmetric is a geometry option, so it will be included in the reviewed package edit.",
+                              "Asymmetric is a geometry option, so the reviewed package edit includes it.",
                           })}
                         </Text>
                       </Alert>
@@ -4767,6 +4772,9 @@ const GeometryBuilderPanelBase: React.FC<{
                     autosize
                     minRows={4}
                     maxRows={8}
+                    aria-label={t("packageStudio.generatedCode", {
+                      defaultValue: "Generated code",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -5094,6 +5102,9 @@ const GraphicxBuilderPanelBase: React.FC<{
                         defaultValue: "File path",
                       })}
                       placeholder="figures/diagram.pdf"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={request.filePath}
                       onChange={updateText("filePath")}
                       style={{ flex: 1 }}
@@ -5267,6 +5278,9 @@ const GraphicxBuilderPanelBase: React.FC<{
                           defaultValue: "Label",
                         })}
                         placeholder="fig:my_image"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         value={request.label}
                         onChange={updateText("label")}
                       />
@@ -5297,6 +5311,9 @@ const GraphicxBuilderPanelBase: React.FC<{
                     autosize
                     minRows={8}
                     maxRows={16}
+                    aria-label={t("packageStudio.graphicx.generatedSnippet", {
+                      defaultValue: "Generated body snippet",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -5433,10 +5450,10 @@ const TableGridCell: React.FC<{
 });
 
 /**
- * A memo boundary per grid row. Cell edits rebuild only the edited row's array
- * inside `request`, so untouched rows keep their props and bail out instead of
- * re-creating one element per cell on every keystroke. Renders a fragment so
- * the cells stay direct children of the CSS grid.
+ * Provides a memo boundary per grid row. Cell edits rebuild only the edited
+ * row's array inside `request`, so untouched rows keep their props and skip
+ * re-creating cell elements on every keystroke. This component renders a
+ * fragment so the cells stay direct children of the CSS grid.
  */
 const TableGridRow: React.FC<{
   rowIndex: number;
@@ -5549,7 +5566,8 @@ const TableImportCard: React.FC<{
             Paste spreadsheet data
           </Text>
           <Text size="xs" c="dimmed">
-            CSV, semicolon CSV, or tab-separated cells from LibreOffice/Excel.
+            Comma-separated, semicolon-separated, or tab-separated cells from
+            LibreOffice or Excel.
           </Text>
         </div>
         <Badge size="xs" variant="light" color="cyan">
@@ -5574,9 +5592,13 @@ const TableImportCard: React.FC<{
         }}
       />
       <Group justify="space-between" gap="xs" wrap="wrap">
-        <Text size="xs" c="dimmed">
+        <Text
+          size="xs"
+          c="dimmed"
+          role={tableImportSummary ? "status" : undefined}
+        >
           {tableImportSummary ||
-            "Import replaces the grid and resets cell styling/spans."}
+            "Import replaces the grid and resets cell styling and spans."}
         </Text>
         <Button
           size="xs"
@@ -5619,6 +5641,36 @@ const TableBuilderPanelBase: React.FC<{
   const [tableColor, setTableColor] = useState("#fff3bf");
   const [tableImportText, setTableImportText] = useState("");
   const [tableImportSummary, setTableImportSummary] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const copyResetTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const handleCopySnippet = async () => {
+    if (!output?.code) return;
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+    }
+    try {
+      await navigator.clipboard.writeText(output.code);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+    copyResetTimerRef.current = window.setTimeout(() => {
+      setCopyState("idle");
+      copyResetTimerRef.current = null;
+    }, 2000);
+  };
 
   const { output, loading, error } = useDebouncedGenerate(
     generateTable,
@@ -6441,6 +6493,7 @@ const TableBuilderPanelBase: React.FC<{
                             }))
                           }
                           aria-label="Toggle bold for selected table cells"
+                          aria-pressed={activeCellStyle.bold}
                         >
                           <FontAwesomeIcon icon={faBold} />
                         </ActionIcon>
@@ -6455,6 +6508,7 @@ const TableBuilderPanelBase: React.FC<{
                             }))
                           }
                           aria-label="Toggle italic for selected table cells"
+                          aria-pressed={activeCellStyle.italic}
                         >
                           <FontAwesomeIcon icon={faItalic} />
                         </ActionIcon>
@@ -6648,6 +6702,9 @@ const TableBuilderPanelBase: React.FC<{
                       label={t("packageStudio.tables.label", {
                         defaultValue: "Label",
                       })}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={request.label}
                       onChange={(event) =>
                         setRequest((current) => ({
@@ -6682,6 +6739,9 @@ const TableBuilderPanelBase: React.FC<{
                     autosize
                     minRows={12}
                     maxRows={18}
+                    aria-label={t("packageStudio.tables.generatedSnippet", {
+                      defaultValue: "Generated table snippet",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -6705,15 +6765,37 @@ const TableBuilderPanelBase: React.FC<{
                       ))}
                     </Group>
                     <Group gap={6}>
+                      <Text
+                        component="span"
+                        size="xs"
+                        role="status"
+                        c={copyState === "failed" ? "red" : "teal"}
+                        style={{ minWidth: 1 }}
+                      >
+                        {copyState === "copied"
+                          ? t("common.copied", { defaultValue: "Copied" })
+                          : copyState === "failed"
+                            ? t("common.copyFailed", {
+                                defaultValue: "Copy failed",
+                              })
+                            : ""}
+                      </Text>
                       <Button
                         size="xs"
                         variant="default"
-                        leftSection={<FontAwesomeIcon icon={faCopy} />}
-                        disabled={!output?.code.trim()}
-                        onClick={() =>
-                          output?.code &&
-                          void navigator.clipboard.writeText(output.code)
+                        leftSection={
+                          <FontAwesomeIcon
+                            icon={
+                              copyState === "copied"
+                                ? faCheck
+                                : copyState === "failed"
+                                  ? faExclamationTriangle
+                                  : faCopy
+                            }
+                          />
                         }
+                        disabled={!output?.code.trim()}
+                        onClick={() => void handleCopySnippet()}
                       >
                         {t("common.copy", { defaultValue: "Copy" })}
                       </Button>
@@ -6934,8 +7016,7 @@ const MathBuilderPanelBase: React.FC<{
               {loading && <Loader size="xs" />}
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
-              Build, preview, import, and replace math snippets without leaving
-              the editor workflow.
+              Build, preview, import, and replace LaTeX math snippets.
             </Text>
           </Box>
           <Button
@@ -7020,8 +7101,8 @@ const MathBuilderPanelBase: React.FC<{
                         Builder controls
                       </Text>
                       <Text size="xs" c="dimmed">
-                        Choose a math surface, then edit only the fields that
-                        affect that snippet.
+                        Choose a builder mode, then edit only the fields that
+                        apply to that snippet.
                       </Text>
                     </Box>
                     <Badge size="xs" variant="dot" color="teal">
@@ -7452,8 +7533,8 @@ const MathBuilderPanelBase: React.FC<{
                       <Alert color="teal" variant="light">
                         <Text size="xs">
                           Equation references use amsmath for \eqref; tag forms
-                          and mathtools references use mathtools. Use the review
-                          switch above to keep the required package synchronized.
+                          and mathtools references use mathtools. Use the switch
+                          above to add or update the required package.
                         </Text>
                       </Alert>
                     </Stack>
@@ -7482,7 +7563,7 @@ const MathBuilderPanelBase: React.FC<{
                       />
                       <Alert color="blue" variant="light">
                         <Text size="xs">
-                          Delimited math preserves inline/display delimiters
+                          Delimited math preserves inline and display delimiters
                           such as \\( ... \\), \\[ ... \\], $ ... $, and $$
                           ... $$ when replacing imported snippets.
                         </Text>
@@ -7604,8 +7685,7 @@ const MathBuilderPanelBase: React.FC<{
                         Source & actions
                       </Text>
                       <Text size="xs" c="dimmed">
-                        Review the exact LaTeX that will be inserted or used as
-                        a replacement.
+                        Review the LaTeX to insert or use as a replacement.
                       </Text>
                     </Box>
                     <Badge size="xs" variant="light" color="teal">
@@ -7617,6 +7697,9 @@ const MathBuilderPanelBase: React.FC<{
                     autosize
                     minRows={6}
                     maxRows={14}
+                    aria-label={t("packageStudio.math.generatedSnippet", {
+                      defaultValue: "Generated math snippet",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -8198,7 +8281,7 @@ const SiunitxBuilderPanelBase: React.FC<{
             </Group>
             <Text size="xs" c="dimmed">
               {isSetup
-                ? "Setup snippets are synchronized through the package review switch."
+                ? "The package review switch applies setup snippets."
                 : "Body snippets can be inserted directly at the cursor."}
             </Text>
           </Group>
@@ -8246,8 +8329,8 @@ const SiunitxBuilderPanelBase: React.FC<{
                         Builder controls
                       </Text>
                       <Text size="xs" c="dimmed">
-                        Choose the siunitx output type, then tune only the
-                        number, unit, range, or setup fields that apply.
+                        Choose a snippet type, then edit the number, unit,
+                        range, or setup fields that apply.
                       </Text>
                     </Box>
                     <Badge size="xs" variant="dot" color="teal">
@@ -8403,6 +8486,7 @@ const SiunitxBuilderPanelBase: React.FC<{
                       </Text>
                       <NativeSelect
                         size="xs"
+                        aria-label="Unit preset"
                         data={[
                           { value: "", label: "Preset" },
                           ...SIUNITX_PRESETS.map(({ value, label }) => ({
@@ -8432,6 +8516,9 @@ const SiunitxBuilderPanelBase: React.FC<{
                         <Select
                           size="xs"
                           label={index === 0 ? "Prefix" : undefined}
+                          aria-label={
+                            index > 0 ? `Unit ${index + 1} prefix` : undefined
+                          }
                           data={SIUNITX_PREFIXES}
                           value={unit.prefix}
                           searchable
@@ -8443,6 +8530,9 @@ const SiunitxBuilderPanelBase: React.FC<{
                         <Select
                           size="xs"
                           label={index === 0 ? "Unit" : undefined}
+                          aria-label={
+                            index > 0 ? `Unit ${index + 1} unit` : undefined
+                          }
                           data={SIUNITX_UNITS}
                           value={unit.unit}
                           searchable
@@ -8454,6 +8544,9 @@ const SiunitxBuilderPanelBase: React.FC<{
                         <NativeSelect
                           size="xs"
                           label={index === 0 ? "Power" : undefined}
+                          aria-label={
+                            index > 0 ? `Unit ${index + 1} power` : undefined
+                          }
                           data={SIUNITX_POWERS}
                           value={unit.power}
                           onChange={(event) =>
@@ -8511,6 +8604,7 @@ const SiunitxBuilderPanelBase: React.FC<{
                     autosize
                     minRows={isSetup ? 7 : 3}
                     maxRows={12}
+                    aria-label="Generated siunitx code"
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -8702,10 +8796,10 @@ const toSuperscript = (value: string) =>
     .replace(/9/g, "⁹");
 
 /**
- * A memo boundary per preview row. Cell edits rebuild only the edited row's
- * arrays, so untouched preview rows bail out instead of re-creating every
- * cell's elements on each keystroke. Renders a fragment so the cells stay
- * direct children of the CSS grid.
+ * Provides a memo boundary per preview row. Cell edits rebuild only the edited
+ * row's arrays, so untouched preview rows skip re-creating cell elements on
+ * each keystroke. This component renders a fragment so the cells stay direct
+ * children of the CSS grid.
  */
 const TablePreviewRow: React.FC<{
   rowIndex: number;
@@ -9119,7 +9213,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
                     })}
                     description={t("packageStudio.codeHighlighting.engineHint", {
                       defaultValue:
-                        "Use listings for pure LaTeX, or minted for richer output with shell-escape.",
+                        "Use listings for pure LaTeX, or minted for Pygments highlighting with shell-escape.",
                     })}
                     data={[
                       { value: "listings", label: "Listings" },
@@ -9150,7 +9244,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
                       })}
                       description={t("packageStudio.codeHighlighting.languageHint", {
                         defaultValue:
-                          "Used for generated lstlisting/minted body snippets.",
+                          "Used for generated lstlisting and minted body snippets.",
                       })}
                       data={codeLanguageOptions(request.engine)}
                       value={ensureSupportedCodeLanguage(
@@ -9285,7 +9379,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
                     >
                       {t("packageStudio.codeHighlighting.mintedRequirement", {
                         defaultValue:
-                          "Minted usually requires -shell-escape and Python/Pygments in the build environment.",
+                          "Minted requires -shell-escape and Python with Pygments in the build environment.",
                       })}
                     </Alert>
                     <Select
@@ -9325,7 +9419,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
                         <Text size="xs" c="dimmed">
                           {t("packageStudio.codeHighlighting.snippetHint", {
                             defaultValue:
-                              "Generate a cursor-ready code environment using the selected engine and language.",
+                              "Generate a code environment for the selected engine and language.",
                           })}
                         </Text>
                       </Box>
@@ -9380,11 +9474,11 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
                         {request.engine === "minted"
                           ? t("packageStudio.codeHighlighting.mintedSnippetNote", {
                               defaultValue:
-                                "Remember to apply the minted setup before compiling.",
+                                "Apply the minted setup before compiling.",
                             })
                           : t("packageStudio.codeHighlighting.listingsSnippetNote", {
                               defaultValue:
-                                "Remember to apply the listings setup before compiling.",
+                                "Apply the listings setup before compiling.",
                             })}
                       </Text>
                       <Button
@@ -9431,6 +9525,9 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
                     autosize
                     minRows={6}
                     maxRows={12}
+                    aria-label={t("packageStudio.generatedCode", {
+                      defaultValue: "Generated code",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -9855,15 +9952,21 @@ const OptionControlLabel: React.FC<{
       >
         <ActionIcon
           component="span"
-          size={16}
+          role="button"
+          size={24}
           radius="xl"
           variant="subtle"
           color="gray"
-          aria-label={`${descriptor.label}: ${descriptor.description}`}
+          aria-label={`More about ${descriptor.label}`}
           tabIndex={0}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === " ") {
+              event.preventDefault();
+            }
           }}
           style={{ cursor: "help", flexShrink: 0 }}
         >
@@ -10415,7 +10518,7 @@ const EnumitemBuilderPanelBase: React.FC<{
                       <Text size="xs" c="dimmed">
                         {t("packageStudio.enumitem.globalHint", {
                           defaultValue:
-                            "These settings apply to standard itemize/enumerate lists.",
+                            "These settings apply to standard itemize and enumerate lists.",
                         })}
                       </Text>
                     </Box>
@@ -10518,6 +10621,9 @@ const EnumitemBuilderPanelBase: React.FC<{
                         defaultValue: "List name",
                       })}
                       placeholder="questions"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={draft.name}
                       onChange={(event) => {
                         const value = inputValue(event).replace(
@@ -10676,6 +10782,8 @@ const EnumitemBuilderPanelBase: React.FC<{
                         <ActionIcon
                           size="sm"
                           variant={draft.bold ? "filled" : "default"}
+                          aria-label="Bold label"
+                          aria-pressed={draft.bold}
                           onClick={() =>
                             setDraft((current) => ({
                               ...current,
@@ -10690,6 +10798,8 @@ const EnumitemBuilderPanelBase: React.FC<{
                         <ActionIcon
                           size="sm"
                           variant={draft.italic ? "filled" : "default"}
+                          aria-label="Italic label"
+                          aria-pressed={draft.italic}
                           onClick={() =>
                             setDraft((current) => ({
                               ...current,
@@ -10787,6 +10897,15 @@ const EnumitemBuilderPanelBase: React.FC<{
                     readOnly
                     autosize
                     minRows={4}
+                    aria-label={
+                      editingListName
+                        ? t("packageStudio.enumitem.editPreview", {
+                            defaultValue: "Edited list preview",
+                          })
+                        : t("packageStudio.enumitem.preview", {
+                            defaultValue: "New list preview",
+                          })
+                    }
                     value={buildEnumitemDraftPreview(draft)}
                     styles={{
                       input: {
@@ -10905,6 +11024,9 @@ const EnumitemBuilderPanelBase: React.FC<{
                     autosize
                     minRows={8}
                     maxRows={16}
+                    aria-label={t("packageStudio.generatedCode", {
+                      defaultValue: "Generated code",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -11217,7 +11339,7 @@ const FancyhdrBuilderPanelBase: React.FC<{
                   <Switch
                     mt={24}
                     label={t("packageStudio.fancyhdr.clearFields", {
-                      defaultValue: "Clear header/footer fields",
+                      defaultValue: "Clear header and footer fields",
                     })}
                     checked={request.clearFields}
                     onChange={(event) => {
@@ -11249,7 +11371,7 @@ const FancyhdrBuilderPanelBase: React.FC<{
                       <Text size="xs" c="dimmed">
                         {t("packageStudio.fancyhdr.customOptionsHint", {
                           defaultValue:
-                            "Add rare fancyhdr options without leaving the visual builder.",
+                            "Add extra fancyhdr package options.",
                         })}
                       </Text>
                     </Box>
@@ -11442,6 +11564,9 @@ const FancyhdrBuilderPanelBase: React.FC<{
                       autosize
                       minRows={16}
                       maxRows={22}
+                      aria-label={t("packageStudio.generatedCode", {
+                        defaultValue: "Generated code",
+                      })}
                       value={output?.code || ""}
                       styles={{
                         input: {
@@ -12092,6 +12217,9 @@ const XcolorBuilderPanelBase: React.FC<{
                         defaultValue: "Color name",
                       })}
                       placeholder="brandBlue"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={newColor.name}
                       error={colorFormError || undefined}
                       onChange={(event) => {
@@ -12211,6 +12339,15 @@ const XcolorBuilderPanelBase: React.FC<{
                               size="sm"
                               variant="subtle"
                               color="gray"
+                              aria-label={
+                                color.name
+                                  ? `${t("packageStudio.xcolor.duplicateColor", {
+                                      defaultValue: "Duplicate color",
+                                    })}: ${color.name}`
+                                  : t("packageStudio.xcolor.duplicateColor", {
+                                      defaultValue: "Duplicate color",
+                                    })
+                              }
                               onClick={() => duplicateColor(index)}
                             >
                               <FontAwesomeIcon icon={faCopy} />
@@ -12225,6 +12362,15 @@ const XcolorBuilderPanelBase: React.FC<{
                               size="sm"
                               variant="subtle"
                               color="red"
+                              aria-label={
+                                color.name
+                                  ? `${t("packageStudio.xcolor.removeColor", {
+                                      defaultValue: "Remove color",
+                                    })}: ${color.name}`
+                                  : t("packageStudio.xcolor.removeColor", {
+                                      defaultValue: "Remove color",
+                                    })
+                              }
                               onClick={() => removeColor(index)}
                             >
                               <FontAwesomeIcon icon={faTrash} />
@@ -12318,7 +12464,7 @@ const XcolorBuilderPanelBase: React.FC<{
                         <FontAwesomeIcon icon={faFlask} />
                         <Text size="sm" fw={600}>
                           {t("packageStudio.xcolor.mixTitle", {
-                            defaultValue: "Mix / alias colors",
+                            defaultValue: "Mix and alias colors",
                           })}
                         </Text>
                       </Group>
@@ -12340,6 +12486,9 @@ const XcolorBuilderPanelBase: React.FC<{
                         defaultValue: "Mix name",
                       })}
                       placeholder="softBlue"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={newAlias.name}
                       error={aliasFormError || undefined}
                       onChange={(event) => {
@@ -12538,7 +12687,7 @@ const XcolorBuilderPanelBase: React.FC<{
                     <Alert color="blue" variant="light" py="xs">
                       {t("packageStudio.xcolor.rowColorHint", {
                         defaultValue:
-                          "The table option has been enabled automatically. Review the package changes before compiling.",
+                          "Package Studio enabled the table option. Review the package changes before compiling.",
                       })}
                     </Alert>
                   )}
@@ -12655,6 +12804,9 @@ const XcolorBuilderPanelBase: React.FC<{
                     autosize
                     minRows={6}
                     maxRows={12}
+                    aria-label={t("packageStudio.generatedCode", {
+                      defaultValue: "Generated code",
+                    })}
                     value={output?.code || ""}
                     styles={{
                       input: {
@@ -13159,7 +13311,7 @@ const PackageEditReviewPanel: React.FC<{
               <Text size="xs" c="dimmed">
                 +{remainingEdits}{" "}
                 {t("packageStudio.editReview.moreEdits", {
-                  defaultValue: "more edits are included in this plan.",
+                  defaultValue: "more edits in this plan.",
                 })}
               </Text>
             )}
@@ -13176,7 +13328,7 @@ const MANAGED_BLOCK_ID_BY_BUILDER: Record<string, string> = {
   fancyhdr: "fancyhdr-setup",
 };
 
-/** True when the source already contains this builder's generated block. */
+/** Returns `true` when the source already contains this builder's generated block. */
 const hasGeneratedBlock = (
   builderId: string | undefined,
   source: string | undefined,
@@ -13806,10 +13958,10 @@ const PackageBuilderHero: React.FC<{ builder: BuilderDescriptor }> = React.memo(
   );
 });
 
-// Memoized panel wrappers. Panels only consume `activeFileContent` inside
-// isActive-gated import effects (and a `disabled` flag), never per-keystroke
-// in render, so feeding them the debounced file content lets React.memo skip
-// the re-render of all mounted panels during a keystroke burst.
+// These wrappers memoize the builder panels. Each panel reads
+// `activeFileContent` only inside `isActive`-gated import effects and a
+// `disabled` flag rather than during render, so passing debounced content lets
+// `React.memo` skip re-rendering mounted panels during typing bursts.
 const GeometryBuilderPanel = React.memo(GeometryBuilderPanelBase);
 const GraphicxBuilderPanel = React.memo(GraphicxBuilderPanelBase);
 const TableBuilderPanel = React.memo(TableBuilderPanelBase);

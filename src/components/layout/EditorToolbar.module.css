@@ -1,0 +1,40 @@
+.group :global(.mantine-ActionIcon-root),
+.moreAction {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  border-radius: 2px;
+  transition: background-color 120ms ease;
+}
+
+.group {
+  flex-shrink: 0;
+  gap: 4px !important;
+  padding: 4px !important;
+}
+
+.group :global(.mantine-ActionIcon-root:not(:disabled)),
+.moreAction:not(:disabled) {
+  color: var(--mantine-color-text) !important;
+}
+
+.group :global(.mantine-ActionIcon-root:not(:disabled):hover),
+.moreAction:not(:disabled):hover {
+  background-color: var(--mantine-color-default-hover);
+}
+
+.group :global(.mantine-ActionIcon-root:focus-visible),
+.moreAction:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group :global(.mantine-ActionIcon-root),
+  .moreAction {
+    transition: none;
+  }
+}

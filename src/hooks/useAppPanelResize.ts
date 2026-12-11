@@ -24,6 +24,12 @@ interface HorizontalBounds {
   multiplier: 1 | -1;
 }
 
+interface SidebarBounds extends HorizontalBounds {
+  layout: HTMLElement | null;
+  panel: HTMLElement | null;
+  currentSize: number;
+}
+
 interface RightPanelBounds extends HorizontalBounds {
   panel: HTMLElement | null;
   currentSize: number;
@@ -58,9 +64,9 @@ const setPanelSize = (property: string, value: number) => {
 
 /**
  * Drives the four top-level panel splitters without rendering App during a
- * drag. Heavy right and bottom panels are updated directly because writing an
- * inherited root custom property every frame invalidates styles throughout
- * the application.
+ * drag. Every splitter updates only its outer panel width/height and freezes
+ * heavy inner subtrees during the drag, avoiding root custom-property writes
+ * and per-frame relayout across Monaco, tables, trees, and PDF canvases.
  */
 export function useAppPanelResize({
   initialSidebarWidth = 300,
@@ -68,12 +74,15 @@ export function useAppPanelResize({
   initialDatabasePanelWidth = 400,
   initialDatabasePanelHeight = 300,
 }: UseAppPanelResizeOptions = {}): UseAppPanelResizeReturn {
-  const sidebarBoundsRef = useRef<HorizontalBounds>({
+  const sidebarBoundsRef = useRef<SidebarBounds>({
     startPointer: 0,
     startSize: initialSidebarWidth,
     min: 150,
     max: 600,
     multiplier: 1,
+    layout: null,
+    panel: null,
+    currentSize: initialSidebarWidth,
   });
   const rightPanelBoundsRef = useRef<RightPanelBounds>({
     startPointer: 0,
@@ -121,12 +130,13 @@ export function useAppPanelResize({
     cursor: "col-resize",
     onStart: (event) => {
       const handle = event.currentTarget;
-      const content = handle.previousElementSibling as HTMLElement | null;
+      const panel = handle.previousElementSibling as HTMLElement | null;
       const sidebar = handle.parentElement;
+      const layout = sidebar?.parentElement as HTMLElement | null;
       const center = sidebar?.nextElementSibling as HTMLElement | null;
-      if (!sidebar || !content) return false;
+      if (!sidebar || !panel || !layout) return false;
 
-      const startSize = content.getBoundingClientRect().width;
+      const startSize = panel.getBoundingClientRect().width;
       const centerWidth = center?.getBoundingClientRect().width ?? 300;
       sidebarBoundsRef.current = {
         startPointer: event.clientX,
@@ -137,20 +147,52 @@ export function useAppPanelResize({
           Math.min(600, Math.max(150, startSize + centerWidth - 250)),
         ),
         multiplier: 1,
+        layout,
+        panel,
+        currentSize: startSize,
       };
+
+      // Freeze heavy sidebar (DatabaseSidebar, GitPanel, ScrollArea) and
+      // center (DatabaseView, Monaco Editor) subtrees during drag.
+      layout.style.setProperty(
+        "--sidebar-content-frozen-width",
+        `${startSize}px`,
+      );
+      layout.style.setProperty(
+        "--app-center-frozen-width",
+        `${centerWidth}px`,
+      );
+      layout.setAttribute("data-sidebar-resizing", "");
       return true;
     },
     onMove: ({ clientX }) => {
       const bounds = sidebarBoundsRef.current;
-      setPanelSize(
-        "--sidebar-width",
-        clamp(
-          bounds.startSize +
-            (clientX - bounds.startPointer) * bounds.multiplier,
-          bounds.min,
-          bounds.max,
-        ),
+      const nextSize = clamp(
+        bounds.startSize +
+          (clientX - bounds.startPointer) * bounds.multiplier,
+        bounds.min,
+        bounds.max,
       );
+      bounds.currentSize = nextSize;
+      bounds.panel?.style.setProperty("width", `${nextSize}px`);
+    },
+    onEnd: () => {
+      const bounds = sidebarBoundsRef.current;
+      const { layout, panel } = bounds;
+
+      // Persist once after the drag so :root style invalidation happens once
+      // instead of on every pointer-move frame.
+      setPanelSize("--sidebar-width", bounds.currentSize);
+      panel?.style.removeProperty("width");
+
+      if (layout) {
+        layout.removeAttribute("data-sidebar-resizing");
+        layout.style.removeProperty("--sidebar-content-frozen-width");
+        layout.style.removeProperty("--app-center-frozen-width");
+      }
+
+      bounds.layout = null;
+      bounds.panel = null;
     },
   });
 

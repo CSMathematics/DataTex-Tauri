@@ -1,0 +1,81 @@
+/* StartPage Styles - Hover, Focus, and Transition States */
+
+.actionCard {
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.actionCard:hover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  transform: translateY(-2px);
+  border-color: var(--app-accent-color);
+}
+
+.actionCard:focus-visible {
+  outline: 2px solid var(--app-accent-color);
+  outline-offset: 2px;
+  border-color: var(--app-accent-color);
+}
+
+.quickLink {
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.quickLink:hover {
+  color: var(--app-accent-color);
+  transform: translateX(4px);
+}
+
+.quickLink:focus-visible {
+  outline: 2px solid var(--app-accent-color);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.recentProjectItem {
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.recentProjectItem:hover {
+  background-color: var(--mantine-color-gray-1);
+  transform: translateX(2px);
+}
+
+.recentProjectItem:focus-visible {
+  outline: 2px solid var(--app-accent-color);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.templateCard {
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.templateCard:hover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  transform: translateY(-2px);
+  border-color: var(--app-accent-color);
+}
+
+.templateCard:focus-visible {
+  outline: 2px solid var(--app-accent-color);
+  outline-offset: 2px;
+  border-color: var(--app-accent-color);
+}
+
+.sectionTitle {
+  color: var(--app-text-secondary);
+}
+
+.logoContainer {
+  transition: opacity 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actionCard,
+  .quickLink,
+  .recentProjectItem,
+  .templateCard,
+  .logoContainer {
+    transition-duration: 0.01ms !important;
+  }
+}

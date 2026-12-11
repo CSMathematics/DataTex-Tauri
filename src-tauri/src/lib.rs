@@ -209,7 +209,7 @@ async fn list_bibliography_workspace_entries_cmd(
         entry_type.as_deref(),
         smart_view.as_deref(),
         tag.as_deref(),
-        limit.unwrap_or(500),
+        limit,
     )
     .await
 }

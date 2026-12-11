@@ -103,7 +103,7 @@ pub fn search_in_files(
                 .into_iter()
                 .filter(|_| {
                     remaining
-                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                             value.checked_sub(1)
                         })
                         .is_ok()
