@@ -17,7 +17,7 @@ import {
   CSSVariablesResolver,
   Modal,
 } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
+import { Notifications, notifications } from "@mantine/notifications";
 import { invoke } from "@tauri-apps/api/core";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { debounce, throttle } from "lodash";
@@ -1251,7 +1251,17 @@ export default function App() {
     activeTab,
     isTexFile,
     onSave: handleSave,
-    setCompileError: (msg) => console.error("Compile Error:", msg),
+    setCompileError: (msg) => {
+      console.error("Compile Error:", msg);
+      if (msg) {
+        notifications.show({
+          title: "Compile Error",
+          message: String(msg),
+          color: "red",
+          autoClose: 10000,
+        });
+      }
+    },
   });
 
   // --- PDF Hook ---
@@ -2901,6 +2911,7 @@ export default function App() {
       forceColorScheme={activeTheme.type}
       cssVariablesResolver={resolver}
     >
+      <Notifications position="top-right" />
       <DndContext onDragEnd={handleDragEnd} sensors={sensors}>
         <AppShell header={{ height: 35 }} footer={{ height: 24 }} padding={0}>
           {/* HEADER */}

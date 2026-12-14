@@ -155,11 +155,9 @@ function PdfPreview({ item }: { item: InsertBasketItem }) {
     setBuilding(true);
     setError(null);
     try {
-      const source = await readTextFile(item.path);
-      const preamble = /\\documentclass/.test(source)
-        ? undefined
-        : await invoke<string>("fragment_preamble_cmd");
-      await compileResource(item.id, preamble);
+      // The backend resolves the resource preamble and falls back to the
+      // automatic fragment preamble with the resource's build engine.
+      await compileResource(item.id);
       setRefresh((key) => key + 1);
     } catch (err) {
       setError(formatCompileError(err));

@@ -17,6 +17,7 @@ mod history;
 mod lsp;
 mod package_studio;
 mod pdf_renderer;
+mod preambles;
 pub mod perf_native;
 mod search;
 mod texlab_downloader;
@@ -52,6 +53,7 @@ struct AppState {
     lsp_manager: Arc<Mutex<Option<TexlabManager>>>,
     compilation_manager: compiler::CompilationManager,
     bibliography_watcher: Arc<Mutex<watcher::BibliographyWatcher>>,
+    compiled_pdf_watcher: watcher::CompiledPdfWatcher,
 }
 
 // 2. Open Project Command
@@ -463,6 +465,23 @@ async fn unwatch_bibliography_resources_cmd(state: State<'_, AppState>) -> Resul
     Ok(())
 }
 
+/// Watches the PDF compiled from `source_path` and emits `compiled-pdf-changed`
+/// (payload: `{ sourcePath, pdfPath }`) as soon as it is rewritten.
+#[tauri::command]
+async fn watch_compiled_pdf_cmd(
+    source_path: String,
+    app_handle: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    state.compiled_pdf_watcher.watch(source_path, app_handle)
+}
+
+#[tauri::command]
+async fn unwatch_compiled_pdf_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    state.compiled_pdf_watcher.unwatch();
+    Ok(())
+}
+
 async fn backfill_and_watch_bibliography(
     pool: sqlx::SqlitePool,
     app_handle: tauri::AppHandle,
@@ -603,6 +622,9 @@ async fn resolve_citation_keys_cmd(
 async fn compile_resource_cmd(
     id: String,
     preamble_override: Option<String>,
+    engine: Option<String>,
+    default_preamble: Option<String>,
+    shell_escape: Option<bool>,
     compilation_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -615,16 +637,59 @@ async fn compile_resource_cmd(
             .get_resource_by_id(&id)
             .await?
             .ok_or("Resource not found")?;
-        let metadata = resource.metadata.as_ref().ok_or("No metadata found")?;
-        let preamble_id = metadata
-            .get("preamble")
-            .and_then(|value| value.as_str())
+        // A fragment may have no metadata row at all; it still compiles with
+        // the automatic preamble.
+        let metadata = resource
+            .metadata
+            .clone()
+            .unwrap_or(serde_json::Value::Null);
+        let mut preamble_id = ["preamble", "preambleId"]
+            .iter()
+            .find_map(|key| metadata.get(*key).and_then(|value| value.as_str()))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .map(str::to_owned);
-        let build_command = metadata
-            .get("buildCommand")
-            .and_then(|value| value.as_str())
-            .unwrap_or("pdflatex")
-            .to_owned();
+
+        // Older rows keep the typed preamble only in the extension table.
+        if preamble_id.is_none() {
+            let table = match resource.kind.as_str() {
+                "file" => Some("resource_files"),
+                "document" => Some("resource_documents"),
+                _ => None,
+            };
+            if let Some(table) = table {
+                let query = format!("SELECT preamble_id FROM {} WHERE resource_id = ?", table);
+                preamble_id = sqlx::query_scalar::<_, Option<String>>(&query)
+                    .bind(&id)
+                    .fetch_optional(&db.pool)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .flatten()
+                    .filter(|value| !value.trim().is_empty());
+            }
+        }
+
+        // The Settings default applies only to files without their own
+        // preamble; "auto" means the probe-based fragment preamble.
+        if preamble_id.is_none() && resource.kind == "file" {
+            preamble_id = default_preamble
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty() && value != "auto");
+        }
+        // Toolbar engine wins; otherwise the resource's build command, and
+        // pdflatex when that field is empty. An empty engine was rejected by
+        // the compiler and the fragment never built.
+        let build_command = engine
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                metadata
+                    .get("buildCommand")
+                    .and_then(|value| value.as_str())
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or_else(|| "pdflatex".to_string());
         let use_bibliography = metadata
             .get("useBibliography")
             .or_else(|| metadata.get("use_bibliography"))
@@ -668,29 +733,40 @@ async fn compile_resource_cmd(
             .to_string();
         let output_dir = parent_dir.to_string_lossy().to_string();
 
-        if preamble_override.is_some() || preamble_id.is_some() {
-            let preamble_content = if let Some(content) = preamble_override {
-                content
-            } else if let Some(preamble_id) = preamble_id {
-                if preamble_id == "builtin:beamer" {
-                    "\\documentclass{beamer}\n\\usepackage[utf8]{inputenc}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n".to_string()
-                } else if preamble_id.starts_with("builtin:") {
-                    "\\documentclass{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage{amsmath}\n".to_string()
-                } else {
-                    let path = preamble_path.ok_or("Preamble resource has no path")?;
-                    fs::read_to_string(path)
-                        .map_err(|error| format!("Failed to read preamble file: {}", error))?
-                }
-            } else {
-                return Err("No preamble source".to_string());
-            };
+        let body_content = fs::read_to_string(&original_path)
+            .map_err(|error| format!("Failed to read resource file: {}", error))?;
+        let body_has_document = body_content.contains("\\begin{document}");
+        let body_has_class = body_content.contains("\\documentclass");
 
-            let body_content = fs::read_to_string(&original_path)
-                .map_err(|error| format!("Failed to read resource file: {}", error))?;
+        // Precedence: explicit override, `preamble` / `preambleId` metadata,
+        // the typed extension table, then the automatic fragment preamble.
+        // A body that already declares a class is a full document; adding a
+        // preamble would duplicate `\documentclass`.
+        let preamble_content = if body_has_class {
+            None
+        } else if let Some(content) = preamble_override {
+            Some(content)
+        } else if let Some(preamble_id) = preamble_id {
+            if let Some(template) = preambles::get(&preamble_id) {
+                Some(preambles::with_engine(template, &build_command))
+            } else {
+                let path = preamble_path.ok_or("Preamble resource has no path")?;
+                Some(
+                    fs::read_to_string(path)
+                        .map_err(|error| format!("Failed to read preamble file: {}", error))?,
+                )
+            }
+        } else if can_auto_wrap(&resource.kind, &resource.path) {
+            Some(preambles::auto_fragment_preamble(&build_command))
+        } else {
+            None
+        };
+
+        if let Some(preamble_content) = preamble_content {
             // A fragment may already carry its own document environment (for
             // example a snippet that starts with packages and then
             // \begin{document}). Do not add a second environment around it.
-            let full_document = if body_content.contains("\\begin{document}") {
+            let full_document = if body_has_document {
                 format!("{}\n{}", preamble_content, body_content)
             } else {
                 format!(
@@ -698,18 +774,28 @@ async fn compile_resource_cmd(
                     preamble_content, body_content
                 )
             };
-            let temp_path = parent_dir.join(format!("{}_preview.tex", file_stem));
+            // A unique name cannot collide with a real `_preview.tex` file or
+            // with another compile of the same fragment.
+            let temp_path = parent_dir.join(format!(
+                "{}_preview_{}.tex",
+                file_stem,
+                Uuid::new_v4().simple()
+            ));
             fs::write(&temp_path, full_document)
                 .map_err(|error| format!("Failed to write preview file: {}", error))?;
 
+            let mut compile_args = vec![
+                "-interaction=nonstopmode".to_string(),
+                "-synctex=1".to_string(),
+                format!("-jobname={}", file_stem),
+            ];
+            if shell_escape.unwrap_or(false) {
+                compile_args.push("-shell-escape".to_string());
+            }
             let result = compiler::compile_with_bibliography(
                 &temp_path.to_string_lossy(),
                 &build_command,
-                vec![
-                    "-interaction=nonstopmode".to_string(),
-                    "-synctex=1".to_string(),
-                    format!("-jobname={}", file_stem),
-                ],
+                compile_args,
                 &output_dir,
                 use_bibliography.then_some(bib_compile_engine.as_str()),
                 permit,
@@ -717,13 +803,17 @@ async fn compile_resource_cmd(
             let _ = fs::remove_file(&temp_path);
             result?;
         } else {
+            let mut compile_args = vec![
+                "-interaction=nonstopmode".to_string(),
+                "-synctex=1".to_string(),
+            ];
+            if shell_escape.unwrap_or(false) {
+                compile_args.push("-shell-escape".to_string());
+            }
             compiler::compile_with_bibliography(
                 &resource.path,
                 &build_command,
-                vec![
-                    "-interaction=nonstopmode".to_string(),
-                    "-synctex=1".to_string(),
-                ],
+                compile_args,
                 &output_dir,
                 use_bibliography.then_some(bib_compile_engine.as_str()),
                 permit,
@@ -758,39 +848,21 @@ fn missing_latex_files_cmd(files: Vec<String>) -> Vec<String> {
 }
 
 /// Builds a preamble for a fragment from the packages that exist on this
-/// machine. A missing package would stop the whole preview, so probe first.
+/// machine. The engine selects the encoding lines; a missing package would
+/// stop the whole preview, so probe first.
 #[tauri::command]
-fn fragment_preamble_cmd() -> String {
-    let path = compiler::get_augmented_path();
-    let has_package = |file: &str| {
-        std::process::Command::new("kpsewhich")
-            .arg(file)
-            .env("PATH", &path)
-            .output()
-            .map(|output| output.status.success() && !output.stdout.is_empty())
-            .unwrap_or(false)
-    };
+fn fragment_preamble_cmd(engine: Option<String>) -> String {
+    preambles::auto_fragment_preamble(engine.as_deref().unwrap_or("pdflatex"))
+}
 
-    let mut preamble =
-        String::from("\\documentclass[11pt,a4paper]{article}\n\\usepackage[utf8]{inputenc}\n");
-    if has_package("babel-greek.ldf") {
-        preamble.push_str("\\usepackage[greek,english]{babel}\n");
-        if has_package("alphabeta.sty") {
-            preamble.push_str("\\usepackage{alphabeta}\n");
-        }
-    }
-    for (file, use_line) in [
-        ("amsmath.sty", "\\usepackage{amsmath}\n"),
-        ("amssymb.sty", "\\usepackage{amssymb}\n"),
-        ("amsthm.sty", "\\usepackage{amsthm}\n"),
-        ("graphicx.sty", "\\usepackage{graphicx}\n"),
-        ("multicol.sty", "\\usepackage{multicol}\n"),
-    ] {
-        if has_package(file) {
-            preamble.push_str(use_line);
-        }
-    }
-    preamble
+/// A file gets the automatic fragment preamble only when it is a TeX body
+/// without its own document class.
+fn can_auto_wrap(kind: &str, path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".tex")
+        && !matches!(
+            kind,
+            "preamble" | "package" | "class" | "bibliography" | "dtx" | "ins"
+        )
 }
 
 #[tauri::command]
@@ -2944,6 +3016,12 @@ const FILE_METADATA_FOREIGN_KEYS: &[MetadataForeignKeySpec] = &[
         is_array: false,
     },
     MetadataForeignKeySpec {
+        key: "preambleId",
+        table: "resources",
+        column: "id",
+        is_array: false,
+    },
+    MetadataForeignKeySpec {
         key: "chapters",
         table: "chapters",
         column: "id",
@@ -3229,6 +3307,10 @@ async fn validate_metadata_foreign_keys(
     }
 
     for (spec, id) in references {
+        // Built-in preamble IDs live in the app, not in the resources table.
+        if id.starts_with("builtin:") {
+            continue;
+        }
         // Table and column names only come from the constants above; values
         // remain bound parameters.
         let query = format!(
@@ -3302,6 +3384,8 @@ async fn save_typed_metadata_in_pool(
                 "solvedProoved",
                 "buildCommand",
                 "fileDescription",
+                "preamble",
+                "preambleId",
                 // Legacy aliases superseded by the typed keys above. Remove
                 // them from the JSON snapshot so stale duplicate values do
                 // not survive a typed save. `preamble` intentionally is not
@@ -3325,6 +3409,7 @@ async fn save_typed_metadata_in_pool(
                 "description",
                 "fieldId",
                 "date",
+                "preamble",
                 "preambleId",
                 "buildCommand",
                 "bibliography",
@@ -3563,6 +3648,29 @@ async fn save_typed_metadata_in_pool(
             metadata_object.remove(key);
         }
     }
+    if matches!(resource_type.as_str(), "file" | "document") {
+        // `preambleId` is canonical; mirror it into the legacy JSON key so the
+        // compiler resolver and older readers agree. Clearing it removes both.
+        let preamble_id = metadata_object
+            .get("preambleId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        match preamble_id {
+            Some(id) => {
+                metadata_object.insert(
+                    "preambleId".to_string(),
+                    serde_json::Value::String(id.clone()),
+                );
+                metadata_object.insert("preamble".to_string(), serde_json::Value::String(id));
+            }
+            None => {
+                metadata_object.remove("preambleId");
+                metadata_object.remove("preamble");
+            }
+        }
+    }
     let required_name_label = match resource_type.as_str() {
         "command" => Some("Command name"),
         "package" => Some("Package name"),
@@ -3714,19 +3822,26 @@ async fn save_typed_metadata_in_pool(
                 .get("fileDescription")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
+            // Built-in IDs have no resources row; keep them in JSON only.
+            let preamble_id: Option<String> = metadata
+                .get("preambleId")
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.is_empty() && !id.starts_with("builtin:"))
+                .map(|s| s.to_string());
 
             // Upsert without deleting the parent row. REPLACE can cascade-delete
             // junction rows before recreating the record.
             sqlx::query(
-                "INSERT INTO resource_files (resource_id, file_type_id, field_id, difficulty, solved_prooved, build_command, file_description)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                "INSERT INTO resource_files (resource_id, file_type_id, field_id, difficulty, solved_prooved, build_command, file_description, preamble_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(resource_id) DO UPDATE SET
                    file_type_id = excluded.file_type_id,
                    field_id = excluded.field_id,
                    difficulty = excluded.difficulty,
                    solved_prooved = excluded.solved_prooved,
                    build_command = excluded.build_command,
-                   file_description = excluded.file_description"
+                   file_description = excluded.file_description,
+                   preamble_id = excluded.preamble_id"
             )
             .bind(&resource_id)
             .bind(&file_type_id)
@@ -3735,6 +3850,7 @@ async fn save_typed_metadata_in_pool(
             .bind(solved_prooved)
             .bind(&build_command)
             .bind(&file_description)
+            .bind(&preamble_id)
             .execute(&mut *transaction)
             .await
             .map_err(|e| e.to_string())?;
@@ -3872,6 +3988,7 @@ async fn save_typed_metadata_in_pool(
             let preamble_id: Option<String> = metadata
                 .get("preambleId")
                 .and_then(|v| v.as_str())
+                .filter(|id| !id.is_empty() && !id.starts_with("builtin:"))
                 .map(|s| s.to_string());
             let build_command: Option<String> = metadata
                 .get("buildCommand")
@@ -5125,7 +5242,7 @@ async fn load_typed_metadata_with_manager(
         "file" => {
             // Load main record
             let main_row = sqlx::query(
-                "SELECT file_type_id, field_id, difficulty, solved_prooved, build_command, file_description
+                "SELECT file_type_id, field_id, difficulty, solved_prooved, build_command, file_description, preamble_id
                  FROM resource_files WHERE resource_id = ?"
             )
             .bind(&resource_id)
@@ -5140,6 +5257,24 @@ async fn load_typed_metadata_with_manager(
                 let solved_prooved: Option<bool> = row.try_get("solved_prooved").ok();
                 let build_command: Option<String> = row.try_get("build_command").ok();
                 let file_description: Option<String> = row.try_get("file_description").ok();
+                // Empty strings in the typed column count as "not set".
+                let mut preamble_id: Option<String> = row
+                    .try_get::<Option<String>, _>("preamble_id")
+                    .ok()
+                    .flatten()
+                    .filter(|value| !value.trim().is_empty());
+                // Built-in IDs have no resources row, so they live only in the
+                // JSON metadata. Fall back to it when the typed column is null.
+                if preamble_id.is_none() {
+                    preamble_id = sqlx::query_scalar::<_, Option<String>>(
+                        "SELECT COALESCE(json_extract(metadata, '$.preambleId'), json_extract(metadata, '$.preamble')) FROM resources WHERE id = ?",
+                    )
+                    .bind(&resource_id)
+                    .fetch_optional(&manager.pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .flatten();
+                }
 
                 // Load chapters
                 let chapter_rows = sqlx::query(
@@ -5201,6 +5336,7 @@ async fn load_typed_metadata_with_manager(
                     "solvedProoved": solved_prooved,
                     "buildCommand": build_command,
                     "fileDescription": file_description,
+                    "preambleId": preamble_id,
                     "chapters": chapters,
                     "sections": sections,
                     "subsections": subsections,
@@ -5272,13 +5408,29 @@ async fn load_typed_metadata_with_manager(
                     .filter_map(|r| r.try_get("tag").ok())
                     .collect();
 
+                let mut preamble_id: Option<String> = row
+                    .try_get::<Option<String>, _>("preamble_id")
+                    .ok()
+                    .flatten()
+                    .filter(|value| !value.trim().is_empty());
+                if preamble_id.is_none() {
+                    preamble_id = sqlx::query_scalar::<_, Option<String>>(
+                        "SELECT COALESCE(json_extract(metadata, '$.preambleId'), json_extract(metadata, '$.preamble')) FROM resources WHERE id = ?",
+                    )
+                    .bind(&resource_id)
+                    .fetch_optional(&manager.pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .flatten();
+                }
+
                 return Ok(Some(serde_json::json!({
                     "title": row.try_get::<String, _>("title").ok(),
                     "documentTypeId": row.try_get::<String, _>("document_type_id").ok(),
                     "description": row.try_get::<String, _>("description").ok(),
                     "fieldId": row.try_get::<String, _>("field_id").ok(),
                     "date": row.try_get::<String, _>("date").ok(),
-                    "preambleId": row.try_get::<String, _>("preamble_id").ok(),
+                    "preambleId": preamble_id,
                     "buildCommand": row.try_get::<String, _>("build_command").ok(),
                     "bibliography": row.try_get::<String, _>("bibliography").ok(),
                     "solutionDocumentId": row.try_get::<String, _>("solution_document_id").ok(),
@@ -6682,6 +6834,7 @@ pub fn run() {
             bibliography_watcher: std::sync::Arc::new(tokio::sync::Mutex::new(
                 watcher::BibliographyWatcher::new(),
             )),
+            compiled_pdf_watcher: watcher::CompiledPdfWatcher::new(),
         })
         .setup(|app| {
             perf_native::mark("native:setup-start");
@@ -6800,6 +6953,8 @@ pub fn run() {
             delete_bibliography_collection_federation_cmd,
             watch_bibliography_resources_cmd,
             unwatch_bibliography_resources_cmd,
+            watch_compiled_pdf_cmd,
+            unwatch_compiled_pdf_cmd,
             set_bibliography_entry_tags_cmd,
             list_all_bibliography_sources_cmd,
             list_linked_bibliography_sources_cmd,

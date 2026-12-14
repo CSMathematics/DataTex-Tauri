@@ -11,6 +11,8 @@ import {
 } from "@mantine/core";
 
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
+import { useDatabaseStore } from "../../stores/databaseStore";
+import { builtinPreambleOptions } from "../../data/preambles";
 import type { FileMetadata } from "../../types/typedMetadata";
 import { HierarchyEditor } from "./HierarchyEditor";
 import { ManageableSelect, ManageableMultiSelect } from "./ManageableSelect";
@@ -219,6 +221,33 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
   const createExerciseType = useTypedMetadataStore(
     (state) => state.createExerciseType,
   );
+
+  // Built-in templates plus saved preamble resources.
+  const allLoadedResources = useDatabaseStore((s) => s.allLoadedResources);
+  const currentResources = useDatabaseStore((s) => s.resources);
+  const preambleOptions = Array.from(
+    new Map(
+      [...allLoadedResources, ...currentResources].map((resource) => [
+        resource.id,
+        resource,
+      ]),
+    ).values(),
+  )
+    .filter((resource) => resource.kind === "preamble")
+    .map((resource) => ({
+      value: resource.id,
+      label: resource.title || resource.path.split(/[\\/]/).pop() || resource.id,
+    }));
+  if (
+    metadata.preambleId &&
+    !preambleOptions.some((option) => option.value === metadata.preambleId) &&
+    !metadata.preambleId.startsWith("builtin:")
+  ) {
+    preambleOptions.unshift({
+      value: metadata.preambleId,
+      label: metadata.preambleId,
+    });
+  }
   const renameExerciseType = useTypedMetadataStore(
     (state) => state.renameExerciseType,
   );
@@ -287,6 +316,18 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
         onCreate={createExerciseType}
         onRename={renameExerciseType}
         onDelete={deleteExerciseType}
+      />
+
+      {/* Preamble: empty means the automatic fragment preamble. */}
+      <Select
+        label="Preamble"
+        placeholder="Auto (fragment)"
+        description="Empty uses the automatic fragment preamble with this file's build engine."
+        data={[...builtinPreambleOptions(), ...preambleOptions]}
+        value={metadata.preambleId}
+        onChange={(value) => handleChange("preambleId", value || undefined)}
+        searchable
+        clearable
       />
 
       <NumberInput

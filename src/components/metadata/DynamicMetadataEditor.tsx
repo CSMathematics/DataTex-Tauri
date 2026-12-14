@@ -220,6 +220,13 @@ const normalizeMetadataForEditor = (
   const taxonomy =
     raw.taxonomy && typeof raw.taxonomy === "object" ? raw.taxonomy : {};
 
+  if (["file", "document"].includes(resourceType)) {
+    // Legacy JSON stores the chosen preamble as `preamble`; the editor and the
+    // typed tables use `preambleId`.
+    normalized.preambleId ??=
+      typeof raw.preamble === "string" ? raw.preamble.trim() || undefined : undefined;
+  }
+
   if (resourceType === "file") {
     normalized.fieldId ??= metadataId(raw.field) ?? metadataId(taxonomy.field);
     normalized.solvedProoved ??= raw.solved_prooved;

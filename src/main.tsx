@@ -7,6 +7,7 @@ import { initializeStoicheiaRuntimePerformanceCapture } from "./utils/stoicheiaR
 
 // 1. IMPORT ΤΩΝ ΒΑΣΙΚΩΝ STYLES ΤΟΥ MANTINE (ΑΠΑΡΑΙΤΗΤΟ ΓΙΑ V7)
 import "@mantine/core/styles.css";
+import "@mantine/notifications/styles.css";
 
 // 2. IMPORT ΤΟΥ APP.CSS (Πρέπει να είναι μετά το Mantine για να κάνει override)
 import "./App.css";

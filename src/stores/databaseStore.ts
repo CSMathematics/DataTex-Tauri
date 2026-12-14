@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
+import { useSettingsStore } from "./settingsStore";
 import { markPerf } from "../services/perfMarks";
 
 // Sentinel returned by `import_file_cmd` when the file already lives inside the
@@ -678,6 +679,11 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       return await invoke("compile_resource_cmd", {
         id,
         preambleOverride: preambleOverride ?? null,
+        defaultPreamble:
+          useSettingsStore.getState().settings.compilation
+            .defaultFilePreamble || "auto",
+        shellEscape:
+          useSettingsStore.getState().settings.texEngine.shellEscape,
       });
     } catch (err: any) {
       console.error("Failed to compile resource", err);

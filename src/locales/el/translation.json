@@ -165,6 +165,12 @@
           "description": "Αφαίρεση αρχείων .aux, .log, .toc μετά από επιτυχή μεταγλώττιση"
         }
       },
+      "preamble": {
+        "title": "Προεπιλεγμένο Preamble",
+        "description": "Χρησιμοποιείται όταν ένα αρχείο δεν έχει δικό του preamble.",
+        "label": "Preamble για αρχεία",
+        "auto": "Αυτόματο (fragment)"
+      },
       "errorHandling": {
         "title": "Χειρισμός Σφαλμάτων",
         "description": "Πώς εμφανίζονται τα σφάλματα μεταγλώττισης",

@@ -33,6 +33,7 @@ import { ManageableSelect } from "./ManageableSelect";
 
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { builtinPreambleOptions } from "../../data/preambles";
 
 const EMPTY_METADATA = {};
 
@@ -423,12 +424,15 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
       ]),
     ).values(),
   );
-  const preambleOptions = availableResources
-    .filter((r) => r.kind === "preamble")
-    .map((r) => ({
-      value: r.id,
-      label: r.title || r.path.split(/[\/\\]/).pop() || r.id,
-    }));
+  const preambleOptions = [
+    ...builtinPreambleOptions(),
+    ...availableResources
+      .filter((r) => r.kind === "preamble")
+      .map((r) => ({
+        value: r.id,
+        label: r.title || r.path.split(/[\/\\]/).pop() || r.id,
+      })),
+  ];
   const documentOptions = availableResources
     .filter((r) => r.kind === "document")
     .map((r) => ({
@@ -437,6 +441,7 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
     }));
   if (
     metadata.preambleId &&
+    !metadata.preambleId.startsWith("builtin:") &&
     !preambleOptions.some((option) => option.value === metadata.preambleId)
   ) {
     preambleOptions.unshift({
@@ -529,7 +534,7 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
       {/* Preamble Selection */}
       <Select
         label="Preamble"
-        placeholder="Select preamble..."
+        placeholder="Auto (fragment)"
         data={preambleOptions}
         value={metadata.preambleId}
         onChange={(value) => handleChange("preambleId", value || undefined)}

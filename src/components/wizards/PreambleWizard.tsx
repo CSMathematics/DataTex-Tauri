@@ -6,6 +6,7 @@ import {
   ScrollArea,
   Box,
   Grid,
+  Group,
   Code,
 } from "@mantine/core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -40,6 +41,7 @@ import { ListsTab } from "./preamble/tabs/ListsTab";
 import { ColorsTab } from "./preamble/tabs/ColorsTab";
 import { BibliographyTab } from "./preamble/tabs/BibliographyTab"; // New Import
 import { PageVisualizer } from "./preamble/preview/PageVisualizer";
+import { PreambleManager } from "./preamble/PreambleManager";
 
 interface PreambleWizardProps {
   onInsert: (code: string) => void;
@@ -48,6 +50,7 @@ interface PreambleWizardProps {
 export const PreambleWizard: React.FC<PreambleWizardProps> = ({ onInsert }) => {
   const [activeTab, setActiveTab] = useState<string | null>("general");
   const [previewMode, setPreviewMode] = useState<"code" | "visual">("visual");
+  const [managerOpen, setManagerOpen] = useState(false);
   const [generatedCode, setGeneratedCode] = useState("");
 
   // --- Configuration State ---
@@ -304,7 +307,11 @@ export const PreambleWizard: React.FC<PreambleWizardProps> = ({ onInsert }) => {
           </Tabs>
 
           {/* Scrollable Content Area */}
-          <ScrollArea style={{ flex: 1 }} p="md" type="hover">
+          <ScrollArea
+            style={{ flex: 1, minHeight: 0 }}
+            p="md"
+            type="hover"
+          >
             {activeTab === "general" && (
               <GeneralTab config={config} onChange={handleChange} />
             )}
@@ -356,18 +363,25 @@ export const PreambleWizard: React.FC<PreambleWizardProps> = ({ onInsert }) => {
               borderTop: "1px solid var(--mantine-color-default-border)",
             }}
           >
-            <Button
-              fullWidth
-              onClick={() => onInsert(generatedCode)}
-              leftSection={
-                <FontAwesomeIcon
-                  icon={faCheck}
-                  style={{ width: 16, height: 16 }}
-                />
-              }
-            >
-              Insert Preamble
-            </Button>
+            <Group grow gap="xs">
+              <Button
+                variant="default"
+                onClick={() => setManagerOpen(true)}
+              >
+                Manage Preambles
+              </Button>
+              <Button
+                onClick={() => onInsert(generatedCode)}
+                leftSection={
+                  <FontAwesomeIcon
+                    icon={faCheck}
+                    style={{ width: 16, height: 16 }}
+                  />
+                }
+              >
+                Insert Preamble
+              </Button>
+            </Group>
           </Box>
         </Grid.Col>
 
@@ -425,6 +439,11 @@ export const PreambleWizard: React.FC<PreambleWizardProps> = ({ onInsert }) => {
           </Box>
         </Grid.Col>
       </Grid>
+
+      <PreambleManager
+        opened={managerOpen}
+        onClose={() => setManagerOpen(false)}
+      />
     </Stack>
   );
 };

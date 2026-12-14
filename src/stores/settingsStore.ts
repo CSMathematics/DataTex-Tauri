@@ -63,6 +63,8 @@ export interface CompilationSettings {
   maxErrors: number;
   showLogOnError: boolean;
   timeout: number;
+  /** "auto" or a built-in / saved preamble ID, for files without their own. */
+  defaultFilePreamble: string;
 }
 
 export interface TexEngineSettings {
@@ -176,6 +178,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxErrors: 50,
     showLogOnError: true,
     timeout: 60,
+    defaultFilePreamble: "auto",
   },
   texEngine: {
     defaultEngine: "pdflatex",
@@ -641,6 +644,10 @@ export const useSettingsStore = create<SettingsState>()(
           texEngine: {
             ...DEFAULT_SETTINGS.texEngine,
             ...(loadedSettings.texEngine || {}),
+          },
+          compilation: {
+            ...DEFAULT_SETTINGS.compilation,
+            ...(loadedSettings.compilation || {}),
           },
           latexSyntaxHighlighting: sanitizeLatexSyntaxHighlightingSettings(
             loadedSettings.latexSyntaxHighlighting,

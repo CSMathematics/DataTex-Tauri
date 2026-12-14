@@ -3,6 +3,7 @@ use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use sqlx::{Pool, Sqlite};
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -232,6 +233,166 @@ fn schedule_bibliography_reparse(
             }
         }
     });
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompiledPdfChange {
+    /// The `.tex` source whose compiled `.pdf` was rewritten.
+    pub source_path: String,
+    pub pdf_path: String,
+}
+
+/// Watches the PDF produced by the most recently compiled document so the
+/// viewer can reload it the moment the compiler writes it, instead of waiting
+/// for the (possibly multi-run) compile command to return.
+pub struct CompiledPdfWatcher {
+    watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
+    pending: Arc<Mutex<HashMap<PathBuf, Instant>>>,
+}
+
+impl CompiledPdfWatcher {
+    pub fn new() -> Self {
+        Self {
+            watcher: Arc::new(Mutex::new(None)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn watch(&self, source_path: String, app: AppHandle) -> Result<String, String> {
+        if !is_pdf_source_path(Path::new(&source_path)) {
+            return Err(format!(
+                "Cannot watch a compiled PDF for source '{}'",
+                source_path
+            ));
+        }
+        let pdf_path = Path::with_extension(Path::new(&source_path), "pdf");
+        let directory = pdf_path
+            .parent()
+            .map(comparable_path)
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let (tx, rx) = channel();
+        let mut watcher =
+            RecommendedWatcher::new(tx, Config::default()).map_err(|error| error.to_string())?;
+        watcher
+            .watch(&directory, RecursiveMode::NonRecursive)
+            .map_err(|error| {
+                format!(
+                    "Failed to watch compiled PDF directory '{}': {error}",
+                    directory.display()
+                )
+            })?;
+
+        *self.watcher.lock().unwrap() = Some(watcher);
+        self.pending.lock().unwrap().clear();
+
+        let watched_pdf = pdf_path.clone();
+        let pending = Arc::clone(&self.pending);
+        std::thread::spawn(move || {
+            for result in rx {
+                match result {
+                    Ok(event) => {
+                        // Renames and removes can report only the temporary name
+                        // TeX writers use, so any directory event is debounced
+                        // and then verified against the actual PDF file.
+                        if event
+                            .paths
+                            .iter()
+                            .any(|path| is_same_file(path, &watched_pdf))
+                            || event.kind.is_remove()
+                            || event.kind.is_modify()
+                        {
+                            schedule_compiled_pdf_notice(
+                                Arc::clone(&pending),
+                                app.clone(),
+                                source_path.clone(),
+                                watched_pdf.clone(),
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        let _ = app.emit(
+                            "compiled-pdf-watch-error",
+                            format!("Compiled PDF watch error: {error}"),
+                        );
+                    }
+                }
+            }
+        });
+
+        Ok(pdf_path.to_string_lossy().to_string())
+    }
+
+    pub fn unwatch(&self) {
+        *self.watcher.lock().unwrap() = None;
+        self.pending.lock().unwrap().clear();
+    }
+}
+
+fn schedule_compiled_pdf_notice(
+    pending: Arc<Mutex<HashMap<PathBuf, Instant>>>,
+    app: AppHandle,
+    source_path: String,
+    pdf_path: PathBuf,
+) {
+    let stamp = Instant::now();
+    pending.lock().unwrap().insert(pdf_path.clone(), stamp);
+
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let should_run = {
+            let mut pending = pending.lock().unwrap();
+            if pending.get(&pdf_path).copied() != Some(stamp) {
+                false
+            } else {
+                pending.remove(&pdf_path);
+                true
+            }
+        };
+        if !should_run {
+            return;
+        }
+        // Editors and TeX writers often truncate/create before writing; only
+        // announce files that actually validate as a complete PDF.
+        if !pdf_path.is_file()
+            || fs::read(&pdf_path).map_or(true, |bytes| {
+                let header_end = bytes.len().min(1024);
+                let has_header = bytes[..header_end]
+                    .windows(b"%PDF-".len())
+                    .any(|window| window == b"%PDF-");
+                let eof_start = bytes.len().saturating_sub(16 * 1024);
+                let has_eof = bytes[eof_start..]
+                    .windows(b"%%EOF".len())
+                    .any(|window| window == b"%%EOF");
+                !has_header || !has_eof
+            })
+        {
+            return;
+        }
+        let _ = app.emit(
+            "compiled-pdf-changed",
+            CompiledPdfChange {
+                source_path,
+                pdf_path: pdf_path.to_string_lossy().to_string(),
+            },
+        );
+    });
+}
+
+fn is_pdf_source_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "tex" | "sty" | "cls" | "bib" | "dtx" | "ins"
+            )
+        })
+}
+
+fn is_same_file(candidate: &Path, expected: &Path) -> bool {
+    candidate == expected || comparable_path(candidate) == comparable_path(expected)
 }
 
 fn is_bibliography_path(path: &PathBuf) -> bool {

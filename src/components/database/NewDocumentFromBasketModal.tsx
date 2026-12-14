@@ -17,6 +17,7 @@ import { useInsertBasketStore } from "../../stores/insertBasketStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { templates } from "../../services/templateService";
 import { documentBody } from "../../services/latexBodies";
+import { currentDefaultEngine } from "../../data/preambles";
 
 interface NewDocumentFromBasketModalProps {
   opened: boolean;
@@ -96,7 +97,9 @@ export const NewDocumentFromBasketModal = ({
   const buildContent = async (targetPath: string): Promise<string> => {
     const preamble =
       preambleId === "auto"
-        ? await invoke<string>("fragment_preamble_cmd")
+        ? await invoke<string>("fragment_preamble_cmd", {
+            engine: currentDefaultEngine(),
+          })
         : templatePreamble(preambleId);
     const targetDir = directoryOf(targetPath);
 

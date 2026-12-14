@@ -10,6 +10,8 @@ import {
 } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { CompilationSettings as ICompilationSettings } from "../../hooks/useSettings";
+import { useDatabaseStore } from "../../stores/databaseStore";
+import { builtinPreambleOptions } from "../../data/preambles";
 import { SettingGroup } from "./SettingGroup";
 
 interface CompilationSettingsProps {
@@ -25,6 +27,24 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
   onUpdate,
 }) => {
   const { t } = useTranslation();
+
+  const allLoadedResources = useDatabaseStore(
+    (state) => state.allLoadedResources,
+  );
+  const currentResources = useDatabaseStore((state) => state.resources);
+  const customPreambles = Array.from(
+    new Map(
+      [...allLoadedResources, ...currentResources].map((resource) => [
+        resource.id,
+        resource,
+      ]),
+    ).values(),
+  )
+    .filter((resource) => resource.kind === "preamble")
+    .map((resource) => ({
+      value: resource.id,
+      label: resource.title || resource.path.split(/[\\/]/).pop() || resource.id,
+    }));
 
   return (
     <Stack gap="md" maw={600}>
@@ -109,6 +129,27 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
           )}
           checked={settings.cleanAuxFiles}
           onChange={(e) => onUpdate("cleanAuxFiles", e.currentTarget.checked)}
+        />
+      </SettingGroup>
+
+      <SettingGroup
+        title={t("settings.compilation.preamble.title")}
+        description={t("settings.compilation.preamble.description")}
+      >
+        <Select
+          label={t("settings.compilation.preamble.label")}
+          description={t("settings.compilation.preamble.description")}
+          data={[
+            {
+              value: "auto",
+              label: t("settings.compilation.preamble.auto"),
+            },
+            ...builtinPreambleOptions(),
+            ...customPreambles,
+          ]}
+          value={settings.defaultFilePreamble || "auto"}
+          onChange={(val) => onUpdate("defaultFilePreamble", val || "auto")}
+          searchable
         />
       </SettingGroup>
 

@@ -165,6 +165,12 @@
           "description": "Remove .aux, .log, .toc files after successful compilation"
         }
       },
+      "preamble": {
+        "title": "Default Preamble",
+        "description": "Used when a file has no preamble of its own.",
+        "label": "Preamble for files",
+        "auto": "Auto (fragment)"
+      },
       "errorHandling": {
         "title": "Error Handling",
         "description": "How compilation errors are displayed",

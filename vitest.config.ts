@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
@@ -12,7 +13,9 @@ export default defineConfig({
       "src/features/stoicheia/**/*.test.{ts,tsx}",
       "src/components/history/**/*.test.{ts,tsx}",
       "src/components/database/**/*.test.{ts,tsx}",
+      "src/components/layout/**/*.test.{ts,tsx}",
       "src/services/**/*.test.{ts,tsx}",
+      "src/data/**/*.test.{ts,tsx}",
     ],
   },
 });

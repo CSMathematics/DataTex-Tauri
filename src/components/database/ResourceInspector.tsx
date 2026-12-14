@@ -1084,9 +1084,10 @@ const ResourceInspectorComponent = ({
                     />
                   </Group>
 
-                  {/* Preamble Selector - Only for File Fragments, Tables, and Figures (not for Full Documents which have their own preamble) */}
-                  {(resource?.kind === "file" ||
-                    resource?.kind === "table" ||
+                  {/* Legacy selector for tables, figures and standalone .dtex
+                      files. Database file fragments use the typed Preamble
+                      field in the metadata form instead. */}
+                  {(resource?.kind === "table" ||
                     resource?.kind === "figure" ||
                     activeEditorTab?.dtexMetadata?.fileType === "file" ||
                     activeEditorTab?.dtexMetadata?.fileType === "table" ||
