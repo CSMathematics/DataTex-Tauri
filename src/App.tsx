@@ -19,6 +19,7 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { invoke } from "@tauri-apps/api/core";
+import { readTextFile } from "@tauri-apps/plugin-fs";
 import { debounce, throttle } from "lodash";
 import { ScrollArea, Code, Button } from "@mantine/core";
 import {
@@ -100,6 +101,11 @@ import {
 
 import { useProjectStore } from "./stores/projectStore";
 import { useDatabaseStore } from "./stores/databaseStore";
+import {
+  useInsertBasketStore,
+  type InsertBasketItem,
+} from "./stores/insertBasketStore";
+import { documentBody } from "./services/latexBodies";
 import { useTypedMetadataStore } from "./stores/typedMetadataStore";
 import { useAppPanelResize } from "./hooks/useAppPanelResize";
 import { useProjectFiles } from "./hooks/useProjectFiles";
@@ -352,6 +358,8 @@ export default function App() {
   const [activeActivity, setActiveActivity] =
     useState<SidebarSection>("database");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  // Bumped after a history restore so the History panel recomputes its diff.
+  const [historyRevision, setHistoryRevision] = useState(0);
   const latestEditorSourceRef = useRef<{
     documentId: string;
     source: string;
@@ -433,11 +441,7 @@ export default function App() {
     reloadProjectFiles,
     handleOpenFolder,
     handleAddFolder,
-    handleRemoveFolder,
     handleOpenRecent,
-    handleCreateItem,
-    handleRenameItem,
-    handleDeleteItem,
     handleMoveItem,
   } = useProjectFiles({
     onSetCompileError: (err) => console.error("Project Error:", err),
@@ -456,6 +460,7 @@ export default function App() {
 
   // --- Right Sidebar (ResourceInspector) State ---
   const [showRightSidebar, setShowRightSidebar] = useState(false);
+  const [basketPreviewRequest, setBasketPreviewRequest] = useState(0);
 
   // --- Database Logic: Auto-open table when collection checked ---
   const loadedCollections = useDatabaseStore(
@@ -1455,6 +1460,42 @@ export default function App() {
     }
   }, [activeTabId, activeView, updateTabContent]);
 
+  // Restoring a history snapshot replaces the document content. The store is
+  // the source of truth for `EditorArea`'s `value`, but the Monaco model also
+  // has to be updated in place so the parked editor does not keep showing (and
+  // later re-emitting) the pre-restore text. `historyRevision` re-keys the
+  // History panel so its diff is recomputed against the restored content.
+  const handleRestoreHistoryContent = useCallback(
+    (content: string) => {
+      const targetId = useTabsStore.getState().activeTabId;
+      const targetTab = useTabsStore
+        .getState()
+        .tabs.find((tab) => tab.id === targetId);
+      if (!targetTab || targetTab.type !== "editor") return;
+
+      // The restore is an explicit document replacement: keep the previous
+      // text on the undo stack instead of silently discarding it.
+      const editor = editorRef.current;
+      const fullRange = editor?.getModel?.()?.getFullModelRange?.();
+      if (editor && fullRange && editor.getValue?.() !== content) {
+        editor.executeEdits("history-restore", [
+          {
+            range: fullRange,
+            text: content,
+            forceMoveMarkers: true,
+          },
+        ]);
+        editor.pushUndoStop?.();
+      }
+
+      updateTabContent(targetId, content);
+      markDirty(targetId, true);
+      latestEditorSourceRef.current = { documentId: targetId, source: content };
+      setHistoryRevision((revision) => revision + 1);
+    },
+    [markDirty, updateTabContent],
+  );
+
   const handleToggleSidebar = useCallback(
     (section: SidebarSection) => {
       if (section === "settings") {
@@ -1867,7 +1908,9 @@ export default function App() {
     },
     [syncActiveEditorContent],
   );
-  const handleOpenExamGenerator = useCallback(() => {}, []);
+  // The exam generator is not implemented yet. It is deliberately not passed
+  // to the start page, which renders the card as "coming soon" instead of a
+  // button that silently does nothing. Pass a real handler here once it ships.
 
   useEffect(() => {
     if (activeActivity === "outline") {
@@ -1957,6 +2000,68 @@ export default function App() {
       editorRef.current.focus();
     }
   }, []);
+
+  /**
+   * Reads every basket file and inserts all of them with one `executeEdits`
+   * call, so the user can undo the whole batch with one Ctrl+Z.
+   */
+  const handleAddBasketToDocument = useCallback(
+    async (items: InsertBasketItem[]) => {
+      if (!editorRef.current || items.length === 0) return;
+
+      const parts: string[] = [];
+      const failed: string[] = [];
+      for (const item of items) {
+        try {
+          const text = await readTextFile(item.path);
+          // A full document would bring its own preamble and \end{document}.
+          // Insert only its body so the target document stays valid.
+          parts.push(
+            `% Inserted from: ${item.title || item.path}\n${documentBody(text)}`,
+          );
+        } catch (error) {
+          console.error("Failed to read file for insert:", item.path, error);
+          failed.push(item.title || item.path);
+        }
+      }
+
+      if (parts.length === 0) {
+        notifications.show({
+          title: "Insert failed",
+          message: "Could not read the selected files from the disk.",
+          color: "red",
+        });
+        return;
+      }
+
+      handleInsertSnippet(`${parts.join("\n\n")}\n`);
+      useInsertBasketStore.getState().clear();
+
+      if (failed.length > 0) {
+        notifications.show({
+          title: "Some files were not inserted",
+          message: failed.join(", "),
+          color: "yellow",
+        });
+      }
+    },
+    [handleInsertSnippet],
+  );
+
+  const handleOpenBasketPreview = useCallback(() => {
+    setShowRightSidebar(true);
+    setBasketPreviewRequest((request) => request + 1);
+  }, []);
+
+  // The basket belongs to one target document. Drop it when the target
+  // changes, so files never go into the wrong document.
+  const previousInsertTargetRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previousTarget = previousInsertTargetRef.current;
+    if (previousTarget === activeTabId) return;
+    if (previousTarget !== null) useInsertBasketStore.getState().clear();
+    previousInsertTargetRef.current = activeTabId;
+  }, [activeTabId]);
 
   const handleInsertFromPackageStudio = useCallback(
     (code: string) => {
@@ -3025,15 +3130,8 @@ export default function App() {
                 onToggleSection={handleToggleSidebar}
                 onNavigate={handleNavigateView}
                 // File System
-                onOpenFolder={handleOpenFolder}
-                onAddFolder={handleAddFolder}
-                onRemoveFolder={handleRemoveFolder}
                 onOpenFileNode={handleOpenFileNode}
                 onOpenFileAtLine={handleOpenFileAtLine}
-                onCreateItem={handleCreateItem}
-                onRenameItem={handleRenameItem}
-                onDeleteItem={handleDeleteItem}
-                onMoveItem={handleMoveItem}
                 // Tools
                 onInsertSymbol={handleInsertSnippet}
                 activePackageId={activePackageId}
@@ -3047,13 +3145,12 @@ export default function App() {
                   projectData.length > 0 ? projectData[0].path : undefined
                 }
                 activeFilePath={activeTab?.id}
+                activeDocumentPath={
+                  activeTab?.type === "editor" ? activeTab.id : null
+                }
                 activeFileContent={activeTab?.content}
-                onRestoreContent={(content) => {
-                  if (activeTab) {
-                    updateTabContent(activeTab.id, content);
-                    markDirty(activeTab.id, true);
-                  }
-                }}
+                historyRevision={historyRevision}
+                onRestoreContent={handleRestoreHistoryContent}
                 onExportDtex={handleExportDtex}
                 onExportToTex={handleExportToTex}
               />
@@ -3177,6 +3274,9 @@ export default function App() {
                         <Suspense fallback={<ViewLoadingFallback />}>
                           <DatabaseView
                             onOpenFile={handleOpenFileFromTable}
+                            insertTargetTitle={activeTab?.title}
+                            onAddToDocument={handleAddBasketToDocument}
+                            onPreviewBasket={handleOpenBasketPreview}
                             canInsert={(() => {
                               if (!activeTab) return false;
 
@@ -3234,7 +3334,6 @@ export default function App() {
                           onOpenRecent={handleOpenRecent}
                           onOpenDatabase={handleOpenDatabase}
                           onOpenPackageBrowser={handleOpenPackageBrowser}
-                          onOpenExamGenerator={handleOpenExamGenerator}
                           editorSettings={editorSettingsMemo}
                           logEntries={logEntries}
                           showLogPanel={showLogPanel}
@@ -3285,7 +3384,6 @@ export default function App() {
                           onOpenRecent={handleOpenRecent}
                           onOpenDatabase={handleOpenDatabase}
                           onOpenPackageBrowser={handleOpenPackageBrowser}
-                          onOpenExamGenerator={handleOpenExamGenerator}
                           onOpenTemplateModal={handleOpenTemplateModal}
                           editorSettings={editorSettingsMemo}
                           logEntries={logEntries}
@@ -3319,6 +3417,9 @@ export default function App() {
                             <Suspense fallback={<ViewLoadingFallback />}>
                               <DatabaseView
                                 onOpenFile={handleOpenFileFromTable}
+                                insertTargetTitle={activeTab?.title}
+                                onAddToDocument={handleAddBasketToDocument}
+                                onPreviewBasket={handleOpenBasketPreview}
                                 canInsert={(() => {
                                   if (!activeTab) return false;
 
@@ -3496,31 +3597,8 @@ export default function App() {
                         mainEditorPdfLoading={pdfLoading}
                         syncTexCoords={syncTexCoords}
                         activeEditorTab={activeTab}
-                        onInsertFragment={handleInsertSnippet}
                         onSyncTexInverse={onSyncTexInverse}
-                        canInsert={(() => {
-                          if (!activeTab) return false;
-
-                          // 1. Check Metadata
-                          const resource = useDatabaseStore
-                            .getState()
-                            .allLoadedResources.find(
-                              (r) =>
-                                r.path === activeTab.id ||
-                                r.id === activeTab.id,
-                            );
-                          if (resource && resource.kind === "document")
-                            return true;
-
-                          // 2. Fallback: Check content
-                          if (
-                            activeTab.content &&
-                            activeTab.content.includes("\\documentclass")
-                          )
-                            return true;
-
-                          return false;
-                        })()}
+                        basketPreviewRequest={basketPreviewRequest}
                       />
                       )}
                       </Suspense>

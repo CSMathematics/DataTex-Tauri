@@ -119,20 +119,10 @@ interface SidebarProps {
   onToggleSection: (s: SidebarSection) => void;
   onNavigate: (view: ViewType) => void;
 
-  onOpenFolder: () => void;
-  onAddFolder?: () => void;
-  onRemoveFolder?: (path: string) => void;
+  // Project-file operations belong to the Explorer tree. They were also listed
+  // here for the Database tree, which never called them.
   onOpenFileNode: (node: FileSystemNode) => void;
   onOpenFileAtLine?: (path: string, lineNumber: number) => void;
-
-  onCreateItem?: (
-    name: string,
-    type: "file" | "folder",
-    parentPath: string,
-  ) => void;
-  onRenameItem?: (node: FileSystemNode, newName: string) => void;
-  onDeleteItem?: (node: FileSystemNode) => void;
-  onMoveItem?: (sourcePath: string, targetPath: string) => void;
 
   onInsertSymbol?: (code: string) => void;
   activePackageId?: string;
@@ -145,7 +135,15 @@ interface SidebarProps {
 
   projectPath?: string;
   activeFilePath?: string;
+  /**
+   * Path of the active document, or `null` when the active tab is not an
+   * editor document. Unlike `activeFilePath` this never carries a synthetic
+   * id (wizard/settings/startpage tabs), so it is safe for file history.
+   */
+  activeDocumentPath?: string | null;
   activeFileContent?: string;
+  /** Incremented after a history restore so the panel recomputes its diff. */
+  historyRevision?: number;
   onRestoreContent?: (content: string) => void;
   onExportDtex?: (resourceId?: string) => void;
   onExportToTex?: (resourceId?: string) => void;
@@ -464,13 +462,8 @@ export const Sidebar = React.memo<SidebarProps>(
     activeSection,
     onToggleSection,
     onNavigate,
-    onOpenFolder,
-    onRemoveFolder,
     onOpenFileNode,
     onOpenFileAtLine,
-    onCreateItem,
-    onRenameItem,
-    onDeleteItem,
     onInsertSymbol,
     activePackageId,
     onSelectPackage,
@@ -480,7 +473,9 @@ export const Sidebar = React.memo<SidebarProps>(
     onScrollToLine,
     projectPath,
     activeFilePath,
+    activeDocumentPath,
     activeFileContent,
+    historyRevision,
     onRestoreContent,
     onExportDtex,
     onExportToTex,
@@ -516,6 +511,10 @@ export const Sidebar = React.memo<SidebarProps>(
     const resolvedSectionTitle = t(`sidebar.${activeSection}`, {
       defaultValue: activeSection,
     });
+
+    // Only editor documents have local history. Passing an id from a start
+    // page, wizard or settings tab would query history for a non-file.
+    const historyFilePath = activeDocumentPath ?? null;
 
     return (
       <Group
@@ -716,8 +715,9 @@ export const Sidebar = React.memo<SidebarProps>(
 
                     {activeSection === "history" && (
                       <HistoryPanel
-                        activeFilePath={activeFilePath || null}
-                        currentContent={activeFileContent || ""}
+                        activeFilePath={historyFilePath}
+                        currentContent={activeFileContent ?? ""}
+                        revision={historyRevision}
                         onRestoreContent={onRestoreContent || NOOP}
                       />
                     )}
@@ -829,12 +829,7 @@ export const Sidebar = React.memo<SidebarProps>(
               >
                 <React.Suspense fallback={null}>
                   <DatabaseSidebar
-                    onOpenFolder={onOpenFolder}
-                    onRemoveFolder={onRemoveFolder}
                     onOpenFileNode={onOpenFileNode}
-                    onCreateItem={onCreateItem}
-                    onRenameItem={onRenameItem}
-                    onDeleteItem={onDeleteItem}
                     onNavigate={(view) => onNavigate(view as ViewType)}
                     onExportDtex={onExportDtex}
                     onExportToTex={onExportToTex}

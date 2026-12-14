@@ -32,7 +32,6 @@ import {
   faBook,
   faTimes,
   faMagic,
-  faPlus,
   faSyncAlt,
 } from "@fortawesome/free-solid-svg-icons";
 import { BUILTIN_PREAMBLES } from "../../data/preambles";
@@ -41,8 +40,10 @@ import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
 import { useTabsStore } from "../../stores/useTabsStore";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { PdfViewerContainer } from "./PdfViewerContainer";
+import { InsertBasketPanel } from "./InsertBasketPanel";
+import { useInsertBasketStore } from "../../stores/insertBasketStore";
 import { LoadingState, EmptyState, PanelHeader, ToolbarButton } from "../ui";
-import { faCode } from "@fortawesome/free-solid-svg-icons";
+import { faCode, faFileImport } from "@fortawesome/free-solid-svg-icons";
 import { loadLocalMonaco } from "../../services/monacoLoader";
 import { configureLatexMonaco } from "../../services/latexMonaco";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -197,9 +198,9 @@ interface ResourceInspectorProps {
     y: number;
     requestId?: number;
   } | null;
-  onInsertFragment?: (code: string) => void;
-  canInsert?: boolean;
   onSyncTexInverse?: (page: number, x: number, y: number) => void;
+  /** Bumped by the database bottom bar to open the basket tab. */
+  basketPreviewRequest?: number;
 
   /** Active editor tab (for .dtex file metadata) */
   activeEditorTab?: import("../../stores/useTabsStore").AppTab;
@@ -223,9 +224,8 @@ const sameInspectorProps = (
   previous.mainEditorPdfPath === next.mainEditorPdfPath &&
   previous.mainEditorPdfLoading === next.mainEditorPdfLoading &&
   sameSyncTexCoords(previous.syncTexCoords, next.syncTexCoords) &&
-  previous.onInsertFragment === next.onInsertFragment &&
-  previous.canInsert === next.canInsert &&
   previous.onSyncTexInverse === next.onSyncTexInverse &&
+  previous.basketPreviewRequest === next.basketPreviewRequest &&
   previous.activeEditorTab?.id === next.activeEditorTab?.id &&
   previous.activeEditorTab?.isDtexFile === next.activeEditorTab?.isDtexFile &&
   previous.activeEditorTab?.dtexMetadata ===
@@ -236,9 +236,8 @@ const ResourceInspectorComponent = ({
   mainEditorPdfPath,
   mainEditorPdfLoading,
   syncTexCoords,
-  onInsertFragment,
-  canInsert,
   onSyncTexInverse,
+  basketPreviewRequest,
   activeEditorTab,
 }: ResourceInspectorProps) => {
   const { t } = useTranslation();
@@ -249,7 +248,7 @@ const ResourceInspectorComponent = ({
   const activeResourceId = useDatabaseStore(
     (state) => state.activeResourceId,
   );
-  const insertMode = useDatabaseStore((state) => state.insertMode);
+  const basketItemCount = useInsertBasketStore((state) => state.items.length);
   const isWizardOpen = useDatabaseStore((state) => state.isWizardOpen);
   const setWizardOpen = useDatabaseStore((state) => state.setWizardOpen);
   const createResource = useDatabaseStore((state) => state.createResource);
@@ -396,7 +395,7 @@ const ResourceInspectorComponent = ({
   );
   const hasBibliographyTab = Boolean(resource);
   const hasCodeTab = Boolean(
-    resource && insertMode && resource.path.toLowerCase().endsWith(".tex"),
+    resource && resource.path.toLowerCase().endsWith(".tex"),
   );
 
   useEffect(() => {
@@ -404,7 +403,8 @@ const ResourceInspectorComponent = ({
       activeInspectorTab === "preview" ||
       (activeInspectorTab === "metadata" && hasMetadataTab) ||
       (activeInspectorTab === "bibliography" && hasBibliographyTab) ||
-      (activeInspectorTab === "code" && hasCodeTab);
+      (activeInspectorTab === "code" && hasCodeTab) ||
+      (activeInspectorTab === "basket" && basketItemCount > 0);
 
     if (!activeTabIsAvailable) setActiveInspectorTab("preview");
   }, [
@@ -412,7 +412,15 @@ const ResourceInspectorComponent = ({
     hasMetadataTab,
     hasBibliographyTab,
     hasCodeTab,
+    basketItemCount,
   ]);
+
+  // The database bottom bar asks for the basket tab.
+  useEffect(() => {
+    if (basketPreviewRequest && basketItemCount > 0) {
+      setActiveInspectorTab("basket");
+    }
+  }, [basketPreviewRequest, basketItemCount]);
 
   useEffect(() => {
     if (activeInspectorTab === "metadata") {
@@ -949,8 +957,8 @@ const ResourceInspectorComponent = ({
                 )}
               </>
             )}
-            {/* Code tab - only show in Insert Mode or for tex files */}
-            {resource && insertMode && resource.path.endsWith(".tex") && (
+            {/* Code tab - read-only source of .tex files */}
+            {resource && resource.path.endsWith(".tex") && (
               <Tabs.Tab
                 value="code"
                 leftSection={<FontAwesomeIcon icon={faCode} />}
@@ -958,7 +966,32 @@ const ResourceInspectorComponent = ({
                 Code
               </Tabs.Tab>
             )}
+            {basketItemCount > 0 && (
+              <Tabs.Tab
+                value="basket"
+                leftSection={<FontAwesomeIcon icon={faFileImport} />}
+              >
+                {t("database.basket.tab", { count: basketItemCount })}
+              </Tabs.Tab>
+            )}
           </Tabs.List>
+
+          {/* Basket tab - ordered list plus code/PDF preview */}
+          {basketItemCount > 0 && (
+            <Tabs.Panel value="basket" style={{ flex: 1, position: "relative" }}>
+              <Box
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                }}
+              >
+                <InsertBasketPanel />
+              </Box>
+            </Tabs.Panel>
+          )}
 
           {/* Preview Tab - PDF */}
           <Tabs.Panel
@@ -1902,35 +1935,6 @@ const ResourceInspectorComponent = ({
                   flexDirection: "column",
                 }}
               >
-                {/* Insert button header */}
-                {insertMode && canInsert && onInsertFragment && (
-                  <Group
-                    p="xs"
-                    style={{
-                      borderBottom:
-                        "1px solid var(--mantine-color-default-border)",
-                      backgroundColor:
-                        "color-mix(in srgb, var(--app-accent-color), transparent 90%)",
-                    }}
-                  >
-                    <Text size="xs" fw={600} c="blue">
-                      INSERT MODE
-                    </Text>
-                    <ToolbarButton
-                      label="Insert at Cursor"
-                      icon={faPlus}
-                      onClick={() => {
-                        if (codeContent) {
-                          const snippet =
-                            `% Inserted from: ${resource.title || resource.path}\n` +
-                            codeContent;
-                          onInsertFragment(snippet);
-                        }
-                      }}
-                    />
-                  </Group>
-                )}
-
                 {codeLoading ? (
                   <LoadingState message="Loading code..." />
                 ) : codeContent ? (

@@ -20,7 +20,8 @@
     "or": "OU",
     "noResults": "Aucun résultat trouvé",
     "download": "Télécharger",
-    "print": "Imprimer"
+    "print": "Imprimer",
+    "rename": "Renommer"
   },
   "tools": {
     "packageBrowser": {
@@ -620,6 +621,19 @@
     "deleteCollectionTitle": "Supprimer Collection",
     "deleteCollectionConfirm": "Êtes-vous sûr de vouloir supprimer la collection",
     "deleteCollectionWarning": "ATTENTION : Cette action supprimera la collection et toutes ses ressources de la base de données, mais ne supprimera PAS les fichiers de votre système de fichiers.",
+    "deleteItemTitle": "Retirer de la base",
+    "deleteItemConfirm": "Voulez-vous vraiment retirer",
+    "deleteItemWarning": "L'entrée est retirée de la base de données. Le fichier sur le disque n'est pas supprimé et peut être réimporté.",
+    "createFailed": "Impossible de créer l'élément : {{message}}",
+    "deleteFailed": "Échec de la suppression : {{message}}",
+    "renameFailed": "Échec du renommage : {{message}}",
+    "importFailed": "Échec de l'importation : {{message}}",
+    "createCollectionFailed": "Impossible de créer la base : {{message}}",
+    "renameTitle": "Renommer",
+    "nameRequired": "Veuillez saisir un nom.",
+    "nameNoSeparator": "Le nom ne peut pas contenir / ou \\.",
+    "namePlaceholder": "Nom…",
+    "newItemName": "Nom",
     "newCollectionTitle": "Nouvelle Collection",
     "collectionNameLabel": "Nom Collection",
     "collectionNamePlaceholder": "ex., Mathématiques, Physique",
@@ -726,7 +740,9 @@
     "detexify": "Detexify (Symboles)",
     "tikzExamples": "Exemples TikZ",
     "templates": "Modèles",
-    "viewAllTemplates": "Voir tous les modèles"
+    "viewAllTemplates": "Voir tous les modèles",
+    "title": "Page d'accueil",
+    "comingSoon": "Bientôt disponible."
   },
   "statusBar": {
     "ready": "Prêt",

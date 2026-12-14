@@ -183,3 +183,109 @@
     padding: 0 8px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Collection menu: one tight row per collection. No header or origin strip —
+   the trigger button already names the current collection — and icon-only
+   verbs at the row end, so the whole dropdown stays short and narrow.
+   --------------------------------------------------------------------------- */
+
+.collectionDropdown {
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+}
+
+.collectionList {
+  padding: 2px 0;
+}
+
+.collectionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  padding: 1px 6px 1px 10px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.collectionRow:hover,
+.collectionRow:focus-within {
+  background: var(--mantine-color-default-hover);
+}
+
+.collectionName {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mantine-color-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.collectionName > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collectionDatabaseIcon {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.collectionRowActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.collectionAction {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+.collectionAction :global([data-position="left"]) {
+  display: none;
+}
+
+.collectionActionIcon {
+  width: 12px;
+  height: 12px;
+}
+
+.collectionAction:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+/* Moving removes the file from the previous collection: warn, do not decorate.
+   These palette steps stay legible (>= 4.5:1) on the hovered row. */
+.collectionActionMove {
+  color: var(--mantine-color-red-9);
+}
+
+:where([data-mantine-color-scheme="dark"]) .collectionActionMove {
+  color: var(--mantine-color-red-2);
+}
+
+.collectionEmpty {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--mantine-color-text);
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collectionAction {
+    transition: none;
+  }
+}

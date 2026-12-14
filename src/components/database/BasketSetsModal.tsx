@@ -1,0 +1,153 @@
+import { useEffect, useState } from "react";
+import {
+  ActionIcon,
+  Button,
+  Group,
+  Modal,
+  ScrollArea,
+  Stack,
+  Text,
+  TextInput,
+  Tooltip,
+} from "@mantine/core";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faFolderOpen, faSave, faTrash } from "@fortawesome/free-solid-svg-icons";
+import { useTranslation } from "react-i18next";
+import { useInsertBasketStore } from "../../stores/insertBasketStore";
+import {
+  deleteBasketSet,
+  loadBasketSets,
+  saveBasketSet,
+  type BasketSet,
+} from "../../services/basketSets";
+
+interface BasketSetsModalProps {
+  opened: boolean;
+  onClose: () => void;
+}
+
+export const BasketSetsModal = ({ opened, onClose }: BasketSetsModalProps) => {
+  const { t } = useTranslation();
+  const items = useInsertBasketStore((state) => state.items);
+  const addMany = useInsertBasketStore((state) => state.addMany);
+  const clear = useInsertBasketStore((state) => state.clear);
+
+  const [name, setName] = useState("");
+  const [sets, setSets] = useState<BasketSet[]>([]);
+
+  useEffect(() => {
+    if (opened) {
+      setSets(loadBasketSets());
+      setName("");
+    }
+  }, [opened]);
+
+  const handleSave = () => {
+    if (!name.trim() || items.length === 0) return;
+    saveBasketSet(name, items);
+    setSets(loadBasketSets());
+    setName("");
+  };
+
+  const handleLoad = (set: BasketSet) => {
+    clear();
+    addMany(set.items);
+    onClose();
+  };
+
+  const handleDelete = (setName: string) => {
+    deleteBasketSet(setName);
+    setSets(loadBasketSets());
+  };
+
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={t("database.basket.sets.title")}
+      centered
+      size="md"
+    >
+      <Stack gap="sm">
+        <Group gap="xs" align="flex-end">
+          <TextInput
+            style={{ flex: 1 }}
+            label={t("database.basket.sets.saveLabel")}
+            placeholder={t("database.basket.sets.namePlaceholder")}
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") handleSave();
+            }}
+          />
+          <Button
+            leftSection={<FontAwesomeIcon icon={faSave} />}
+            onClick={handleSave}
+            disabled={!name.trim() || items.length === 0}
+          >
+            {t("database.basket.sets.save")}
+          </Button>
+        </Group>
+        <Text size="xs" c="dimmed">
+          {t("database.basket.sets.current", { count: items.length })}
+        </Text>
+
+        <ScrollArea.Autosize mah={280}>
+          <Stack gap={4}>
+            {sets.length === 0 ? (
+              <Text size="xs" c="dimmed">
+                {t("database.basket.sets.empty")}
+              </Text>
+            ) : (
+              sets.map((set) => (
+                <Group
+                  key={set.name}
+                  justify="space-between"
+                  gap="xs"
+                  wrap="nowrap"
+                  p={4}
+                  style={{
+                    border: "1px solid var(--mantine-color-default-border)",
+                    borderRadius: 4,
+                  }}
+                >
+                  <Text size="xs" truncate title={set.name}>
+                    {set.name}
+                  </Text>
+                  <Group gap={4} wrap="nowrap">
+                    <Text size="xs" c="dimmed">
+                      {t("database.basket.sets.count", {
+                        count: set.items.length,
+                      })}
+                    </Text>
+                    <Tooltip label={t("database.basket.sets.load")}>
+                      <ActionIcon
+                        size="sm"
+                        variant="subtle"
+                        aria-label={t("database.basket.sets.load")}
+                        onClick={() => handleLoad(set)}
+                      >
+                        <FontAwesomeIcon icon={faFolderOpen} />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label={t("database.basket.sets.delete")}>
+                      <ActionIcon
+                        size="sm"
+                        variant="subtle"
+                        color="red"
+                        aria-label={t("database.basket.sets.delete")}
+                        onClick={() => handleDelete(set.name)}
+                      >
+                        <FontAwesomeIcon icon={faTrash} />
+                      </ActionIcon>
+                    </Tooltip>
+                  </Group>
+                </Group>
+              ))
+            )}
+          </Stack>
+        </ScrollArea.Autosize>
+      </Stack>
+    </Modal>
+  );
+};

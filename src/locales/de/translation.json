@@ -20,7 +20,8 @@
     "or": "ODER",
     "noResults": "Keine Ergebnisse gefunden",
     "download": "Herunterladen",
-    "print": "Drucken"
+    "print": "Drucken",
+    "rename": "Umbenennen"
   },
   "tools": {
     "packageBrowser": {
@@ -620,6 +621,19 @@
     "deleteCollectionTitle": "Sammlung löschen",
     "deleteCollectionConfirm": "Sind Sie sicher, dass Sie die Sammlung löschen möchten",
     "deleteCollectionWarning": "WARNUNG: Diese Aktion löscht die Sammlung und alle ihre Ressourcen aus der Datenbank, aber NICHT die Dateien von Ihrem Dateisystem.",
+    "deleteItemTitle": "Aus der Datenbank entfernen",
+    "deleteItemConfirm": "Möchten Sie wirklich entfernen",
+    "deleteItemWarning": "Der Eintrag wird aus der Datenbank entfernt. Die Datei auf der Festplatte wird nicht gelöscht und kann erneut importiert werden.",
+    "createFailed": "Element konnte nicht erstellt werden: {{message}}",
+    "deleteFailed": "Löschen fehlgeschlagen: {{message}}",
+    "renameFailed": "Umbenennen fehlgeschlagen: {{message}}",
+    "importFailed": "Import fehlgeschlagen: {{message}}",
+    "createCollectionFailed": "Datenbank konnte nicht erstellt werden: {{message}}",
+    "renameTitle": "Umbenennen",
+    "nameRequired": "Bitte geben Sie einen Namen ein.",
+    "nameNoSeparator": "Der Name darf kein / oder \\ enthalten.",
+    "namePlaceholder": "Name…",
+    "newItemName": "Name",
     "newCollectionTitle": "Neue Sammlung",
     "collectionNameLabel": "Sammlungsname",
     "collectionNamePlaceholder": "z.B. Mathematik, Physik",
@@ -761,7 +775,9 @@
     "detexify": "Detexify (Symbole)",
     "tikzExamples": "TikZ Beispiele",
     "templates": "Vorlagen",
-    "viewAllTemplates": "Alle Vorlagen anzeigen"
+    "viewAllTemplates": "Alle Vorlagen anzeigen",
+    "title": "Startseite",
+    "comingSoon": "Demnächst verfügbar."
   },
   "statusBar": {
     "ready": "Bereit",

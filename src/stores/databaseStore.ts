@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import i18n from "../i18n";
 import { markPerf } from "../services/perfMarks";
+
+// Sentinel returned by `import_file_cmd` when the file already lives inside the
+// target collection, followed by the collection name.
+const IMPORT_ALREADY_IN_COLLECTION = "ALREADY_IN_COLLECTION:";
 
 // Perf diagnostic: each fetch gets its own mark name, so the harness sees every
 // one instead of only the first (the panel also fetches at startup). Inert
@@ -49,6 +54,17 @@ export interface LatexFileResource extends Resource {
   metadata: LatexFileMetadata;
 }
 
+export interface CollectionStats {
+  collection: string;
+  fileCount: number;
+  chapterCount: number;
+  sectionCount: number;
+  subsectionCount: number;
+  tagCount: number;
+  imageCount: number;
+  lastModified?: string | null;
+}
+
 interface DatabaseState {
   collections: Collection[];
   resources: Resource[];
@@ -59,6 +75,11 @@ interface DatabaseState {
   loadedCollections: string[];
 
   allLoadedResources: Resource[];
+  /** Aggregates per loaded collection, keyed by collection name. They are read
+   *  from the junction tables on the backend; never derived from the legacy
+   *  `metadata` JSON column, which is empty for typed resources. */
+  collectionStats: Record<string, CollectionStats>;
+  fetchCollectionStats: () => Promise<void>;
   isWizardOpen: boolean;
   setWizardOpen: (open: boolean) => void;
 
@@ -103,18 +124,16 @@ interface DatabaseState {
   ) => Promise<Resource[]>;
   updateResourceKind: (id: string, kind: string) => Promise<void>;
   moveResource: (id: string, newCollection: string) => Promise<void>;
-  compileResource: (id: string) => Promise<string>; // Returns PDF path
+  compileResource: (
+    id: string,
+    preambleOverride?: string,
+  ) => Promise<string>; // Returns PDF path
   getResourceById: (id: string) => Promise<Resource | null>;
 
   // Graph
   graphLinks: GraphLink[];
   fetchGraphLinks: () => Promise<void>;
 
-  // Insert Mode
-  insertMode: boolean;
-  insertTargetDocumentId: string | null;
-  setInsertMode: (active: boolean, targetDocId?: string | null) => void;
-  toggleInsertMode: (targetDocId?: string | null) => void;
 }
 
 export interface GraphLink {
@@ -187,6 +206,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   error: null,
   loadedCollections: [],
   allLoadedResources: [],
+  collectionStats: {},
 
   fetchCollections: async () => {
     set({ isLoading: true, error: null });
@@ -358,6 +378,31 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 
+  fetchCollectionStats: async () => {
+    const { loadedCollections } = get();
+    if (loadedCollections.length === 0) {
+      set({ collectionStats: {} });
+      return;
+    }
+
+    try {
+      // One IPC call for every loaded collection; the sidebar reads these
+      // instead of folding `allLoadedResources.metadata`, which holds no
+      // hierarchy for resources saved through the typed editors.
+      const stats = await invoke<CollectionStats[]>(
+        "get_collection_stats_cmd",
+        { collections: loadedCollections },
+      );
+      set({
+        collectionStats: Object.fromEntries(
+          stats.map((entry) => [entry.collection, entry]),
+        ),
+      });
+    } catch (err) {
+      console.error("Failed to load collection stats:", err);
+    }
+  },
+
   importFolder: async (path: string, name: string) => {
     invalidateResourcesCache();
     set({ isLoading: true });
@@ -504,7 +549,22 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       await get().fetchResourcesForLoadedCollections();
       set({ isLoading: false });
     } catch (err: any) {
-      set({ error: err.toString(), isLoading: false });
+      const message = err instanceof Error ? err.message : String(err);
+      set({ error: message, isLoading: false });
+      // Callers must be able to tell a real import from a cancelled one: a file
+      // that is already in the target collection surfaces a dedicated marker
+      // from the backend, which becomes a human-readable message here.
+      if (message.startsWith(IMPORT_ALREADY_IN_COLLECTION)) {
+        const target = message
+          .slice(IMPORT_ALREADY_IN_COLLECTION.length)
+          .replace(/^:/, "");
+        throw new Error(
+          i18n.t("editorActionBar.alreadyInCollection", {
+            collection: target,
+          }),
+        );
+      }
+      throw new Error(message);
     }
   },
 
@@ -613,9 +673,12 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 
-  compileResource: async (id: string) => {
+  compileResource: async (id: string, preambleOverride?: string) => {
     try {
-      return await invoke("compile_resource_cmd", { id });
+      return await invoke("compile_resource_cmd", {
+        id,
+        preambleOverride: preambleOverride ?? null,
+      });
     } catch (err: any) {
       console.error("Failed to compile resource", err);
       throw err;
@@ -651,20 +714,4 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 
-  // Insert Mode
-  insertMode: false,
-  insertTargetDocumentId: null,
-  setInsertMode: (active: boolean, targetDocId?: string | null) => {
-    set({
-      insertMode: active,
-      insertTargetDocumentId: active ? (targetDocId ?? null) : null,
-    });
-  },
-  toggleInsertMode: (targetDocId?: string | null) => {
-    const { insertMode } = get();
-    set({
-      insertMode: !insertMode,
-      insertTargetDocumentId: !insertMode ? (targetDocId ?? null) : null,
-    });
-  },
 }));

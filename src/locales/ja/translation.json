@@ -20,7 +20,8 @@
     "or": "または",
     "noResults": "結果が見つかりません",
     "download": "ダウンロード",
-    "print": "印刷"
+    "print": "印刷",
+    "rename": "名前を変更"
   },
   "tools": {
     "packageBrowser": {
@@ -645,6 +646,19 @@
     "deleteCollectionTitle": "データベースを削除",
     "deleteCollectionConfirm": "このデータベースを削除してもよろしいですか",
     "deleteCollectionWarning": "警告: この操作はデータベースとそのすべてのリソースを削除しますが、ファイルシステムからファイルは*削除しません*。",
+    "deleteItemTitle": "データベースから削除",
+    "deleteItemConfirm": "削除してもよろしいですか:",
+    "deleteItemWarning": "エントリはデータベースから削除されます。ディスク上のファイルは削除されず、再度インポートできます。",
+    "createFailed": "作成できませんでした: {{message}}",
+    "deleteFailed": "削除に失敗しました: {{message}}",
+    "renameFailed": "名前の変更に失敗しました: {{message}}",
+    "importFailed": "インポートに失敗しました: {{message}}",
+    "createCollectionFailed": "データベースを作成できませんでした: {{message}}",
+    "renameTitle": "名前を変更",
+    "nameRequired": "名前を入力してください。",
+    "nameNoSeparator": "名前に / や \\ は使用できません。",
+    "namePlaceholder": "名前…",
+    "newItemName": "名前",
     "newCollectionTitle": "新しいデータベース",
     "collectionNameLabel": "データベース名",
     "collectionNamePlaceholder": "例: 数学, 物理学",
@@ -751,7 +765,9 @@
     "detexify": "Detexify (記号認識)",
     "tikzExamples": "TikZ 例",
     "templates": "テンプレート",
-    "viewAllTemplates": "すべてのテンプレートを表示"
+    "viewAllTemplates": "すべてのテンプレートを表示",
+    "title": "スタートページ",
+    "comingSoon": "近日公開。"
   },
   "editorToolbar": {
     "bold": "太字 (\\textbf)",

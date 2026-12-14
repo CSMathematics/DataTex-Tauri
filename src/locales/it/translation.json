@@ -20,7 +20,8 @@
     "or": "O",
     "noResults": "Nessun risultato trovato",
     "download": "Scarica",
-    "print": "Stampa"
+    "print": "Stampa",
+    "rename": "Rinomina"
   },
   "tools": {
     "packageBrowser": {
@@ -620,6 +621,19 @@
     "deleteCollectionTitle": "Elimina Collezione",
     "deleteCollectionConfirm": "Sei sicuro di voler eliminare la collezione",
     "deleteCollectionWarning": "ATTENZIONE: Questa azione eliminerà la collezione e tutte le sue risorse dal database, ma NON eliminerà i file dal tuo file system.",
+    "deleteItemTitle": "Rimuovi dal database",
+    "deleteItemConfirm": "Sei sicuro di voler rimuovere",
+    "deleteItemWarning": "La voce viene rimossa dal database. Il file su disco non viene eliminato e può essere reimportato.",
+    "createFailed": "Impossibile creare l'elemento: {{message}}",
+    "deleteFailed": "Eliminazione non riuscita: {{message}}",
+    "renameFailed": "Rinomina non riuscita: {{message}}",
+    "importFailed": "Importazione non riuscita: {{message}}",
+    "createCollectionFailed": "Impossibile creare il database: {{message}}",
+    "renameTitle": "Rinomina",
+    "nameRequired": "Inserisci un nome.",
+    "nameNoSeparator": "Il nome non può contenere / o \\.",
+    "namePlaceholder": "Nome…",
+    "newItemName": "Nome",
     "newCollectionTitle": "Nuova Collezione",
     "collectionNameLabel": "Nome Collezione",
     "collectionNamePlaceholder": "es., Matematica, Fisica",
@@ -726,7 +740,9 @@
     "detexify": "Detexify (Simboli)",
     "tikzExamples": "Esempi TikZ",
     "templates": "Modelli",
-    "viewAllTemplates": "Vedi tutti i modelli"
+    "viewAllTemplates": "Vedi tutti i modelli",
+    "title": "Pagina iniziale",
+    "comingSoon": "In arrivo."
   },
   "statusBar": {
     "ready": "Pronto",

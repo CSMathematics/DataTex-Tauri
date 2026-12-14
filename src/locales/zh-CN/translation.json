@@ -18,7 +18,8 @@
     "newFolder": "新建文件夹",
     "empty": "空",
     "or": "或",
-   "noResults": "未找到结果"
+   "noResults": "未找到结果",
+    "rename": "重命名"
   },
   "tools": {
     "packageBrowser": {
@@ -643,6 +644,19 @@
     "deleteCollectionTitle": "删除数据库",
     "deleteCollectionConfirm": "确定要删除数据库吗",
     "deleteCollectionWarning": "警告: 此操作将删除数据库及其所有资源，但*不会*从文件系统中删除您的文件。",
+    "deleteItemTitle": "从数据库中移除",
+    "deleteItemConfirm": "确定要移除",
+    "deleteItemWarning": "该条目将从数据库中移除。磁盘上的文件不会被删除，可以重新导入。",
+    "createFailed": "无法创建项目：{{message}}",
+    "deleteFailed": "删除失败：{{message}}",
+    "renameFailed": "重命名失败：{{message}}",
+    "importFailed": "导入失败：{{message}}",
+    "createCollectionFailed": "无法创建数据库：{{message}}",
+    "renameTitle": "重命名",
+    "nameRequired": "请输入名称。",
+    "nameNoSeparator": "名称不能包含 / 或 \\。",
+    "namePlaceholder": "名称…",
+    "newItemName": "名称",
     "newCollectionTitle": "新数据库",
     "collectionNameLabel": "数据库名称",
     "collectionNamePlaceholder": "例如: 数学, 物理",
@@ -749,7 +763,9 @@
     "detexify": "Detexify (符号识别)",
     "tikzExamples": "TikZ 示例",
     "templates": "模板",
-    "viewAllTemplates": "查看所有模板"
+    "viewAllTemplates": "查看所有模板",
+    "title": "起始页",
+    "comingSoon": "即将推出。"
   },
   "editorToolbar": {
     "bold": "粗体 (\\textbf)",

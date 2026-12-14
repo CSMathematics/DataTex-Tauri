@@ -67,6 +67,7 @@ impl DatabaseManager {
             include_str!("../../migrations/021_bibliography_pdf_annotations.sql"), // 20
             include_str!("../../migrations/022_bibliography_federation.sql"), // 21
             include_str!("../../migrations/023_package_studio_presets.sql"), // 22
+            include_str!("../../migrations/024_local_file_history.sql"), // 23
         ];
 
         // `user_version` is the number of successfully applied entries in `schemas`.
@@ -556,7 +557,7 @@ mod tests {
             .await
             .expect("fresh schema should initialize");
 
-        assert_eq!(user_version(&pool).await, 22);
+        assert_eq!(user_version(&pool).await, 23);
         for table in [
             "resources",
             "resource_files",
@@ -573,6 +574,7 @@ mod tests {
             "bib_history",
             "resource_dtx",
             "resource_ins",
+            "file_history",
         ] {
             let count: (i64,) = sqlx::query_as(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -649,7 +651,7 @@ mod tests {
             .await
             .expect("idempotent replay should succeed");
 
-        assert_eq!(user_version(&pool).await, 22);
+        assert_eq!(user_version(&pool).await, 23);
         let title: (String,) =
             sqlx::query_as("SELECT title FROM resources WHERE id = 'legacy-resource'")
                 .fetch_one(&pool)
@@ -673,7 +675,7 @@ mod tests {
             .await
             .expect("legacy sentinel should replay safely");
 
-        assert_eq!(user_version(&pool).await, 22);
+        assert_eq!(user_version(&pool).await, 23);
     }
 
     #[tokio::test]
@@ -682,7 +684,7 @@ mod tests {
         DatabaseManager::init_schema(&pool)
             .await
             .expect("initial schema");
-        sqlx::query("PRAGMA user_version = 23")
+        sqlx::query("PRAGMA user_version = 24")
             .execute(&pool)
             .await
             .expect("simulate newer application schema");
@@ -692,7 +694,7 @@ mod tests {
             .expect_err("newer schema must be rejected");
 
         assert!(error.to_string().contains("newer than supported"));
-        assert_eq!(user_version(&pool).await, 23);
+        assert_eq!(user_version(&pool).await, 24);
     }
 
     #[tokio::test]
@@ -884,7 +886,7 @@ mod tests {
             .await
             .expect("safe JSON backfill");
 
-        assert_eq!(user_version(&pool).await, 22);
+        assert_eq!(user_version(&pool).await, 23);
         let existing_description: (Option<String>,) = sqlx::query_as(
             "SELECT file_description FROM resource_files WHERE resource_id = 'existing-file'",
         )
@@ -1027,6 +1029,6 @@ mod tests {
         .await
         .expect("existing row after repeat");
         assert_eq!(existing_after_repeat.0.as_deref(), Some("keep typed data"));
-        assert_eq!(user_version(&pool).await, 22);
+        assert_eq!(user_version(&pool).await, 23);
     }
 }

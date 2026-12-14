@@ -12,6 +12,7 @@ import {
 import type { OnMount } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import { useDroppable } from "@dnd-kit/core";
+import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -944,6 +945,26 @@ export const EditorArea = React.memo<EditorAreaProps>(
       }
     };
 
+    // Importing a file that already lives in the target collection is a refused
+    // action, not a crash: say so instead of closing the menu silently.
+    const handleImportToCollection = useCallback(
+      async (collectionName: string) => {
+        try {
+          await importFile(activeFileId, collectionName);
+        } catch (error) {
+          notifications.show({
+            title: t("documentActions.importBlocked"),
+            message:
+              error instanceof Error
+                ? error.message
+                : t("documentActions.importFailed"),
+            color: "orange",
+          });
+        }
+      },
+      [importFile, activeFileId, t],
+    );
+
     const handleCopy = async () => {
       if (!editorInstance) return;
       const selection = editorInstance.getSelection();
@@ -1305,13 +1326,14 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     onSelectEngine={handleSelectEngine}
                     collection={currentResource?.collection}
                     collections={collections}
-                    onAddToCollection={(name) => importFile(activeFileId, name)}
+                    onAddToCollection={handleImportToCollection}
                     onRemoveFromCollection={() =>
                       deleteResource(currentResource!.id)
                     }
                     onMoveToCollection={(name) =>
                       moveResource(currentResource!.id, name)
                     }
+                    onCopyToCollection={handleImportToCollection}
                     showPdf={showPdf}
                     onTogglePdf={onTogglePdf}
                   />
