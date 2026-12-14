@@ -16,6 +16,7 @@ import {
   useComputedColorScheme,
 } from "@mantine/core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import {
   faFileCirclePlus,
   faWandMagicSparkles,
@@ -29,6 +30,155 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { templates } from "../../services/templateService";
 
+import classes from "./StartPage.module.css";
+
+/** How many recent projects the start page lists before it gets noisy. */
+const MAX_RECENT_PROJECTS = 5;
+
+/** How many templates are shown inline; the rest live behind the modal. */
+const MAX_QUICK_TEMPLATES = 3;
+
+/**
+ * Open an external page in a new tab.
+ *
+ * `noopener,noreferrer` keeps the opened site from reaching back into the
+ * app window through `window.opener`; the Tauri build has no reason to give
+ * a documentation page that handle.
+ */
+const openExternal = (url: string) => {
+  window.open(url, "_blank", "noopener,noreferrer");
+};
+
+const DOCUMENTATION_URL = "https://www.latex-project.org/help/documentation/";
+
+const QUICK_LINKS: { titleKey: string; url: string }[] = [
+  {
+    titleKey: "startPage.latexCheatsheet",
+    url: "https://wch.github.io/latexsheet/latexsheet.pdf",
+  },
+  { titleKey: "startPage.ctanSearch", url: "https://ctan.org/" },
+  {
+    titleKey: "startPage.detexify",
+    url: "https://detexify.kirelabs.org/classify.html",
+  },
+  { titleKey: "startPage.tikzExamples", url: "https://texample.net/tikz/examples/" },
+];
+
+interface ActionCardProps {
+  icon: IconDefinition;
+  color: string;
+  title: string;
+  description: string;
+  onClick?: () => void;
+}
+
+// Defined at module scope on purpose: components declared inside the render
+// body get a new identity on every render, which remounts their subtree.
+const ActionCard: React.FC<ActionCardProps> = ({
+  icon,
+  color,
+  title,
+  description,
+  onClick,
+}) => {
+  const disabled = !onClick;
+
+  return (
+    <UnstyledButton
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-disabled={disabled}
+      className={
+        disabled
+          ? `${classes.actionCard} ${classes.actionCardDisabled}`
+          : `${classes.actionCard} ${classes.actionCardActive}`
+      }
+      style={{ width: "100%", height: "100%" }}
+    >
+      <Card
+        shadow="sm"
+        padding="lg"
+        radius="md"
+        withBorder
+        bg="var(--mantine-color-default)"
+        style={{ height: "100%" }}
+      >
+        <Group align="flex-start" wrap="nowrap">
+          <ThemeIcon size={40} radius="md" variant="light" color={color}>
+            <FontAwesomeIcon
+              icon={icon}
+              aria-hidden="true"
+              style={{ width: 24, height: 24 }}
+            />
+          </ThemeIcon>
+          <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+            <Text size="md" fw={700}>
+              {title}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {description}
+            </Text>
+          </Stack>
+        </Group>
+      </Card>
+    </UnstyledButton>
+  );
+};
+
+interface QuickLinkProps {
+  title: string;
+  url: string;
+}
+
+const QuickLink: React.FC<QuickLinkProps> = ({ title, url }) => (
+  <UnstyledButton
+    type="button"
+    onClick={() => openExternal(url)}
+    className={classes.quickLink}
+    style={{ width: "100%" }}
+  >
+    <Group justify="space-between" px="sm" py="xs" style={{ borderRadius: 8 }}>
+      <Group gap="xs" wrap="nowrap">
+        <ThemeIcon variant="transparent" size="sm" color="gray">
+          <FontAwesomeIcon
+            icon={faExternalLinkAlt}
+            aria-hidden="true"
+            style={{ width: 14, height: 14 }}
+          />
+        </ThemeIcon>
+        <Text size="sm" c="dimmed">
+          {title}
+        </Text>
+      </Group>
+      <FontAwesomeIcon
+        icon={faChevronRight}
+        aria-hidden="true"
+        style={{
+          width: 14,
+          height: 14,
+          color: "var(--mantine-color-dimmed)",
+        }}
+      />
+    </Group>
+  </UnstyledButton>
+);
+
+const SectionTitle: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => (
+  <Text
+    fw={700}
+    c="dimmed"
+    size="sm"
+    tt="uppercase"
+    className={classes.sectionTitle}
+    style={{ letterSpacing: 1 }}
+  >
+    {children}
+  </Text>
+);
+
 interface StartPageProps {
   onCreateEmpty: () => void;
   onOpenWizard: () => void;
@@ -36,7 +186,11 @@ interface StartPageProps {
   recentProjects?: string[];
   onOpenRecent?: (path: string) => void;
   onOpenDatabase: () => void;
-  onOpenExamGenerator: () => void;
+  /**
+   * Optional until the exam generator ships: when omitted the card renders
+   * disabled instead of looking clickable and doing nothing.
+   */
+  onOpenExamGenerator?: () => void;
   onOpenPackageBrowser: () => void;
   onOpenTemplateModal: () => void;
   onOpenFile?: () => void;
@@ -55,357 +209,240 @@ export const StartPage: React.FC<StartPageProps> = ({
   onOpenFile,
 }) => {
   const { t } = useTranslation();
-  const colorScheme = useComputedColorScheme("dark", {
-    getInitialValueInEffect: true,
-  });
+  // `getInitialValueInEffect: false` (the default) reads the scheme during the
+  // first render, so the logo does not flash the wrong opacity on light themes.
+  const colorScheme = useComputedColorScheme("dark");
 
-  const ActionCard = ({ icon, color, title, description, onClick }: any) => (
-    <UnstyledButton onClick={onClick} style={{ width: "100%" }}>
-    <Card
-    shadow="sm"
-    padding="lg"
-    radius="md"
-    withBorder
-    bg="var(--mantine-color-default)"
-    style={{
-      transition: "transform 0.2s, border-color 0.2s",
-      height: "100%",
-      ":hover": {
-        transform: "translateY(-2px)",
-                                                                             borderColor: "var(--mantine-color-blue-6)",
-      },
-    }}
-    >
-    <Group align="start" wrap="nowrap">
-    <ThemeIcon size={40} radius="md" variant="light" color={color}>
-    <FontAwesomeIcon icon={icon} style={{ width: 24, height: 24 }} />
-    </ThemeIcon>
-    <Stack gap={4} style={{ flex: 1 }}>
-    <Text size="md" fw={700}>
-    {title}
-    </Text>
-    <Text size="xs" c="dimmed">
-    {description}
-    </Text>
-    </Stack>
-    </Group>
-    </Card>
-    </UnstyledButton>
-  );
-
-  const QuickLink = ({ title, url }: { title: string; url: string }) => (
-    <UnstyledButton
-    onClick={() => window.open(url, "_blank")}
-    style={{ width: "100%" }}
-    >
-    <Group
-    justify="space-between"
-    px="sm"
-    py="xs"
-    style={{
-      borderRadius: 8,
-      transition: "0.2s",
-      ":hover": { backgroundColor: "var(--mantine-color-default-hover)" },
-    }}
-    >
-    <Group gap="xs">
-    <ThemeIcon variant="transparent" size="sm" color="gray">
-    <FontAwesomeIcon
-    icon={faExternalLinkAlt}
-    style={{ width: 14, height: 14 }}
-    />
-    </ThemeIcon>
-    <Text size="sm" c="gray.3">
-    {title}
-    </Text>
-    </Group>
-    <FontAwesomeIcon
-    icon={faChevronRight}
-    style={{
-      width: 14,
-      height: 14,
-      color: "var(--mantine-color-dimmed)",
-    }}
-    />
-    </Group>
-    </UnstyledButton>
-  );
+  const visibleRecentProjects = recentProjects.slice(0, MAX_RECENT_PROJECTS);
+  const visibleTemplates = templates.slice(0, MAX_QUICK_TEMPLATES);
 
   return (
-    <ScrollArea h="100%" bg="var(--app-bg)">
-    <Container size="xl" py={50}>
-    <Stack gap={40}>
-    {/* Hero Section */}
-    <Box
-    style={{
-      //   background: 'linear-gradient(45deg, var(--mantine-color-blue-9), var(--mantine-color-dark-8))',
-      padding: "40px",
-      borderRadius: "16px",
-      //   border: "1px solid var(--mantine-color-dark-6)",
-    }}
+    <ScrollArea
+      h="100%"
+      bg="var(--app-bg)"
+      className="start-page"
+      aria-label={t("startPage.title", { defaultValue: "Start page" })}
     >
-    <Group align="flex-start" justify="center">
-    <Box>
-    <Group justify="center">
-    <img
-    src="./DatatexLogo.svg"
-    alt="DataTex Logo"
-    style={{
-      width: "100%",
-      height: 200,
-      opacity: colorScheme === "dark" ? 0.4 : 0.8,
-      filter: colorScheme === "dark" ? "none" : "invert(1)",
-          transition: "filter 0.3s ease, opacity 0.3s ease",
-    }}
-    />
-    <UnstyledButton
-    onClick={() =>
-      window.open(
-        "https://www.latex-project.org/help/documentation/",
-        "_blank",
-      )
-    }
-    >
-    <Badge
-    variant="gradient"
-    gradient={{ from: "blue", to: "cyan" }}
-    size="lg"
-    style={{ cursor: "pointer" }}
-    >
-    Documentation
-    </Badge>
-    </UnstyledButton>
-    <UnstyledButton
-    onClick={() => window.open("https://github.com/", "_blank")}
-    >
-    <Badge
-    variant="outline"
-    color="gray"
-    size="lg"
-    style={{ cursor: "pointer" }}
-    >
-    GitHub
-    </Badge>
-    </UnstyledButton>
-    </Group>
-    </Box>
-    {/* <FontAwesomeIcon icon={faWandMagicSparkles} style={{ width: 120, height: 120, opacity: 0.1, color: 'white' }} /> */}
-    </Group>
-    </Box>
+      <Container size="xl" py={50}>
+        <Stack gap={40}>
+          {/* Hero Section */}
+          <Box
+            style={{
+              padding: "40px",
+              borderRadius: "16px",
+              display: "flex",
+              justifyContent: "center",
+            }}
+          >
+            <Stack gap="md" align="center">
+              <img
+                src="/DatatexLogo.svg"
+                alt="DataTex"
+                className={classes.logoContainer}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  height: 200,
+                  objectFit: "contain",
+                  opacity: colorScheme === "dark" ? 0.4 : 0.8,
+                  filter: colorScheme === "dark" ? "none" : "invert(1)",
+                  transition: "filter 0.3s ease, opacity 0.3s ease",
+                }}
+              />
+              <Group justify="center" gap="sm">
+                <UnstyledButton
+                  type="button"
+                  onClick={() => openExternal(DOCUMENTATION_URL)}
+                >
+                  <Badge
+                    variant="gradient"
+                    gradient={{ from: "blue", to: "cyan" }}
+                    size="lg"
+                    style={{ cursor: "pointer" }}
+                  >
+                    {t("startPage.documentation")}
+                  </Badge>
+                </UnstyledButton>
+              </Group>
+            </Stack>
+          </Box>
 
-    <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xl">
-    {/* Main Actions - Takes up 2 columns on medium screens */}
-    <Stack gap="lg" style={{ gridColumn: "span 2" }}>
-    <Text
-    fw={700}
-    c="dimmed"
-    size="sm"
-    tt="uppercase"
-    style={{ letterSpacing: 1 }}
-    >
-    {t("startPage.getStarted")}
-    </Text>
-    <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
-    <ActionCard
-    icon={faFileCirclePlus}
-    color="gray"
-    title={t("startPage.emptyFile")}
-    description={t("startPage.emptyFileDesc")}
-    onClick={onCreateEmpty}
-    />
-    <ActionCard
-    icon={faFolderOpen}
-    color="blue"
-    title={t("startPage.openExisting")}
-    description={t("startPage.openExistingDesc")}
-    onClick={onOpenFile}
-    />
-    <ActionCard
-    icon={faWandMagicSparkles}
-    color="violet"
-    title="Preamble Wizard"
-    description={t("startPage.preambleWizardDesc")}
-    onClick={onOpenWizard}
-    />
-    </SimpleGrid>
+          <SimpleGrid cols={{ base: 1, md: 3 }} spacing="xl">
+            {/* Main Actions - Takes up 2 columns on medium screens */}
+            <Stack gap="lg" style={{ gridColumn: "span 2" }}>
+              <SectionTitle>{t("startPage.getStarted")}</SectionTitle>
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="md">
+                <ActionCard
+                  icon={faFileCirclePlus}
+                  color="gray"
+                  title={t("startPage.emptyFile")}
+                  description={t("startPage.emptyFileDesc")}
+                  onClick={onCreateEmpty}
+                />
+                <ActionCard
+                  icon={faFolderOpen}
+                  color="blue"
+                  title={t("startPage.openExisting")}
+                  description={t("startPage.openExistingDesc")}
+                  onClick={onOpenFile}
+                />
+                <ActionCard
+                  icon={faWandMagicSparkles}
+                  color="violet"
+                  title={t("startPage.preambleWizard", {
+                    defaultValue: "Preamble Wizard",
+                  })}
+                  description={t("startPage.preambleWizardDesc")}
+                  onClick={onOpenWizard}
+                />
+              </SimpleGrid>
 
-    <Text
-    fw={700}
-    c="dimmed"
-    size="sm"
-    tt="uppercase"
-    mt="md"
-    style={{ letterSpacing: 1 }}
-    >
-    {t("startPage.databaseTools")}
-    </Text>
-    <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
-    <ActionCard
-    icon={faFileSignature}
-    color="teal"
-    title={t("startPage.examGenerator")}
-    description={t("startPage.examGeneratorDesc")}
-    onClick={onOpenExamGenerator}
-    />
-    <ActionCard
-    icon={faDatabase}
-    color="cyan"
-    title={t("startPage.browseDatabase")}
-    description={t("startPage.browseDatabaseDesc")}
-    onClick={onOpenDatabase}
-    />
-    <ActionCard
-    icon={faBoxOpen}
-    color="indigo"
-    title={t("startPage.packageBrowser")}
-    description={t("startPage.packageBrowserDesc")}
-    onClick={onOpenPackageBrowser}
-    />
-    </SimpleGrid>
+              <SectionTitle>{t("startPage.databaseTools")}</SectionTitle>
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="md">
+                <ActionCard
+                  icon={faFileSignature}
+                  color="teal"
+                  title={t("startPage.examGenerator")}
+                  description={
+                    onOpenExamGenerator
+                      ? t("startPage.examGeneratorDesc")
+                      : t("startPage.comingSoon", {
+                          defaultValue: "Coming soon.",
+                        })
+                  }
+                  onClick={onOpenExamGenerator}
+                />
+                <ActionCard
+                  icon={faDatabase}
+                  color="cyan"
+                  title={t("startPage.browseDatabase")}
+                  description={t("startPage.browseDatabaseDesc")}
+                  onClick={onOpenDatabase}
+                />
+                <ActionCard
+                  icon={faBoxOpen}
+                  color="indigo"
+                  title={t("startPage.packageBrowser")}
+                  description={t("startPage.packageBrowserDesc")}
+                  onClick={onOpenPackageBrowser}
+                />
+              </SimpleGrid>
 
-    <Divider
-    label={t("startPage.recentProjects")}
-    labelPosition="left"
-    my="xs"
-    />
+              <Divider
+                label={t("startPage.recentProjects")}
+                labelPosition="left"
+                my="xs"
+              />
 
-    {recentProjects.length > 0 ? (
-      <Card withBorder bg="var(--mantine-color-default)" p={0}>
-      <Stack gap={0}>
-      {recentProjects.map((path, idx) => (
-        <UnstyledButton
-        key={idx}
-        onClick={() => onOpenRecent && onOpenRecent(path)}
-        p="md"
-        style={{
-          borderBottom:
-          idx < recentProjects.length - 1
-          ? "1px solid var(--mantine-color-default-border)"
-          : "none",
-          transition: "background-color 0.2s",
-          ":hover": {
-            backgroundColor:
-            "var(--mantine-color-default-hover)",
-          },
-        }}
-        >
-        <Group>
-        <ThemeIcon color="yellow" variant="light" size="lg">
-        <FontAwesomeIcon
-        icon={faClock}
-        style={{ width: 18, height: 18 }}
-        />
-        </ThemeIcon>
-        <Box style={{ flex: 1, overflow: "hidden" }}>
-        <Text size="sm" fw={500} truncate>
-        {path.split(/[/\\]/).pop()}
-        </Text>
-        <Text size="xs" c="dimmed" truncate>
-        {path}
-        </Text>
-        </Box>
-        <FontAwesomeIcon
-        icon={faChevronRight}
-        style={{ width: 16, height: 16, color: "gray" }}
-        />
-        </Group>
-        </UnstyledButton>
-      ))}
-      </Stack>
-      </Card>
-    ) : (
-      <Text c="dimmed" fs="italic" size="sm">
-      {t("startPage.noRecentProjects")}
-      </Text>
-    )}
-    </Stack>
+              {visibleRecentProjects.length > 0 ? (
+                <Card withBorder bg="var(--mantine-color-default)" p={0}>
+                  <Stack gap={0}>
+                    {visibleRecentProjects.map((path, idx) => (
+                      <UnstyledButton
+                        key={path}
+                        type="button"
+                        onClick={() => onOpenRecent?.(path)}
+                        p="md"
+                        className={classes.recentProjectItem}
+                        style={{
+                          borderBottom:
+                            idx < visibleRecentProjects.length - 1
+                              ? "1px solid var(--mantine-color-default-border)"
+                              : "none",
+                        }}
+                      >
+                        <Group wrap="nowrap">
+                          <ThemeIcon color="yellow" variant="light" size="lg">
+                            <FontAwesomeIcon
+                              icon={faClock}
+                              aria-hidden="true"
+                              style={{ width: 18, height: 18 }}
+                            />
+                          </ThemeIcon>
+                          <Box style={{ flex: 1, minWidth: 0 }}>
+                            <Text size="sm" fw={500} truncate>
+                              {path.split(/[/\\]/).pop()}
+                            </Text>
+                            <Text size="xs" c="dimmed" truncate>
+                              {path}
+                            </Text>
+                          </Box>
+                          <FontAwesomeIcon
+                            icon={faChevronRight}
+                            aria-hidden="true"
+                            style={{
+                              width: 16,
+                              height: 16,
+                              color: "var(--mantine-color-dimmed)",
+                            }}
+                          />
+                        </Group>
+                      </UnstyledButton>
+                    ))}
+                  </Stack>
+                </Card>
+              ) : (
+                <Text c="dimmed" fs="italic" size="sm">
+                  {t("startPage.noRecentProjects")}
+                </Text>
+              )}
+            </Stack>
 
-    {/* Sidebar Column - Quick Links & Templates */}
-    <Stack gap="lg">
-    <Text
-    fw={700}
-    c="dimmed"
-    size="sm"
-    tt="uppercase"
-    style={{ letterSpacing: 1 }}
-    >
-    {t("startPage.quickResources")}
-    </Text>
-    <Card withBorder bg="var(--mantine-color-default)" padding="sm">
-    <Stack gap={4}>
-    <QuickLink
-    title={t("startPage.latexCheatsheet")}
-    url="https://wch.github.io/latexsheet/latexsheet.pdf"
-    />
-    <QuickLink
-    title={t("startPage.ctanSearch")}
-    url="https://ctan.org/"
-    />
-    <QuickLink
-    title={t("startPage.detexify")}
-    url="https://detexify.kirelabs.org/classify.html"
-    />
-    <QuickLink
-    title={t("startPage.tikzExamples")}
-    url="https://texample.net/tikz/examples/"
-    />
-    </Stack>
-    </Card>
+            {/* Sidebar Column - Quick Links & Templates */}
+            <Stack gap="lg">
+              <SectionTitle>{t("startPage.quickResources")}</SectionTitle>
+              <Card withBorder bg="var(--mantine-color-default)" padding="sm">
+                <Stack gap={4}>
+                  {QUICK_LINKS.map(({ titleKey, url }) => (
+                    <QuickLink key={url} title={t(titleKey)} url={url} />
+                  ))}
+                </Stack>
+              </Card>
 
-    <Text
-    fw={700}
-    c="dimmed"
-    size="sm"
-    tt="uppercase"
-    mt="md"
-    style={{ letterSpacing: 1 }}
-    >
-    {t("startPage.templates")}
-    </Text>
-    <Stack gap="xs">
-    {templates.slice(0, 3).map((tmpl) => (
-      <UnstyledButton
-      key={tmpl.id}
-      onClick={() => onCreateFromTemplate(tmpl.content)}
-      >
-      <Card
-      withBorder
-      padding="xs"
-      bg="var(--mantine-color-default)"
-      style={{
-        transition: "0.2s",
-        ":hover": {
-          borderColor: "var(--mantine-color-blue-6)",
-        },
-      }}
-      >
-      <Group justify="space-between" mb={4}>
-      <Text fw={600} size="xs" c="gray.3">
-      {tmpl.name}
-      </Text>
-      <Badge size="xs" variant="outline">
-      {tmpl.id}
-      </Badge>
-      </Group>
-      <Text c="dimmed" size="xs" lineClamp={1}>
-      {tmpl.description}
-      </Text>
-      </Card>
-      </UnstyledButton>
-    ))}
-    <UnstyledButton
-    onClick={onOpenTemplateModal}
-    style={{ textAlign: "center" }}
-    >
-    <Text size="xs" c="blue" td="underline">
-    {t("startPage.viewAllTemplates")}
-    </Text>
-    </UnstyledButton>
-    </Stack>
-    </Stack>
-    </SimpleGrid>
-    </Stack>
-    </Container>
+              <Box mt="md">
+                <SectionTitle>{t("startPage.templates")}</SectionTitle>
+              </Box>
+              <Stack gap="xs">
+                {visibleTemplates.map((tmpl) => (
+                  <UnstyledButton
+                    key={tmpl.id}
+                    type="button"
+                    onClick={() => onCreateFromTemplate(tmpl.content)}
+                    className={classes.templateCard}
+                  >
+                    <Card
+                      withBorder
+                      padding="xs"
+                      bg="var(--mantine-color-default)"
+                    >
+                      <Group justify="space-between" mb={4} wrap="nowrap">
+                        <Text fw={600} size="xs" truncate>
+                          {tmpl.name}
+                        </Text>
+                        <Badge size="xs" variant="outline">
+                          {tmpl.id}
+                        </Badge>
+                      </Group>
+                      <Text c="dimmed" size="xs" lineClamp={1}>
+                        {tmpl.description}
+                      </Text>
+                    </Card>
+                  </UnstyledButton>
+                ))}
+                <UnstyledButton
+                  type="button"
+                  onClick={onOpenTemplateModal}
+                  style={{ textAlign: "center", width: "100%" }}
+                >
+                  <Text size="xs" c="blue" td="underline">
+                    {t("startPage.viewAllTemplates")}
+                  </Text>
+                </UnstyledButton>
+              </Stack>
+            </Stack>
+          </SimpleGrid>
+        </Stack>
+      </Container>
     </ScrollArea>
   );
 };

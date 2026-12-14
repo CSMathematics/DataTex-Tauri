@@ -687,10 +687,17 @@ async fn compile_resource_cmd(
 
             let body_content = fs::read_to_string(&original_path)
                 .map_err(|error| format!("Failed to read resource file: {}", error))?;
-            let full_document = format!(
-                "{}\n\\begin{{document}}\n{}\n\\end{{document}}",
-                preamble_content, body_content
-            );
+            // A fragment may already carry its own document environment (for
+            // example a snippet that starts with packages and then
+            // \begin{document}). Do not add a second environment around it.
+            let full_document = if body_content.contains("\\begin{document}") {
+                format!("{}\n{}", preamble_content, body_content)
+            } else {
+                format!(
+                    "{}\n\\begin{{document}}\n{}\n\\end{{document}}",
+                    preamble_content, body_content
+                )
+            };
             let temp_path = parent_dir.join(format!("{}_preview.tex", file_stem));
             fs::write(&temp_path, full_document)
                 .map_err(|error| format!("Failed to write preview file: {}", error))?;
@@ -730,6 +737,60 @@ async fn compile_resource_cmd(
     })
     .await
     .map_err(|error| format!("Compilation task failed: {}", error))?
+}
+
+/// Returns the files from `files` that `kpsewhich` cannot find. The frontend
+/// uses it to warn about missing packages before a compile.
+#[tauri::command]
+fn missing_latex_files_cmd(files: Vec<String>) -> Vec<String> {
+    let path = compiler::get_augmented_path();
+    files
+        .into_iter()
+        .filter(|file| {
+            !std::process::Command::new("kpsewhich")
+                .arg(file)
+                .env("PATH", &path)
+                .output()
+                .map(|output| output.status.success() && !output.stdout.is_empty())
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// Builds a preamble for a fragment from the packages that exist on this
+/// machine. A missing package would stop the whole preview, so probe first.
+#[tauri::command]
+fn fragment_preamble_cmd() -> String {
+    let path = compiler::get_augmented_path();
+    let has_package = |file: &str| {
+        std::process::Command::new("kpsewhich")
+            .arg(file)
+            .env("PATH", &path)
+            .output()
+            .map(|output| output.status.success() && !output.stdout.is_empty())
+            .unwrap_or(false)
+    };
+
+    let mut preamble =
+        String::from("\\documentclass[11pt,a4paper]{article}\n\\usepackage[utf8]{inputenc}\n");
+    if has_package("babel-greek.ldf") {
+        preamble.push_str("\\usepackage[greek,english]{babel}\n");
+        if has_package("alphabeta.sty") {
+            preamble.push_str("\\usepackage{alphabeta}\n");
+        }
+    }
+    for (file, use_line) in [
+        ("amsmath.sty", "\\usepackage{amsmath}\n"),
+        ("amssymb.sty", "\\usepackage{amssymb}\n"),
+        ("amsthm.sty", "\\usepackage{amsthm}\n"),
+        ("graphicx.sty", "\\usepackage{graphicx}\n"),
+        ("multicol.sty", "\\usepackage{multicol}\n"),
+    ] {
+        if has_package(file) {
+            preamble.push_str(use_line);
+        }
+    }
+    preamble
 }
 
 #[tauri::command]
@@ -897,6 +958,186 @@ struct ScannedFolderResource {
     title: String,
 }
 
+/// One collection's aggregates. Hierarchy counts come from the junction tables
+/// (`resource_file_chapters`, …), because the `resources.metadata` JSON column
+/// is the legacy store and holds `{}` for anything saved through the typed
+/// editors.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CollectionStats {
+    collection: String,
+    file_count: i64,
+    chapter_count: i64,
+    section_count: i64,
+    subsection_count: i64,
+    tag_count: i64,
+    image_count: i64,
+    last_modified: Option<String>,
+}
+
+/// One IPC call for every loaded collection: the sidebar recomputes on each
+/// resource change, so this must not loop over N per-resource queries.
+#[tauri::command]
+async fn get_collection_stats_cmd(
+    collections: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<CollectionStats>, String> {
+    if collections.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let db_guard = state.db_manager.lock().await;
+    let db = db_guard.as_ref().ok_or("Database not initialized")?;
+
+    // The four resource families that carry hierarchy metadata.
+    const HIERARCHY_TABLES: &[&str] = &["file", "document", "table", "figure"];
+    // Media kinds that count as images.
+    const IMAGE_KINDS: &[&str] = &["figure", "image", "picture"];
+
+    let placeholders = vec!["?"; collections.len()].join(", ");
+
+    // 1. Whole-collection aggregates in a single pass.
+    let files_sql = format!(
+        "SELECT collection,
+                COUNT(*) AS file_count,
+                MAX(updated_at) AS last_modified
+         FROM resources
+         WHERE collection IN ({})
+         GROUP BY collection",
+        placeholders
+    );
+    let mut files_query = sqlx::query_as::<_, (String, i64, Option<String>)>(&files_sql);
+    for collection in &collections {
+        files_query = files_query.bind(collection);
+    }
+    let mut stats: std::collections::HashMap<String, CollectionStats> =
+        std::collections::HashMap::new();
+    for (collection, file_count, last_modified) in files_query
+        .fetch_all(&db.pool)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        stats.insert(
+            collection.clone(),
+            CollectionStats {
+                collection,
+                file_count,
+                chapter_count: 0,
+                section_count: 0,
+                subsection_count: 0,
+                tag_count: 0,
+                image_count: 0,
+                last_modified: last_modified.map(|value| value.to_string()),
+            },
+        );
+    }
+
+    // 2. Hierarchy counts per family through the junction tables. Each family
+    // owns its own `<family>_chapters` / `_sections` / `_subsections` junctions.
+    for family in HIERARCHY_TABLES {
+        let family_sql = format!(
+            "SELECT r.collection,
+                    COUNT(DISTINCT c.chapter_id),
+                    COUNT(DISTINCT s.section_id),
+                    COUNT(DISTINCT ss.subsection_id)
+             FROM resources r
+             LEFT JOIN resource_{family}_chapters c ON c.resource_id = r.id
+             LEFT JOIN resource_{family}_sections s ON s.resource_id = r.id
+             LEFT JOIN resource_{family}_subsections ss ON ss.resource_id = r.id
+             WHERE r.collection IN ({placeholders})
+             GROUP BY r.collection",
+            family = family,
+            placeholders = placeholders
+        );
+        let mut family_query = sqlx::query_as::<_, (String, i64, i64, i64)>(&family_sql);
+        for collection in &collections {
+            family_query = family_query.bind(collection);
+        }
+        for (collection, chapters, sections, subsections) in family_query
+            .fetch_all(&db.pool)
+            .await
+            .map_err(|error| format!("collecting {family} hierarchy stats: {error}"))?
+        {
+            if let Some(entry) = stats.get_mut(&collection) {
+                entry.chapter_count += chapters;
+                entry.section_count += sections;
+                entry.subsection_count += subsections;
+            }
+        }
+    }
+
+    // 3. Tags count distinct tags in use, the way a user expects.
+    let tags_sql = format!(
+        "SELECT r.collection, COUNT(DISTINCT t.tag)
+         FROM resources r
+         JOIN resource_file_tags t ON t.resource_id = r.id
+         WHERE r.collection IN ({})
+         GROUP BY r.collection",
+        placeholders
+    );
+    let mut tags_query = sqlx::query_as::<_, (String, i64)>(&tags_sql);
+    for collection in &collections {
+        tags_query = tags_query.bind(collection);
+    }
+    for (collection, tags) in tags_query
+        .fetch_all(&db.pool)
+        .await
+        .map_err(|error| format!("collecting tag stats: {error}"))?
+    {
+        if let Some(entry) = stats.get_mut(&collection) {
+            entry.tag_count += tags;
+        }
+    }
+
+    // 4. Images are resources whose kind is visual, not the legacy array.
+    let image_placeholders = vec!["?"; IMAGE_KINDS.len()].join(", ");
+    let images_sql = format!(
+        "SELECT collection, COUNT(*)
+         FROM resources
+         WHERE collection IN ({})
+           AND lower(type) IN ({image_placeholders})
+         GROUP BY collection",
+        placeholders
+    );
+    let mut images_query = sqlx::query_as::<_, (String, i64)>(&images_sql);
+    for collection in &collections {
+        images_query = images_query.bind(collection);
+    }
+    for image_kind in IMAGE_KINDS {
+        images_query = images_query.bind(image_kind);
+    }
+    for (collection, images) in images_query
+        .fetch_all(&db.pool)
+        .await
+        .map_err(|error| format!("collecting image stats: {error}"))?
+    {
+        if let Some(entry) = stats.get_mut(&collection) {
+            entry.image_count = images;
+        }
+    }
+
+    // Keep the caller's order so the sidebar does not reshuffle between reads.
+    Ok(collections
+        .iter()
+        .filter_map(|collection| stats.remove(collection))
+        .collect())
+}
+
+/// Folders that never hold collection content. A repository imported as a
+/// collection used to register every blob under `.git`, which also skewed the
+/// file-type breakdown and the "last modified" date.
+const IMPORT_IGNORED_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "target",
+    "dist",
+    ".vscode",
+    ".idea",
+    "__pycache__",
+];
+
 #[tauri::command]
 async fn import_folder_cmd(
     path: String,
@@ -930,7 +1171,18 @@ async fn import_folder_cmd(
             }
 
             let mut resources = Vec::new();
-            for entry in WalkDir::new(&scan_path) {
+            for entry in WalkDir::new(&scan_path)
+                .into_iter()
+                .filter_entry(|entry| {
+                    // Version control and tooling folders are not content: counting
+                    // them inflated every collection statistic.
+                    let name = entry.file_name().to_string_lossy();
+                    !(entry.file_type().is_dir()
+                        && IMPORT_IGNORED_DIRS
+                            .iter()
+                            .any(|ignored| name.eq_ignore_ascii_case(ignored)))
+                })
+            {
                 let entry = entry.map_err(|error| {
                     format!(
                         "Failed while scanning import folder '{}': {}",
@@ -1278,6 +1530,15 @@ async fn import_file_cmd(
 
     let mut dest_path = col_path.join(file_name);
 
+    // A resource already stored at this exact destination must not be treated
+    // as a filename collision and copied under an auto-renamed name. Canonical
+    // paths also cover relative/absolute spellings and symlinks.
+    if let (Ok(source), Ok(destination)) = (src_path.canonicalize(), dest_path.canonicalize()) {
+        if source == destination {
+            return Err(format!("ALREADY_IN_COLLECTION:{}", collection_name));
+        }
+    }
+
     // 3. Handle Duplicates (Auto-rename)
     if dest_path.exists() {
         let file_stem = src_path
@@ -1304,10 +1565,7 @@ async fn import_file_cmd(
     }
 
     // 4. Perform Copy
-    // Check if source and dest are the same (already in folder)
-    if src_path != dest_path {
-        fs::copy(src_path, &dest_path).map_err(|e| format!("Failed to copy file: {}", e))?;
-    }
+    fs::copy(src_path, &dest_path).map_err(|e| format!("Failed to copy file: {}", e))?;
 
     // 5. Register NEW path in Database
     let final_path_str = dest_path.to_string_lossy().to_string();
@@ -6552,6 +6810,8 @@ pub fn run() {
             scan_resource_citations_cmd,
             resolve_citation_keys_cmd,
             compile_resource_cmd,
+            fragment_preamble_cmd,
+            missing_latex_files_cmd,
             get_system_fonts,
             get_table_data_cmd,
             update_cell_cmd,
@@ -6566,6 +6826,7 @@ pub fn run() {
             create_collection_cmd,
             get_resources_by_collection_cmd,
             get_resources_by_collections_cmd, // Batch version for performance
+            get_collection_stats_cmd,
             get_resource_cmd,                 // Single resource
             import_folder_cmd,
             delete_collection_cmd,

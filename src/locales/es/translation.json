@@ -20,7 +20,8 @@
     "or": "O",
     "noResults": "No se encontraron resultados",
     "download": "Descargar",
-    "print": "Imprimir"
+    "print": "Imprimir",
+    "rename": "Renombrar"
   },
   "tools": {
     "packageBrowser": {
@@ -620,6 +621,19 @@
     "deleteCollectionTitle": "Eliminar Colección",
     "deleteCollectionConfirm": "¿Está seguro de que desea eliminar la colección",
     "deleteCollectionWarning": "ADVERTENCIA: Esta acción eliminará la colección y todos sus recursos de la base de datos, pero NO eliminará los archivos de su sistema de archivos.",
+    "deleteItemTitle": "Quitar de la base de datos",
+    "deleteItemConfirm": "¿Seguro que quieres quitar",
+    "deleteItemWarning": "La entrada se elimina de la base de datos. El archivo en disco no se borra y puede volver a importarse.",
+    "createFailed": "No se pudo crear el elemento: {{message}}",
+    "deleteFailed": "Error al eliminar: {{message}}",
+    "renameFailed": "Error al renombrar: {{message}}",
+    "importFailed": "Error al importar: {{message}}",
+    "createCollectionFailed": "No se pudo crear la base de datos: {{message}}",
+    "renameTitle": "Renombrar",
+    "nameRequired": "Introduce un nombre.",
+    "nameNoSeparator": "El nombre no puede contener / ni \\.",
+    "namePlaceholder": "Nombre…",
+    "newItemName": "Nombre",
     "newCollectionTitle": "Nueva Colección",
     "collectionNameLabel": "Nombre de la Colección",
     "collectionNamePlaceholder": "ej., Matemáticas, Física",
@@ -726,7 +740,9 @@
     "detexify": "Detexify (Símbolos)",
     "tikzExamples": "Ejemplos TikZ",
     "templates": "Plantillas",
-    "viewAllTemplates": "Ver todas las plantillas"
+    "viewAllTemplates": "Ver todas las plantillas",
+    "title": "Página de inicio",
+    "comingSoon": "Próximamente."
   },
   "statusBar": {
     "ready": "Listo",

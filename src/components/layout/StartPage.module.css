@@ -1,7 +1,15 @@
-/* StartPage Styles - Hover, Focus, and Transition States */
+/* StartPage Styles - Hover, Focus, and Transition States
+ *
+ * The component applies these through `classes` from this module. Do not move
+ * hover/focus rules back into inline `style` objects: Mantine passes inline
+ * styles to the DOM, which cannot express pseudo-selectors.
+ */
 
 .actionCard {
-  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+  transition:
+    box-shadow 0.2s ease,
+    transform 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .actionCard:hover {
@@ -16,8 +24,31 @@
   border-color: var(--app-accent-color);
 }
 
+/* Tiles that were not wired yet must look inert instead of silently doing
+   nothing when clicked. */
+.actionCardActive {
+  cursor: pointer;
+}
+
+/* Mantine's UnstyledButton base class sets `cursor: pointer` and its stylesheet
+   is injected after this module, so the disabled cursor needs a compound
+   selector to win on specificity. */
+.actionCardDisabled,
+.actionCardDisabled:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.actionCardDisabled:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--mantine-color-default-border);
+}
+
 .quickLink {
-  transition: color 0.2s ease, transform 0.2s ease;
+  transition:
+    color 0.2s ease,
+    transform 0.2s ease;
 }
 
 .quickLink:hover {
@@ -32,11 +63,15 @@
 }
 
 .recentProjectItem {
-  transition: background-color 0.2s ease, transform 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    transform 0.2s ease;
 }
 
+/* Theme-aware: gray-1 is invisible in dark mode, so use the Mantine
+   "hover" token, which resolves per color scheme. */
 .recentProjectItem:hover {
-  background-color: var(--mantine-color-gray-1);
+  background-color: var(--mantine-color-default-hover);
   transform: translateX(2px);
 }
 
@@ -47,7 +82,10 @@
 }
 
 .templateCard {
-  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+  transition:
+    box-shadow 0.2s ease,
+    transform 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .templateCard:hover {
@@ -77,5 +115,12 @@
   .templateCard,
   .logoContainer {
     transition-duration: 0.01ms !important;
+  }
+
+  .actionCard:hover,
+  .quickLink:hover,
+  .recentProjectItem:hover,
+  .templateCard:hover {
+    transform: none;
   }
 }

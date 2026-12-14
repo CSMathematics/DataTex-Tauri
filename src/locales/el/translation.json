@@ -20,7 +20,8 @@
     "or": "Ή",
     "noResults": "Δεν βρέθηκαν αποτελέσματα",
     "download": "Λήψη",
-    "print": "Εκτύπωση"
+    "print": "Εκτύπωση",
+    "rename": "Μετονομασία"
   },
   "file": {
     "expandAll": "Ανάπτυξη Όλων",
@@ -853,6 +854,19 @@
     "deleteCollectionTitle": "Διαγραφή Βάσης Δεδομένων",
     "deleteCollectionConfirm": "Είστε σίγουροι ότι θέλετε να διαγράψετε τη βάση δεδομένων",
     "deleteCollectionWarning": "⚠️ Προσοχή: Αυτή η ενέργεια θα διαγράψει τη βάση δεδομένων και όλα τα resources της, αλλά ΔΕΝ θα διαγράψει τα αρχεία από το σύστημα αρχείων σας.",
+    "deleteItemTitle": "Αφαίρεση από τη βάση",
+    "deleteItemConfirm": "Είστε σίγουροι ότι θέλετε να αφαιρέσετε",
+    "deleteItemWarning": "Η καταχώρηση αφαιρείται από τη βάση δεδομένων. Το αρχείο στον δίσκο δεν διαγράφεται και μπορεί να εισαχθεί ξανά.",
+    "createFailed": "Δεν ήταν δυνατή η δημιουργία: {{message}}",
+    "deleteFailed": "Η διαγραφή απέτυχε: {{message}}",
+    "renameFailed": "Η μετονομασία απέτυχε: {{message}}",
+    "importFailed": "Η εισαγωγή απέτυχε: {{message}}",
+    "createCollectionFailed": "Δεν ήταν δυνατή η δημιουργία της βάσης: {{message}}",
+    "renameTitle": "Μετονομασία",
+    "nameRequired": "Παρακαλώ εισάγετε όνομα.",
+    "nameNoSeparator": "Το όνομα δεν μπορεί να περιέχει / ή \\.",
+    "namePlaceholder": "Όνομα…",
+    "newItemName": "Όνομα",
     "newCollectionTitle": "Νέα Βάση Δεδομένων",
     "collectionNameLabel": "Όνομα Βάσης Δεδομένων",
     "collectionNamePlaceholder": "π.χ. Μαθηματικά, Φυσική",
@@ -1033,7 +1047,9 @@
     "detexify": "Detexify (Σύμβολα)",
     "tikzExamples": "Παραδείγματα TikZ",
     "templates": "Προτυπα",
-    "viewAllTemplates": "Προβολή όλων των προτύπων"
+    "viewAllTemplates": "Προβολή όλων των προτύπων",
+    "title": "Αρχική σελίδα",
+    "comingSoon": "Έρχεται σύντομα."
   },
   "statusBar": {
     "ready": "Έτοιμο",

@@ -7,6 +7,12 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/features/stoicheia/setupTests.ts"],
-    include: ["src/features/stoicheia/**/*.test.{ts,tsx}"],
+    // Unit tests colocated with the component/service they cover.
+    include: [
+      "src/features/stoicheia/**/*.test.{ts,tsx}",
+      "src/components/history/**/*.test.{ts,tsx}",
+      "src/components/database/**/*.test.{ts,tsx}",
+      "src/services/**/*.test.{ts,tsx}",
+    ],
   },
 });

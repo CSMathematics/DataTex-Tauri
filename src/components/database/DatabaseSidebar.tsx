@@ -17,8 +17,11 @@ import {
   MultiSelect,
   Checkbox,
   Menu,
+  Alert,
 } from "@mantine/core";
+import { invoke } from "@tauri-apps/api/core";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
+import { useTabsStore } from "../../stores/useTabsStore";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faPlus,
@@ -41,6 +44,7 @@ import {
   faFileImport,
   faEllipsisVertical,
   faFileCirclePlus,
+  faPen,
 } from "@fortawesome/free-solid-svg-icons";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -56,26 +60,45 @@ import {
   ToolbarAction,
 } from "../shared/tree";
 import { FileSystemNode } from "../layout/Sidebar";
+import {
+  buildNewItemPath,
+  creationTargetPath as resolveCreationTargetPath,
+  findCollectionNameForPath as resolveCollectionName,
+  isPathInside,
+  normalizeTreePath,
+  validateItemName,
+} from "./treePaths";
 
-// Props for project folder operations
+/**
+ * Props for the database sidebar.
+ *
+ * This component owns the file tree of the database collections: it creates,
+ * renames and deletes through the collection store, so it does not take the
+ * project-folder handlers (`onOpenFolder`, `onRemoveFolder`, `onCreateItem`,
+ * `onRenameItem`, `onDeleteItem`). They used to be declared here and were never
+ * called, which made the tree look like it supported operations it did not.
+ */
 interface DatabaseSidebarProps {
-  // Project folder operations (passed from App.tsx)
-  onOpenFolder?: () => void;
-  onRemoveFolder?: (path: string) => void;
   onOpenFileNode?: (node: FileSystemNode) => void;
-  onCreateItem?: (
-    name: string,
-    type: "file" | "folder",
-    parentPath: string,
-  ) => void;
-  onRenameItem?: (node: FileSystemNode, newName: string) => void;
-  onDeleteItem?: (node: FileSystemNode) => void;
-  // Navigation to wizards
-  // Navigation to wizards
   onNavigate?: (view: string) => void;
   onExportDtex?: (resourceId?: string) => void;
   onExportToTex?: (resourceId?: string) => void;
 }
+
+/** One figure of the collection statistics block. */
+const StatValue: React.FC<{ label: string; value: number }> = ({
+  label,
+  value,
+}) => (
+  <Stack gap={0}>
+    <Text size="xs" c="dimmed">
+      {label}
+    </Text>
+    <Text size="lg" fw={500}>
+      {value}
+    </Text>
+  </Stack>
+);
 
 /**
  * Database Sidebar component.
@@ -118,6 +141,10 @@ export const DatabaseSidebar = ({
   const allLoadedResources = useDatabaseStore(
     (state) => state.allLoadedResources,
   );
+  const collectionStats = useDatabaseStore((state) => state.collectionStats);
+  const fetchCollectionStats = useDatabaseStore(
+    (state) => state.fetchCollectionStats,
+  );
   const selectResource = useDatabaseStore((state) => state.selectResource);
   const activeResourceId = useDatabaseStore((state) => state.activeResourceId);
   const createCollection = useDatabaseStore((state) => state.createCollection);
@@ -129,9 +156,10 @@ export const DatabaseSidebar = ({
   const createResource = useDatabaseStore((state) => state.createResource);
   const deleteResource = useDatabaseStore((state) => state.deleteResource);
   const createFolder = useDatabaseStore((state) => state.createFolder);
-  const toggleCollectionLoaded = useDatabaseStore(
-    (state) => state.toggleCollectionLoaded,
+  const fetchResourcesForLoadedCollections = useDatabaseStore(
+    (state) => state.fetchResourcesForLoadedCollections,
   );
+  const renameTab = useTabsStore((state) => state.renameTab);
 
   // Cast to any to bypass strict type check for now
   const tree = useTree() as any;
@@ -202,12 +230,29 @@ export const DatabaseSidebar = ({
     path?: string; // Required for folder cascading delete
   } | null>(null);
 
+  // Pending rename: the resource row plus the name currently typed in the dialog.
+  const [renameTarget, setRenameTarget] = useState<{
+    resourceId: string;
+    path: string;
+    name: string;
+  } | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  // The pending inline "New file / New folder" input. `parentPath` is the folder
+  // the item lands in and `folderNodePath` is the matching tree node, which can
+  // differ from `parentPath` (separators, trailing slashes). Tree nodes compare
+  // against `folderNodePath` only.
   const [creatingCollectionItem, setCreatingCollectionItem] = useState<{
     type: "file" | "folder";
     parentId: string;
     parentPath: string;
+    folderNodePath: string;
     collectionName: string;
   } | null>(null);
+
+  // Tree-level feedback. Every failure used to be swallowed by an empty catch
+  // block, so a rejected create/rename/delete looked like a no-op.
+  const [treeError, setTreeError] = useState<string | null>(null);
 
   // Focus state for visual selection
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
@@ -226,7 +271,7 @@ export const DatabaseSidebar = ({
 
   // Helper: Normalize path
   const normalizePath = useCallback(
-    (p: string) => p.replace(/\\/g, "/").replace(/\/$/, ""),
+    (p: string) => normalizeTreePath(p),
     [],
   );
 
@@ -246,6 +291,49 @@ export const DatabaseSidebar = ({
     [normalizePath],
   );
 
+  // Helper: map a resource path back to the collection that contains it.
+  const findCollectionNameForPath = useCallback(
+    (path: string): string => resolveCollectionName(collections, path),
+    [collections],
+  );
+
+  // Runs a store mutation and turns a swallowed store error into visible
+  // feedback. Store actions never reject (they `set({ error })`), so callers
+  // used to see nothing at all when an import or delete failed.
+  const runMutation = useCallback(
+    async (
+      action: () => Promise<unknown>,
+      failureKey: string,
+      failureFallback: string,
+    ): Promise<boolean> => {
+      setTreeError(null);
+      useDatabaseStore.setState({ error: null });
+      try {
+        await action();
+      } catch (err) {
+        setTreeError(
+          t(failureKey, {
+            defaultValue: failureFallback,
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        return false;
+      }
+      const storeError = useDatabaseStore.getState().error;
+      if (storeError) {
+        setTreeError(
+          t(failureKey, {
+            defaultValue: failureFallback,
+            message: storeError,
+          }),
+        );
+        return false;
+      }
+      return true;
+    },
+    [t],
+  );
+
   // Handler for creating new collection
   const handleCreateCollection = useCallback(async () => {
     // Open native directory selection dialog
@@ -260,21 +348,39 @@ export const DatabaseSidebar = ({
       if (selected && typeof selected === "string") {
         const name = selected.split(/[/\\]/).pop() || "New Database";
         // We could ask for a name override, but simplest is folder name.
-        await createCollection(name, selected);
-        // Refresh lookup data for the new collection (or clear it)
-        useTypedMetadataStore.getState().clearAllLookupData();
-        useTypedMetadataStore.getState().loadAllLookupData();
+        const ok = await runMutation(
+          () => createCollection(name, selected),
+          "database.createCollectionFailed",
+          "Could not create the collection: {{message}}",
+        );
+        if (ok) {
+          // Refresh lookup data for the new collection (or clear it)
+          useTypedMetadataStore.getState().clearAllLookupData();
+          useTypedMetadataStore.getState().loadAllLookupData();
+        }
       }
     } catch (err) {
       console.error("Failed to pick folder:", err);
+      setTreeError(
+        t("database.createCollectionFailed", {
+          defaultValue: "Could not create the collection: {{message}}",
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
-  }, [createCollection]);
+  }, [createCollection, runMutation, t]);
 
   // --- Build file tree from resources (FETCH FROM RUST) ---
 
   useEffect(() => {
     fetchCollections();
   }, [fetchCollections]);
+
+  // Aggregates come from the junction tables, so they must be re-read whenever
+  // the rows change (import, move, delete, metadata save).
+  useEffect(() => {
+    fetchCollectionStats();
+  }, [fetchCollectionStats, loadedCollections, allLoadedResources]);
 
   // --- New Logic to Populate File Tree ---
   useEffect(() => {
@@ -381,12 +487,21 @@ export const DatabaseSidebar = ({
       if (selected && typeof selected === "string") {
         const separator = selected.includes("\\") ? "\\" : "/";
         const name = selected.split(separator).pop() || "Imported";
-        await importFolder(selected, name);
+        await runMutation(
+          () => importFolder(selected, name),
+          "database.importFailed",
+          "Import failed: {{message}}",
+        );
       }
     } catch (e) {
-      // Import failed
+      setTreeError(
+        t("database.importFailed", {
+          defaultValue: "Import failed: {{message}}",
+          message: e instanceof Error ? e.message : String(e),
+        }),
+      );
     }
-  }, [importFolder, t]);
+  }, [importFolder, t, runMutation]);
 
   const handleAddFolderToCollection = useCallback(
     async (collectionName: string) => {
@@ -398,13 +513,23 @@ export const DatabaseSidebar = ({
         });
 
         if (selected && typeof selected === "string") {
-          await addFolderToCollection(collectionName, selected);
+          const ok = await runMutation(
+            () => addFolderToCollection(collectionName, selected),
+            "database.importFailed",
+            "Import failed: {{message}}",
+          );
+          if (ok) await fetchCollections();
         }
       } catch (err) {
-        // Failed to add folder
+        setTreeError(
+          t("database.importFailed", {
+            defaultValue: "Import failed: {{message}}",
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        );
       }
     },
-    [addFolderToCollection, t, fetchCollections],
+    [addFolderToCollection, t, fetchCollections, runMutation],
   );
 
   const handleImportFileToCollection = useCallback(
@@ -424,16 +549,33 @@ export const DatabaseSidebar = ({
 
         if (selected) {
           const files = Array.isArray(selected) ? selected : [selected];
+          const failed: string[] = [];
           for (const file of files) {
-            await importFile(file, collectionName);
+            try {
+              await runMutation(
+                () => importFile(file, collectionName),
+                "database.importFailed",
+                "Import failed: {{message}}",
+              );
+            } catch (err) {
+              // A file that is already in the collection rejects with a
+              // human-readable message; collect it instead of aborting the rest.
+              failed.push(err instanceof Error ? err.message : String(err));
+            }
           }
           await fetchCollections();
+          if (failed.length > 0) setTreeError(failed.join("\n"));
         }
       } catch (err) {
-        // Failed to import file
+        setTreeError(
+          t("database.importFailed", {
+            defaultValue: "Import failed: {{message}}",
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        );
       }
     },
-    [importFile, t, fetchCollections],
+    [importFile, t, fetchCollections, runMutation],
   );
 
   const handleDeleteClick = useCallback(
@@ -454,31 +596,48 @@ export const DatabaseSidebar = ({
   );
 
   const confirmDelete = useCallback(async () => {
-    if (itemToDelete) {
-      if (itemToDelete.type === "collection") {
-        await deleteCollection(itemToDelete.id); // Collection ID is its name
-      } else if (itemToDelete.type === "file") {
-        await deleteResource(itemToDelete.id);
-      } else if (itemToDelete.type === "folder") {
-        // Folder deletion: Delete the explicit folder resource (if exists)
-        // AND all descendant resources (implicit deletion of contents)
+    if (!itemToDelete) return;
 
-        const targets = allLoadedResources.filter((r) => {
-          // Match explicit folder or descendants
-          if (itemToDelete.id && r.id === itemToDelete.id) return true;
-          if (itemToDelete.path) {
-            const rPath = normalizePath(r.path);
-            const folderPath = normalizePath(itemToDelete.path);
-            return rPath === folderPath || rPath.startsWith(folderPath + "/");
-          }
-          return false;
-        });
+    let ok = true;
+    if (itemToDelete.type === "collection") {
+      ok = await runMutation(
+        () => deleteCollection(itemToDelete.id), // Collection ID is its name
+        "database.deleteFailed",
+        "Delete failed: {{message}}",
+      );
+    } else if (itemToDelete.type === "file") {
+      ok = await runMutation(
+        () => deleteResource(itemToDelete.id),
+        "database.deleteFailed",
+        "Delete failed: {{message}}",
+      );
+    } else if (itemToDelete.type === "folder") {
+      // Folder deletion: Delete the explicit folder resource (if exists)
+      // AND all descendant resources (implicit deletion of contents)
+      const targets = allLoadedResources.filter((r) => {
+        // Match explicit folder or descendants
+        if (itemToDelete.id && r.id === itemToDelete.id) return true;
+        if (itemToDelete.path) {
+          return isPathInside(itemToDelete.path, r.path);
+        }
+        return false;
+      });
 
-        // Delete all identified resources
-        for (const target of targets) {
-          await deleteResource(target.id);
+      for (const target of targets) {
+        const deleted = await runMutation(
+          () => deleteResource(target.id),
+          "database.deleteFailed",
+          "Delete failed: {{message}}",
+        );
+        if (!deleted) {
+          ok = false;
+          break;
         }
       }
+    }
+
+    // Keep the dialog open on failure so the user sees it can be retried.
+    if (ok) {
       setDeleteModalOpen(false);
       setItemToDelete(null);
     }
@@ -488,6 +647,7 @@ export const DatabaseSidebar = ({
     deleteResource,
     allLoadedResources,
     normalizePath,
+    runMutation,
   ]);
 
   const cancelDelete = useCallback(() => {
@@ -495,84 +655,127 @@ export const DatabaseSidebar = ({
     setItemToDelete(null);
   }, []);
 
+  const handleStartRename = useCallback(
+    (node: TreeNode) => {
+      const path = node.path;
+      const name = node.name;
+      if (!path || !name) return;
+      const resource = allLoadedResources.find(
+        (r) => normalizePath(r.path ?? "") === normalizePath(path),
+      );
+      setRenameTarget({
+        resourceId: resource?.id ?? path,
+        path,
+        name,
+      });
+      setRenameValue(name);
+    },
+    [allLoadedResources, normalizePath],
+  );
+
+  const commitRename = useCallback(async () => {
+    if (!renameTarget) return;
+    const newName = renameValue.trim();
+
+    const invalid = validateItemName(renameValue);
+    if (invalid) {
+      setTreeError(
+        invalid === "required"
+          ? t("database.nameRequired", { defaultValue: "Please enter a name." })
+          : t("database.nameNoSeparator", {
+              defaultValue: "The name cannot contain / or \\.",
+            }),
+      );
+      return;
+    }
+    if (newName === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+
+    const ok = await runMutation(async () => {
+      const { rename: renameFs } = await import("@tauri-apps/plugin-fs");
+      const separator = renameTarget.path.includes("\\") ? "\\" : "/";
+      const parentDir = renameTarget.path.replace(/[\\/][^\\/]*$/, "");
+      const newPath = `${parentDir}${separator}${newName}`;
+
+      await renameFs(renameTarget.path, newPath);
+      try {
+        // Keep an open editor tab pointing at the renamed file.
+        renameTab(renameTarget.path, newPath, newName);
+        // The tree renders `resources` rows, so a disk-only rename would
+        // disappear on the next reload.
+        await invoke("update_cell_cmd", {
+          tableName: "resources",
+          id: renameTarget.resourceId,
+          column: "path",
+          value: newPath,
+        });
+        await fetchResourcesForLoadedCollections();
+      } catch (err) {
+        // The file is already renamed on disk at this point. Put it back so the
+        // tree and the filesystem never disagree.
+        await renameFs(newPath, renameTarget.path).catch(() => undefined);
+        throw err;
+      }
+    }, "database.renameFailed", "Rename failed: {{message}}");
+
+    if (ok) {
+      setRenameTarget(null);
+      setTreeError(null);
+    }
+  }, [
+    renameTarget,
+    renameValue,
+    runMutation,
+    t,
+    renameTab,
+    fetchResourcesForLoadedCollections,
+  ]);
+
+  /**
+   * Opens the inline creation input inside `targetPath`.
+   *
+   * `targetPath` is the folder the new item lands in — the clicked folder, the
+   * collection root, or the parent of the clicked file. It used to be derived
+   * from the node's *label*, so "New File" on a subfolder silently did nothing
+   * (the label is not a collection name) or wrote into a wrong collection.
+   */
   const handleStartCreation = useCallback(
-    (collectionName: string, type: "file" | "folder") => {
-      // Find collection in store to get its path (if newly created)
-      const collection = collections.find((c) => c.name === collectionName);
-      let targetPath = collection?.path || "";
-
-      // Find collection root node in tree (if it has files)
-      const collectionNode = fileTree.find((n) => n.name === collectionName);
-
-      let targetNode = collectionNode;
-
-      // If no tree node (empty collection), use collection path
-      if (!collectionNode) {
-        if (!targetPath) {
-          return;
-        }
-      } else {
-        // We have a tree node, maybe we are selecting a subfolder?
-        if (targetNode) targetPath = targetNode.path;
-      }
-
-      // Check if we have a focused path (file or folder) that belongs to this collection
-      if (focusedPath && collectionNode) {
-        // Verify the focused path belongs to this collection tree
-        const targetInCollection = findNodeByPath(
-          [collectionNode],
-          focusedPath,
+    (targetPath: string, collectionName: string, type: "file" | "folder") => {
+      if (!targetPath || !collectionName) {
+        // Never fail silently: this is a UI wiring bug, not a user mistake.
+        console.error("Cannot create an item without a target folder", {
+          targetPath,
+          collectionName,
+          type,
+        });
+        setTreeError(
+          t("database.createFailed", {
+            defaultValue: "Could not create the item: target folder unknown.",
+          }),
         );
-
-        if (targetInCollection) {
-          const selectedNode = targetInCollection;
-          if (selectedNode.type === "folder") {
-            targetPath = selectedNode.path;
-            targetNode = selectedNode;
-          } else {
-            // If selected item is file, find its parent
-            const findParent = (
-              paramsNodes: TreeNode[],
-              tgt: string,
-            ): TreeNode | null => {
-              for (const node of paramsNodes) {
-                if (node.children) {
-                  if (
-                    node.children.some(
-                      (c) => normalizePath(c.path) === normalizePath(tgt),
-                    )
-                  )
-                    return node;
-                  const found = findParent(node.children, tgt);
-                  if (found) return found;
-                }
-              }
-              return null;
-            };
-            const parent = findParent([collectionNode], focusedPath);
-            if (parent) {
-              targetPath = parent.path;
-              targetNode = parent;
-            }
-          }
-        }
-      }
-
-      if (!targetPath) {
         return;
       }
 
+      const parentPath = targetPath.replace(/[\\/]+$/, "");
+      // Find the deepest existing node for this folder so the input can be
+      // injected into it (and so we know its id).
+      const targetNode = findNodeByPath(fileTree, targetPath);
+
       // Delay setting state to allow Menu to close and restore focus
       setTimeout(() => {
+        setTreeError(null);
         setCreatingCollectionItem({
           type,
           parentId: targetNode?.id || collectionName,
-          parentPath: targetPath,
-          collectionName: collectionName, // Store collection name directly
+          parentPath: parentPath || targetPath,
+          folderNodePath: targetNode?.path ?? targetPath,
+          collectionName,
         });
       }, 100);
     },
-    [fileTree, collections, findNodeByPath, focusedPath, normalizePath],
+    [fileTree, findNodeByPath, t],
   );
 
   // --- Collections filtering ---
@@ -606,7 +809,8 @@ export const DatabaseSidebar = ({
       // Inject "Creating" node if matches
       if (
         creatingCollectionItem &&
-        creatingCollectionItem.parentPath === node.path
+        normalizePath(creatingCollectionItem.folderNodePath) ===
+          normalizePath(node.path)
       ) {
         children.push({
           value: `__creating__${node.path}`,
@@ -628,58 +832,55 @@ export const DatabaseSidebar = ({
         },
       };
     },
-    [creatingCollectionItem],
+    [creatingCollectionItem, normalizePath],
   );
 
   const handleCommitCreation = useCallback(
-    async (name: string, type: "file" | "folder") => {
+    async (rawName: string, type: "file" | "folder") => {
       if (!creatingCollectionItem) {
         return;
       }
 
-      // Use the stored collection name from state
-      const collectionName = creatingCollectionItem.collectionName;
-      const parentPath = creatingCollectionItem.parentPath;
+      const { collectionName, parentPath } = creatingCollectionItem;
 
-      if (!collectionName) {
+      // Empty input used to create a file literally called ".tex": the "no
+      // extension" branch appended the default extension to an empty name.
+      const invalid = validateItemName(rawName);
+      if (invalid) {
+        setTreeError(
+          invalid === "required"
+            ? t("database.nameRequired", {
+                defaultValue: "Please enter a name.",
+              })
+            : t("database.nameNoSeparator", {
+                defaultValue: "The name cannot contain / or \\.",
+              }),
+        );
         return;
       }
 
-      // Construct full path
-      const separator = parentPath.includes("\\") ? "\\" : "/";
-      let fullPath = `${parentPath}${separator}${name}`;
+      const fullPath = buildNewItemPath(parentPath, rawName, type);
 
-      // Add extension for files if missing (custom logic or rely on user?)
-      if (type === "file" && !name.includes(".")) {
-        fullPath += ".tex"; // Default to .tex if no extension provided? Or just let user type.
-      }
-
+      setTreeError(null);
       try {
-        // Ensure the collection is loaded so the new resource will appear
-        if (!loadedCollections.includes(collectionName)) {
-          await toggleCollectionLoaded(collectionName);
-        }
-
         if (type === "file") {
           await createResource(fullPath, collectionName, "");
         } else {
           await createFolder(fullPath, collectionName);
         }
-        // Wait a bit for the store's refresh to complete
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      } catch (err) {
-        // Failed to create item
-      } finally {
+        // The store awaits its own refresh, so the node is already listed.
         setCreatingCollectionItem(null);
+      } catch (err) {
+        // Keep the input open so the user can correct the name and retry.
+        setTreeError(
+          t("database.createFailed", {
+            defaultValue: "Could not create the item: {{message}}",
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        );
       }
     },
-    [
-      creatingCollectionItem,
-      fileTree,
-      collections,
-      createResource,
-      createFolder,
-    ],
+    [creatingCollectionItem, createResource, createFolder, t],
   );
 
   // --- Folder click handler ---
@@ -693,7 +894,13 @@ export const DatabaseSidebar = ({
       // Visual select
       setFocusedPath(node.path);
 
-      const resource = allLoadedResources.find((r) => r.path === node.path);
+      // Tree node paths are always normalised to "/", while `resource.path`
+      // keeps whatever the backend stored (on Windows: "\"). A strict compare
+      // made every nested file unclickable there.
+      const target = normalizePath(node.path);
+      const resource = allLoadedResources.find(
+        (r) => normalizePath(r.path ?? "") === target,
+      );
       if (resource) {
         selectResource(resource.id);
         if (onOpenFileNode) {
@@ -707,69 +914,40 @@ export const DatabaseSidebar = ({
         }
       }
     },
-    [allLoadedResources, selectResource, onOpenFileNode],
+    [allLoadedResources, selectResource, onOpenFileNode, normalizePath],
   );
 
   // --- Statistics Logic ---
+  // Counts come from the backend aggregates (junction tables). Folding
+  // `allLoadedResources` here used to under-report every hierarchy count,
+  // because typed resources keep an empty `metadata` JSON column.
   const statistics = useMemo(() => {
     return loadedCollections.map((colName) => {
-      const colResources = allLoadedResources.filter(
-        (r) => r.collection === colName,
-      );
-      const fileCount = colResources.length;
-      let chapterCount = 0;
-      let sectionCount = 0;
-      let imageCount = 0;
-      let citationCount = 0;
-      let lastModified: string | null = null;
+      const stats = collectionStats[colName];
+
+      // File types are cheap to derive from the loaded rows and are not part
+      // of the SQL aggregate.
       const fileTypes: Record<string, number> = {};
-
-      colResources.forEach((r) => {
-        // Track last modified
-        if (r.updated_at) {
-          if (
-            !lastModified ||
-            new Date(r.updated_at) > new Date(lastModified)
-          ) {
-            lastModified = r.updated_at;
-          }
-        }
-
-        // Track file types
-        if (r.path) {
-          const ext = r.path.split(".").pop()?.toLowerCase() || "unknown";
+      allLoadedResources
+        .filter((r) => r.collection === colName && !r.path.includes("/.git/"))
+        .forEach((r) => {
+          const ext = r.path?.split(".").pop()?.toLowerCase() || "unknown";
           fileTypes[ext] = (fileTypes[ext] || 0) + 1;
-        }
-
-        if (r.metadata) {
-          // Check if metadata has chapters/sections arrays or counts
-          if (Array.isArray(r.metadata.chapters)) {
-            chapterCount += r.metadata.chapters.length;
-          }
-          if (Array.isArray(r.metadata.sections)) {
-            sectionCount += r.metadata.sections.length;
-          }
-          if (Array.isArray(r.metadata.requiredImages)) {
-            imageCount += r.metadata.requiredImages.length;
-          }
-          if (Array.isArray(r.metadata.bibliography)) {
-            citationCount += r.metadata.bibliography.length;
-          }
-        }
-      });
+        });
 
       return {
         name: colName,
-        fileCount,
-        chapterCount,
-        sectionCount,
-        imageCount,
-        citationCount,
-        lastModified,
+        fileCount: stats?.fileCount ?? 0,
+        chapterCount: stats?.chapterCount ?? 0,
+        sectionCount: stats?.sectionCount ?? 0,
+        subsectionCount: stats?.subsectionCount ?? 0,
+        imageCount: stats?.imageCount ?? 0,
+        tagCount: stats?.tagCount ?? 0,
+        lastModified: stats?.lastModified ?? null,
         fileTypes,
       };
     });
-  }, [loadedCollections, allLoadedResources]);
+  }, [loadedCollections, collectionStats, allLoadedResources]);
 
   const handleDeleteSelected = useCallback(() => {
     if (!focusedPath) return;
@@ -904,6 +1082,21 @@ export const DatabaseSidebar = ({
     handleToggleExpand,
   ]);
 
+  // The Mantine tree data: roots limited to loaded collections, then filtered
+  // by the search query and mapped into Mantine's node shape.
+  const filteredTreeData = useMemo(() => {
+    // 1. Filter roots by loaded collections
+    const visibleRoots = fileTree.filter((node) =>
+      loadedCollections.includes(node.id),
+    );
+
+    // 2. Filter content by search query
+    const searchedRoots = filterNodes(visibleRoots, searchQuery);
+
+    // 3. Map to Mantine data format
+    return searchedRoots.map(mapNode);
+  }, [fileTree, loadedCollections, searchQuery, filterNodes, mapNode]);
+
   const renderTreeNode = useCallback(
     ({ node, expanded, elementProps, level }: any) => {
       const type = node.nodeProps?.["data-type"];
@@ -935,18 +1128,27 @@ export const DatabaseSidebar = ({
             <TextInput
               size="xs"
               autoFocus
+              aria-label={t("database.newItemName", {
+                defaultValue: "Name of the new item",
+              })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
-                  handleCommitCreation(
+                  void handleCommitCreation(
                     e.currentTarget.value,
                     creatingCollectionItem!.type,
                   );
                 } else if (e.key === "Escape") {
                   setCreatingCollectionItem(null);
+                  setTreeError(null);
                 }
               }}
-              onBlur={() => setCreatingCollectionItem(null)}
-              placeholder="Name..."
+              onBlur={() => {
+                setCreatingCollectionItem(null);
+                setTreeError(null);
+              }}
+              placeholder={t("database.namePlaceholder", {
+                defaultValue: "Name…",
+              })}
             />
           </Box>
         );
@@ -956,6 +1158,18 @@ export const DatabaseSidebar = ({
       const isFolder = type === "folder";
       const path = node.value as string;
       const isCollectionRoot = level === 1; // Assuming collections are at level 1
+
+      // The collection this node belongs to. `level === 1` roots are collections;
+      // deeper nodes belong to the collection whose root path contains them.
+      // Deriving this from the node's *label* (the old behaviour) broke as soon
+      // as the node was a subfolder instead of a collection root.
+      const nodeCollectionName = isCollectionRoot
+        ? (node.label as string)
+        : findCollectionNameForPath(path);
+
+      // Where "New File" / "New Folder" should put the item: inside a folder
+      // node, or next to a file node.
+      const creationTargetPath = resolveCreationTargetPath(path, isFolder);
 
       const getFileIcon = (name: string) => {
         const ext = name.split(".").pop()?.toLowerCase();
@@ -1076,7 +1290,11 @@ export const DatabaseSidebar = ({
                     color="gray.4"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleStartCreation(node.label as string, "file");
+                      handleStartCreation(
+                        creationTargetPath,
+                        nodeCollectionName,
+                        "file",
+                      );
                     }}
                   >
                     <FontAwesomeIcon
@@ -1096,7 +1314,11 @@ export const DatabaseSidebar = ({
                     color="gray.4"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleStartCreation(node.label as string, "folder");
+                      handleStartCreation(
+                        creationTargetPath,
+                        nodeCollectionName,
+                        "folder",
+                      );
                     }}
                   >
                     <FontAwesomeIcon
@@ -1199,7 +1421,11 @@ export const DatabaseSidebar = ({
                         }
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleStartCreation(node.label as string, "file");
+                          handleStartCreation(
+                        creationTargetPath,
+                        nodeCollectionName,
+                        "file",
+                      );
                         }}
                       >
                         New File
@@ -1213,10 +1439,34 @@ export const DatabaseSidebar = ({
                         }
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleStartCreation(node.label as string, "folder");
+                          handleStartCreation(
+                        creationTargetPath,
+                        nodeCollectionName,
+                        "folder",
+                      );
                         }}
                       >
                         New Folder
+                      </Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon
+                            icon={faPen}
+                            style={{ width: 14 }}
+                          />
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartRename({
+                            path,
+                            name: node.label as string,
+                            type: "file",
+                            id: path,
+                          });
+                        }}
+                      >
+                        {t("common.rename", { defaultValue: "Rename" })}
                       </Menu.Item>
                       <Menu.Divider />
                       <Menu.Item
@@ -1255,7 +1505,9 @@ export const DatabaseSidebar = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           const resource = allLoadedResources.find(
-                            (r) => r.path === path,
+                            (r) =>
+                              normalizePath(r.path ?? "") ===
+                              normalizePath(path),
                           );
                           if (resource && onExportDtex) {
                             onExportDtex(resource.id);
@@ -1275,7 +1527,9 @@ export const DatabaseSidebar = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             const resource = allLoadedResources.find(
-                              (r) => r.path === path,
+                              (r) =>
+                              normalizePath(r.path ?? "") ===
+                              normalizePath(path),
                             );
                             if (resource && onExportToTex) {
                               onExportToTex(resource.id);
@@ -1285,6 +1539,26 @@ export const DatabaseSidebar = ({
                           Export to .tex
                         </Menu.Item>
                       )}
+                      <Menu.Divider />
+                      <Menu.Item
+                        leftSection={
+                          <FontAwesomeIcon
+                            icon={faPen}
+                            style={{ width: 14 }}
+                          />
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartRename({
+                            path,
+                            name: node.label as string,
+                            type: "file",
+                            id: path,
+                          });
+                        }}
+                      >
+                        {t("common.rename", { defaultValue: "Rename" })}
+                      </Menu.Item>
                       <Menu.Divider />
                       <Menu.Item
                         color="red"
@@ -1297,7 +1571,9 @@ export const DatabaseSidebar = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           const resource = allLoadedResources.find(
-                            (r) => r.path === path,
+                            (r) =>
+                              normalizePath(r.path ?? "") ===
+                              normalizePath(path),
                           );
                           handleDeleteClick(
                             {
@@ -1322,159 +1598,27 @@ export const DatabaseSidebar = ({
       );
 
       return nodeContent;
-
-      /*
-      if (!isCollectionRoot) {
-        return (
-          <Menu shadow="md" width={200} trigger="contextmenu">
-            <Menu.Target>
-              <Box>{nodeContent}</Box>
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Label>{node.label}</Menu.Label>
-              {isFolder ? (
-                <>
-                  <Menu.Item
-                    leftSection={
-                      <FontAwesomeIcon icon={faFile} style={{ width: 14 }} />
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleStartCreation(node.label as string, "file");
-                    }}
-                  >
-                    New File
-                  </Menu.Item>
-                  <Menu.Item
-                    leftSection={
-                      <FontAwesomeIcon icon={faFolder} style={{ width: 14 }} />
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleStartCreation(node.label as string, "folder");
-                    }}
-                  >
-                    New Folder
-                  </Menu.Item>
-                  <Menu.Divider />
-                  <Menu.Item
-                    color="red"
-                    leftSection={
-                      <FontAwesomeIcon icon={faTrash} style={{ width: 14 }} />
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteClick(
-                        {
-                          type: "folder",
-                          name: node.label as string,
-                          id: path,
-                          path: path,
-                        },
-                        e,
-                      );
-                    }}
-                  >
-                    Delete Folder
-                  </Menu.Item>
-                </>
-              ) : (
-                <>
-                  <Menu.Item
-                    leftSection={
-                      <FontAwesomeIcon
-                        icon={faFileImport}
-                        style={{ width: 14 }}
-                      />
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const resource = allLoadedResources.find(
-                        (r) => r.path === path,
-                      );
-                      if (resource && onExportDtex) {
-                        onExportDtex(resource.id);
-                      }
-                    }}
-                  >
-                    Export to .dtex
-                  </Menu.Item>
-                  {path.toLowerCase().endsWith(".dtex") && (
-                    <Menu.Item
-                      leftSection={
-                        <FontAwesomeIcon
-                          icon={faFileCode}
-                          style={{ width: 14 }}
-                        />
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const resource = allLoadedResources.find(
-                          (r) => r.path === path,
-                        );
-                        if (resource && onExportToTex) {
-                          onExportToTex(resource.id);
-                        }
-                      }}
-                    >
-                      Export to .tex
-                    </Menu.Item>
-                  )}
-                  <Menu.Divider />
-                  <Menu.Item
-                    color="red"
-                    leftSection={
-                      <FontAwesomeIcon icon={faTrash} style={{ width: 14 }} />
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const resource = allLoadedResources.find(
-                        (r) => r.path === path,
-                      );
-                      handleDeleteClick(
-                        {
-                          type: "file",
-                          name: node.label as string,
-                          id: resource?.id || path,
-                          path: path,
-                        },
-                        e,
-                      );
-                    }}
-                  >
-                    Delete File
-                  </Menu.Item>
-                </>
-              )}
-            </Menu.Dropdown>
-          </Menu>
-        );
-      }
-
-      */
     },
     [
       focusedPath,
       creatingCollectionItem,
+      filteredTreeData,
+      collections,
+      allLoadedResources,
+      onExportDtex,
+      onExportToTex,
+      t,
+      normalizePath,
+      findCollectionNameForPath,
       handleFolderClick,
       handleFileClick,
+      handleStartCreation,
+      handleDeleteClick,
       handleCommitCreation,
       setCreatingCollectionItem,
     ],
   );
 
-  const filteredTreeData = useMemo(() => {
-    // 1. Filter roots by loaded collections
-    const visibleRoots = fileTree.filter((node) =>
-      loadedCollections.includes(node.id),
-    );
-
-    // 2. Filter content by search query
-    const searchedRoots = filterNodes(visibleRoots, searchQuery);
-
-    // 3. Map to Mantine data format
-    return searchedRoots.map(mapNode);
-  }, [fileTree, loadedCollections, searchQuery, filterNodes, mapNode]);
 
   // Splits this component's own body work (hooks, store subscriptions, memos)
   // from the JSX tree React still has to render, reconcile and commit.
@@ -1548,6 +1692,24 @@ export const DatabaseSidebar = ({
         />
       </Stack>
 
+      {/* Failure feedback: create / import / delete errors are not silent. */}
+      {treeError && (
+        <Alert
+          color="red"
+          variant="light"
+          py={6}
+          px="xs"
+          withCloseButton
+          onClose={() => setTreeError(null)}
+          closeButtonLabel={t("common.close", { defaultValue: "Close" })}
+          role="alert"
+        >
+          <Text size="xs" style={{ wordBreak: "break-word" }}>
+            {treeError}
+          </Text>
+        </Alert>
+      )}
+
       {/* Main Content Area */}
       <Box style={{ flex: 1, overflow: "hidden", position: "relative" }}>
         {activeView === "collections" ? (
@@ -1590,55 +1752,38 @@ export const DatabaseSidebar = ({
                     />
                   </Group>
                   <Group gap="xl" mb="xs">
-                    <Stack gap={0}>
-                      <Text size="xs" c="dimmed">
-                        Files
-                      </Text>
-                      <Text size="lg" fw={500}>
-                        {stat.fileCount}
-                      </Text>
-                    </Stack>
-                    <Stack gap={0}>
-                      <Text size="xs" c="dimmed">
-                        Chapters
-                      </Text>
-                      <Text size="lg" fw={500}>
-                        {stat.chapterCount}
-                      </Text>
-                    </Stack>
-                    <Stack gap={0}>
-                      <Text size="xs" c="dimmed">
-                        Sections
-                      </Text>
-                      <Text size="lg" fw={500}>
-                        {stat.sectionCount}
-                      </Text>
-                    </Stack>
+                    <StatValue
+                      label={t("database.stats.files")}
+                      value={stat.fileCount}
+                    />
+                    <StatValue
+                      label={t("database.stats.chapters")}
+                      value={stat.chapterCount}
+                    />
+                    <StatValue
+                      label={t("database.stats.sections")}
+                      value={stat.sectionCount}
+                    />
                   </Group>
 
-                  {/* Enhanced Stats */}
                   <Group gap="xl" mb="xs">
-                    <Stack gap={0}>
-                      <Text size="xs" c="dimmed">
-                        Images
-                      </Text>
-                      <Text size="lg" fw={500}>
-                        {stat.imageCount}
-                      </Text>
-                    </Stack>
-                    <Stack gap={0}>
-                      <Text size="xs" c="dimmed">
-                        Citations
-                      </Text>
-                      <Text size="lg" fw={500}>
-                        {stat.citationCount}
-                      </Text>
-                    </Stack>
+                    <StatValue
+                      label={t("database.stats.subsections")}
+                      value={stat.subsectionCount}
+                    />
+                    <StatValue
+                      label={t("database.stats.images")}
+                      value={stat.imageCount}
+                    />
+                    <StatValue
+                      label={t("database.stats.tags")}
+                      value={stat.tagCount}
+                    />
                   </Group>
 
                   {/* File Types */}
                   <Text size="xs" c="dimmed" mt="xs" mb={4}>
-                    File Types
+                    {t("database.stats.fileTypes")}
                   </Text>
                   <Group gap="xs" style={{ flexWrap: "wrap" }}>
                     {Object.entries(stat.fileTypes).map(([ext, count]) => (
@@ -1661,7 +1806,7 @@ export const DatabaseSidebar = ({
                   {/* Last Modified */}
                   {stat.lastModified && (
                     <Text size="xs" c="dimmed" mt="md" ta="right">
-                      Updated:{" "}
+                      {t("database.stats.updated")}:{" "}
                       {new Date(stat.lastModified).toLocaleDateString()}
                     </Text>
                   )}
@@ -1669,7 +1814,7 @@ export const DatabaseSidebar = ({
               ))}
               {statistics.length === 0 && (
                 <Text size="sm" c="dimmed" ta="center">
-                  No databases loaded.
+                  {t("database.stats.noDatabasesLoaded")}
                 </Text>
               )}
             </Stack>
@@ -1679,22 +1824,76 @@ export const DatabaseSidebar = ({
 
       {/* Modals */}
       <Modal
+        opened={renameTarget !== null}
+        onClose={() => {
+          setRenameTarget(null);
+          setTreeError(null);
+        }}
+        title={t("database.renameTitle", { defaultValue: "Rename" })}
+        centered
+        size="sm"
+      >
+        <Stack gap="md">
+          <TextInput
+            label={t("database.newItemName", {
+              defaultValue: "Name of the new item",
+            })}
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void commitRename();
+            }}
+            data-autofocus
+            autoFocus
+          />
+          <Group justify="flex-end" gap="xs">
+            <Button
+              variant="default"
+              onClick={() => {
+                setRenameTarget(null);
+                setTreeError(null);
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void commitRename()}>
+              {t("common.save", { defaultValue: "Save" })}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <Modal
         opened={deleteModalOpen}
         onClose={cancelDelete}
-        title={t("database.deleteCollectionTitle")}
+        title={
+          itemToDelete?.type === "collection"
+            ? t("database.deleteCollectionTitle")
+            : t("database.deleteItemTitle", {
+                defaultValue: "Remove from database",
+              })
+        }
         centered
         size="md"
       >
         <Stack gap="md">
           <Text>
-            {t("database.deleteCollectionConfirm")}{" "}
+            {itemToDelete?.type === "collection"
+              ? t("database.deleteCollectionConfirm")
+              : t("database.deleteItemConfirm", {
+                  defaultValue: "Are you sure you want to remove",
+                })}{" "}
             <Text component="span" fw={700}>
               "{itemToDelete?.name || itemToDelete?.id}"
             </Text>
             ?
           </Text>
           <Text size="sm" c="dimmed">
-            {t("database.deleteCollectionWarning")}
+            {itemToDelete?.type === "collection"
+              ? t("database.deleteCollectionWarning")
+              : t("database.deleteItemWarning", {
+                  defaultValue:
+                    "The entry is removed from the database. The file on disk is not deleted and can be imported again.",
+                })}
           </Text>
           <Group justify="flex-end" gap="xs">
             <Button variant="default" onClick={cancelDelete}>

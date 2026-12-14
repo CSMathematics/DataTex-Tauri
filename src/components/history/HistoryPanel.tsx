@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Stack,
   Text,
@@ -12,6 +12,7 @@ import {
   Loader,
   Paper,
   Code,
+  Modal,
 } from "@mantine/core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -22,63 +23,110 @@ import {
   faFileAlt,
   faPlus,
   faMinus,
+  faTimes,
 } from "@fortawesome/free-solid-svg-icons";
-import { invoke } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
 
-// Types from Rust backend
-interface HistoryEntry {
-  id: string;
-  file_path: string;
-  content_hash: string;
-  created_at: string;
-  summary: string | null;
-  is_manual_snapshot: boolean;
-}
+import {
+  HISTORY_NO_CHANGE,
+  deleteSnapshot,
+  diffWithCurrent,
+  getFileHistory,
+  getSnapshotContent,
+  parseHistoryTimestamp,
+  restoreSnapshot,
+  saveHistorySnapshot,
+  type DiffResult,
+  type HistoryEntry,
+} from "../../services/historyService";
 
-interface DiffChange {
-  tag: string; // "equal", "delete", "insert"
-  old_start: number | null;
-  old_end: number | null;
-  new_start: number | null;
-  new_end: number | null;
-  content: string;
-}
+/** Maximum number of diff rows rendered at once. */
+const MAX_DIFF_ROWS = 100;
 
-interface DiffStats {
-  additions: number;
-  deletions: number;
-  unchanged: number;
-}
-
-interface DiffResult {
-  old_content: string;
-  new_content: string;
-  changes: DiffChange[];
-  stats: DiffStats;
-}
+/** Reads the line marker in a screen reader without showing it twice. */
+const VISUALLY_HIDDEN: React.CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  margin: -1,
+  padding: 0,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};
 
 interface HistoryPanelProps {
+  /** Path of the document in the editor, or `null` when no document is open. */
   activeFilePath: string | null;
+  /** Current editor content, used as the "new" side of the diff and for manual snapshots. */
   currentContent: string;
+  /**
+   * Changes whenever the document content was replaced outside the editor
+   * (e.g. a history restore), so the open diff is recomputed.
+   */
+  revision?: number;
   onRestoreContent: (content: string) => void;
+}
+
+type PendingAction =
+  | { kind: "restore"; entry: HistoryEntry }
+  | { kind: "delete"; entry: HistoryEntry };
+
+/** Backend errors are plain strings; keep them for the details line. */
+function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+/** Joins the localized message with the raw backend error, if any. */
+function withDetails(message: string, error: unknown): string {
+  const details = errorMessage(error).trim();
+  return details ? `${message} (${details})` : message;
 }
 
 export const HistoryPanel: React.FC<HistoryPanelProps> = ({
   activeFilePath,
   currentContent,
+  revision,
   onRestoreContent,
 }) => {
+  const { t } = useTranslation();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedEntry, setSelectedEntry] = useState<HistoryEntry | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<HistoryEntry | null>(
+    null,
+  );
   const [diffResult, setDiffResult] = useState<DiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(
+    null,
+  );
+  const [actionBusy, setActionBusy] = useState(false);
 
-  // Load history when file changes
+  // Only the latest request of each kind may write state: switching files (or
+  // clicking snapshots quickly) can otherwise deliver results out of order.
+  const historyRequestRef = useRef(0);
+  const diffRequestRef = useRef(0);
+  const filePathRef = useRef(activeFilePath);
+
+  useEffect(() => {
+    filePathRef.current = activeFilePath;
+  }, [activeFilePath]);
+
   const loadHistory = useCallback(async () => {
-    if (!activeFilePath) {
+    const requestId = ++historyRequestRef.current;
+    const filePath = activeFilePath;
+
+    if (!filePath) {
       setHistory([]);
+      setLoading(false);
+      setError(null);
       return;
     }
 
@@ -86,326 +134,608 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
     setError(null);
 
     try {
-      const entries = await invoke<HistoryEntry[]>("get_file_history_cmd", {
-        filePath: activeFilePath,
-        limit: 50,
-      });
+      const entries = await getFileHistory(filePath);
+      if (requestId !== historyRequestRef.current) return;
+      if (filePathRef.current !== filePath) return;
       setHistory(entries);
     } catch (err) {
+      if (requestId !== historyRequestRef.current) return;
       console.error("Failed to load history:", err);
-      setError(String(err));
+      setHistory([]);
+      setError(
+        withDetails(
+          t("history.loadFailed", {
+            defaultValue: "Could not load the local history.",
+          }),
+          err,
+        ),
+      );
     } finally {
-      setLoading(false);
+      if (requestId === historyRequestRef.current) setLoading(false);
     }
-  }, [activeFilePath]);
+  }, [activeFilePath, t]);
 
+  // Reload when the document changes, and drop any selection that belonged to
+  // the previous document: restoring it would target the wrong file.
   useEffect(() => {
-    loadHistory();
+    diffRequestRef.current += 1;
+    setSelectedEntry(null);
+    setDiffResult(null);
+    setDiffError(null);
+    setDiffLoading(false);
+    setPendingAction(null);
+    setNotice(null);
+    void loadHistory();
+    return () => {
+      // Invalidate in-flight responses on unmount or file switch.
+      historyRequestRef.current += 1;
+      diffRequestRef.current += 1;
+    };
   }, [loadHistory]);
 
-  // Load diff when entry is selected
   const loadDiff = useCallback(
-    async (entry: HistoryEntry) => {
+    async (entry: HistoryEntry, content: string) => {
+      const requestId = ++diffRequestRef.current;
       setDiffLoading(true);
+      setDiffError(null);
+      setDiffResult(null);
+
       try {
-        const snapshotContent = await invoke<string>(
-          "get_snapshot_content_cmd",
-          {
-            snapshotId: entry.id,
-          },
-        );
-
-        const diff = await invoke<DiffResult>("diff_with_current_cmd", {
-          snapshotContent,
-          currentContent,
-        });
-
+        const snapshotContent = await getSnapshotContent(entry.id);
+        const diff = await diffWithCurrent(snapshotContent, content);
+        if (requestId !== diffRequestRef.current) return;
         setDiffResult(diff);
       } catch (err) {
+        if (requestId !== diffRequestRef.current) return;
         console.error("Failed to load diff:", err);
+        setDiffError(
+          t("history.diffFailed", {
+            defaultValue: "Could not compute the changes for this snapshot.",
+          }),
+        );
       } finally {
-        setDiffLoading(false);
+        if (requestId === diffRequestRef.current) setDiffLoading(false);
       }
     },
-    [currentContent],
+    [t],
   );
 
-  const handleEntryClick = (entry: HistoryEntry) => {
-    setSelectedEntry(entry);
-    loadDiff(entry);
-  };
-
-  const handleRestore = async () => {
-    if (!selectedEntry) return;
-
-    if (
-      !window.confirm(
-        "Are you sure you want to restore this version? Current changes will be replaced.",
-      )
-    ) {
-      return;
-    }
-
-    try {
-      const [_filePath, content] = await invoke<[string, string]>(
-        "restore_snapshot_cmd",
-        {
-          snapshotId: selectedEntry.id,
-        },
-      );
-      onRestoreContent(content);
-      setSelectedEntry(null);
-      setDiffResult(null);
-    } catch (err) {
-      console.error("Failed to restore:", err);
-      setError(String(err));
-    }
-  };
-
-  const handleDeleteSnapshot = async (
-    entry: HistoryEntry,
-    e: React.MouseEvent,
-  ) => {
-    e.stopPropagation();
-
-    if (!window.confirm("Delete this snapshot?")) return;
-
-    try {
-      await invoke("delete_snapshot_cmd", { snapshotId: entry.id });
-      loadHistory();
+  const handleEntryClick = useCallback(
+    (entry: HistoryEntry) => {
       if (selectedEntry?.id === entry.id) {
+        // Clicking the selected snapshot again closes the diff view.
+        diffRequestRef.current += 1;
         setSelectedEntry(null);
         setDiffResult(null);
+        setDiffError(null);
+        setDiffLoading(false);
+        return;
       }
-    } catch (err) {
-      console.error("Failed to delete snapshot:", err);
-    }
-  };
+      setSelectedEntry(entry);
+      void loadDiff(entry, currentContent);
+    },
+    [currentContent, loadDiff, selectedEntry?.id],
+  );
 
-  const handleSaveManualSnapshot = async () => {
-    if (!activeFilePath) return;
+  // A restore replaces the document content without changing the file path,
+  // so recompute the open diff instead of leaving it stale.
+  const latestContentRef = useRef(currentContent);
+  latestContentRef.current = currentContent;
+  const selectedEntryRef = useRef(selectedEntry);
+  selectedEntryRef.current = selectedEntry;
+  const loadDiffRef = useRef(loadDiff);
+  loadDiffRef.current = loadDiff;
+
+  useEffect(() => {
+    if (revision === undefined) return;
+    const entry = selectedEntryRef.current;
+    if (!entry) return;
+    void loadDiffRef.current(entry, latestContentRef.current);
+  }, [revision]);
+
+  const closeDiff = useCallback(() => {
+    diffRequestRef.current += 1;
+    setSelectedEntry(null);
+    setDiffResult(null);
+    setDiffError(null);
+    setDiffLoading(false);
+  }, []);
+
+  const handleRestore = useCallback(async () => {
+    if (!pendingAction || pendingAction.kind !== "restore") return;
+    const { entry } = pendingAction;
+    setActionBusy(true);
 
     try {
-      await invoke("save_history_snapshot_cmd", {
-        filePath: activeFilePath,
-        content: currentContent,
-        summary: "Manual snapshot",
+      const [snapshotFilePath, content] = await restoreSnapshot(entry.id);
+      // The snapshot may belong to a different document when the user switched
+      // tabs while the confirmation was open. Never write it into the current
+      // tab in that case.
+      if (!activeFilePath || snapshotFilePath !== activeFilePath) {
+        setPendingAction(null);
+        setError(
+          t("history.restoreWrongFile", {
+            defaultValue:
+              "This snapshot belongs to {{file}}, which is no longer the active document.",
+            file: snapshotFilePath,
+          }),
+        );
+        return;
+      }
+      onRestoreContent(content);
+      setPendingAction(null);
+      setNotice(
+        t("history.restored", { defaultValue: "Snapshot restored." }),
+      );
+      closeDiff();
+    } catch (err) {
+      console.error("Failed to restore:", err);
+      setPendingAction(null);
+      setError(
+        withDetails(
+          t("history.restoreFailed", {
+            defaultValue: "Could not restore the snapshot.",
+          }),
+          err,
+        ),
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }, [activeFilePath, closeDiff, onRestoreContent, pendingAction, t]);
+
+  const handleDeleteSnapshot = useCallback(async () => {
+    if (!pendingAction || pendingAction.kind !== "delete") return;
+    const { entry } = pendingAction;
+    setActionBusy(true);
+
+    try {
+      await deleteSnapshot(entry.id);
+      setPendingAction(null);
+      if (selectedEntry?.id === entry.id) closeDiff();
+      await loadHistory();
+    } catch (err) {
+      console.error("Failed to delete snapshot:", err);
+      setPendingAction(null);
+      setError(
+        withDetails(
+          t("history.deleteFailed", {
+            defaultValue: "Could not delete the snapshot.",
+          }),
+          err,
+        ),
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }, [closeDiff, loadHistory, pendingAction, selectedEntry?.id, t]);
+
+  const handleSaveManualSnapshot = useCallback(async () => {
+    if (!activeFilePath || saving) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const filePath = activeFilePath;
+      const result = await saveHistorySnapshot(filePath, currentContent, {
+        summary: t("history.manualSnapshot", {
+          defaultValue: "Manual snapshot",
+        }),
         isManual: true,
       });
-      loadHistory();
+      if (filePath !== filePathRef.current) return;
+      setNotice(
+        result === HISTORY_NO_CHANGE
+          ? t("history.noChange", {
+              defaultValue: "No changes since the last snapshot.",
+            })
+          : t("history.saved", { defaultValue: "Snapshot saved." }),
+      );
+      await loadHistory();
     } catch (err) {
       console.error("Failed to save snapshot:", err);
+      setNotice(null);
+      setError(
+        withDetails(
+          t("history.saveFailed", {
+            defaultValue: "Could not save the snapshot.",
+          }),
+          err,
+        ),
+      );
+    } finally {
+      setSaving(false);
     }
-  };
+  }, [activeFilePath, currentContent, loadHistory, saving, t]);
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diff = now.getTime() - date.getTime();
+  const formatDate = useCallback(
+    (dateStr: string) => {
+      const date = parseHistoryTimestamp(dateStr);
+      if (!date) return dateStr;
+      const diffMs = Date.now() - date.getTime();
 
-    if (diff < 60000) return "Just now";
-    if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-    if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-    return date.toLocaleDateString();
-  };
+      // Clock skew between stored data and the machine can make a snapshot
+      // look "in the future"; treat that as just now instead of "-1m ago".
+      if (diffMs < 60_000) return t("history.justNow");
+      if (diffMs < 3_600_000)
+        return t("history.minutesAgo", {
+          count: Math.floor(diffMs / 60_000),
+        });
+      if (diffMs < 86_400_000)
+        return t("history.hoursAgo", {
+          count: Math.floor(diffMs / 3_600_000),
+        });
+      return date.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    },
+    [t],
+  );
+
+  const fileName = activeFilePath
+    ? activeFilePath.split(/[/\\]/).pop() || activeFilePath
+    : null;
+
+  const title = t("sidebar.history", { defaultValue: "History" });
+  const closeLabel = t("history.closeDiff", {
+    defaultValue: "Close changes view",
+  });
 
   if (!activeFilePath) {
     return (
-      <Stack align="center" justify="center" h="100%" gap="sm">
-        <FontAwesomeIcon icon={faHistory} size="2x" style={{ opacity: 0.3 }} />
-        <Text size="sm" c="dimmed">
-          No file selected
+      <Stack align="center" justify="center" h="100%" gap="sm" p="md">
+        <FontAwesomeIcon
+          icon={faHistory}
+          size="2x"
+          aria-hidden="true"
+          style={{ opacity: 0.3 }}
+        />
+        <Text size="sm" c="dimmed" ta="center">
+          {t("history.noFileSelected", {
+            defaultValue: "Open a document to see its history.",
+          })}
         </Text>
       </Stack>
     );
   }
 
+  const changedLines = diffResult
+    ? diffResult.changes.filter((change) => change.tag !== "equal")
+    : [];
+  const visibleChanges = changedLines.slice(0, MAX_DIFF_ROWS);
+  const hiddenChangeCount = changedLines.length - visibleChanges.length;
+
   return (
     <Stack gap="sm" p="sm" h="100%" style={{ overflow: "hidden" }}>
-      {/* Header */}
       <Group justify="space-between" wrap="nowrap">
-        <Group gap="xs">
-          <FontAwesomeIcon icon={faHistory} />
+        <Group gap="xs" wrap="nowrap">
+          <FontAwesomeIcon icon={faHistory} aria-hidden="true" />
           <Text size="sm" fw={500}>
-            Local History
+            {title}
           </Text>
         </Group>
-        <Tooltip label="Save snapshot">
+        <Tooltip
+          label={t("history.saveSnapshot", {
+            defaultValue: "Save snapshot",
+          })}
+        >
           <ActionIcon
+            type="button"
             variant="subtle"
             size="sm"
-            onClick={handleSaveManualSnapshot}
+            loading={saving}
+            disabled={!activeFilePath}
+            aria-label={t("history.saveSnapshot", {
+              defaultValue: "Save snapshot",
+            })}
+            onClick={() => void handleSaveManualSnapshot()}
           >
-            <FontAwesomeIcon icon={faClock} />
+            <FontAwesomeIcon icon={faClock} aria-hidden="true" />
           </ActionIcon>
         </Tooltip>
       </Group>
 
-      {/* File name */}
       <Text size="xs" c="dimmed" lineClamp={1}>
         <FontAwesomeIcon
           icon={faFileAlt}
-          size="sm"
+          aria-hidden="true"
           style={{ marginRight: 4 }}
         />
-        {activeFilePath.split("/").pop()}
+        {fileName}
       </Text>
 
-      {/* Error */}
       {error && (
-        <Text size="xs" c="red">
-          {error}
+        <Group gap="xs" wrap="nowrap" align="flex-start">
+          <Text size="xs" c="red" role="alert" style={{ flex: 1 }}>
+            {error}
+          </Text>
+          <ActionIcon
+            type="button"
+            size="xs"
+            variant="subtle"
+            aria-label={t("history.dismissError", {
+              defaultValue: "Dismiss message",
+            })}
+            onClick={() => setError(null)}
+          >
+            <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
+          </ActionIcon>
+        </Group>
+      )}
+
+      {notice && (
+        <Text size="xs" c="dimmed" role="status" aria-live="polite">
+          {notice}
         </Text>
       )}
 
-      {/* History List */}
-      <ScrollArea style={{ flex: selectedEntry ? 0.4 : 1 }}>
-        {loading ? (
+      <ScrollArea
+        style={{ flex: 1, minHeight: 0 }}
+        aria-label={t("history.snapshots", {
+          defaultValue: "Snapshots",
+        })}
+      >
+        {loading && history.length === 0 ? (
           <Stack align="center" py="md">
-            <Loader size="sm" />
+            <Loader size="sm" aria-label={t("history.loading")} />
           </Stack>
         ) : history.length === 0 ? (
           <Text size="sm" c="dimmed" ta="center" py="md">
-            No history yet
+            {t("history.empty", {
+              defaultValue: "No snapshots yet. Save the file to create one.",
+            })}
           </Text>
         ) : (
           <Stack gap={4}>
-            {history.map((entry) => (
-              <Paper
-                key={entry.id}
-                p="xs"
-                withBorder
-                style={{
-                  cursor: "pointer",
-                  backgroundColor:
-                    selectedEntry?.id === entry.id
+            {history.map((entry) => {
+              const isSelected = selectedEntry?.id === entry.id;
+              return (
+                <Paper
+                  key={entry.id}
+                  p="xs"
+                  withBorder
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={`${formatDate(entry.createdAt)} — ${
+                    entry.summary || entry.contentHash.slice(0, 8)
+                  }`}
+                  style={{
+                    cursor: "pointer",
+                    backgroundColor: isSelected
                       ? "var(--mantine-color-blue-light)"
                       : undefined,
-                }}
-                onClick={() => handleEntryClick(entry)}
-              >
-                <Group justify="space-between" wrap="nowrap">
-                  <Box>
-                    <Group gap={4}>
-                      <Text size="xs" fw={500}>
-                        {formatDate(entry.created_at)}
+                  }}
+                  onClick={() => handleEntryClick(entry)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      handleEntryClick(entry);
+                    }
+                  }}
+                >
+                  <Group justify="space-between" wrap="nowrap">
+                    <Box style={{ minWidth: 0 }}>
+                      <Group gap={4} wrap="nowrap">
+                        <Text size="xs" fw={500}>
+                          {formatDate(entry.createdAt)}
+                        </Text>
+                        {entry.isManualSnapshot && (
+                          <Badge size="xs" variant="light" color="blue">
+                            {t("history.manualBadge", {
+                              defaultValue: "Manual",
+                            })}
+                          </Badge>
+                        )}
+                      </Group>
+                      <Text size="xs" c="dimmed" lineClamp={1}>
+                        {entry.summary || entry.contentHash.slice(0, 8)}
                       </Text>
-                      {entry.is_manual_snapshot && (
-                        <Badge size="xs" variant="light" color="blue">
-                          Manual
-                        </Badge>
-                      )}
-                    </Group>
-                    <Text size="xs" c="dimmed" lineClamp={1}>
-                      {entry.summary || entry.content_hash.slice(0, 8)}
-                    </Text>
-                  </Box>
-                  <ActionIcon
-                    variant="subtle"
-                    size="xs"
-                    color="red"
-                    onClick={(e) => handleDeleteSnapshot(entry, e)}
-                  >
-                    <FontAwesomeIcon icon={faTrash} />
-                  </ActionIcon>
-                </Group>
-              </Paper>
-            ))}
+                    </Box>
+                    <ActionIcon
+                      type="button"
+                      variant="subtle"
+                      size="xs"
+                      color="red"
+                      aria-label={t("history.deleteSnapshotLabel", {
+                        defaultValue: "Delete snapshot",
+                      })}
+                      onClick={(event) => {
+                        // The card itself opens the diff; deleting must not.
+                        event.stopPropagation();
+                        event.preventDefault();
+                        setPendingAction({ kind: "delete", entry });
+                      }}
+                    >
+                      <FontAwesomeIcon icon={faTrash} aria-hidden="true" />
+                    </ActionIcon>
+                  </Group>
+                </Paper>
+              );
+            })}
           </Stack>
         )}
       </ScrollArea>
 
-      {/* Diff View */}
       {selectedEntry && (
-        <>
+        <Stack gap="xs" style={{ flex: 1, minHeight: 0 }}>
           <Group justify="space-between" wrap="nowrap">
-            <Text size="xs" fw={500}>
-              Changes from {formatDate(selectedEntry.created_at)}
+            <Text size="xs" fw={500} lineClamp={1}>
+              {t("history.changesFrom", {
+                defaultValue: "Changes from {{date}}",
+                date: formatDate(selectedEntry.createdAt),
+              })}
             </Text>
-            <Group gap="xs">
+            <Group gap="xs" wrap="nowrap">
               <Button
+                type="button"
                 size="xs"
                 variant="light"
-                leftSection={<FontAwesomeIcon icon={faUndo} />}
-                onClick={handleRestore}
+                leftSection={<FontAwesomeIcon icon={faUndo} aria-hidden="true" />}
+                disabled={diffLoading}
+                onClick={() =>
+                  setPendingAction({ kind: "restore", entry: selectedEntry })
+                }
               >
-                Restore
+                {t("history.restore", { defaultValue: "Restore" })}
               </Button>
               <ActionIcon
+                type="button"
                 variant="subtle"
                 size="sm"
-                onClick={() => {
-                  setSelectedEntry(null);
-                  setDiffResult(null);
-                }}
+                aria-label={closeLabel}
+                onClick={closeDiff}
               >
-                ×
+                <FontAwesomeIcon icon={faTimes} aria-hidden="true" />
               </ActionIcon>
             </Group>
           </Group>
 
           {diffLoading ? (
             <Stack align="center" py="md">
-              <Loader size="sm" />
+              <Loader size="sm" aria-label={t("history.loadingDiff")} />
             </Stack>
+          ) : diffError ? (
+            <Text size="xs" c="red" role="alert">
+              {diffError}
+            </Text>
           ) : diffResult ? (
             <>
-              {/* Stats */}
               <Group gap="xs">
                 <Badge
                   size="xs"
                   color="green"
-                  leftSection={<FontAwesomeIcon icon={faPlus} />}
+                  leftSection={<FontAwesomeIcon icon={faPlus} aria-hidden="true" />}
                 >
                   {diffResult.stats.additions}
                 </Badge>
                 <Badge
                   size="xs"
                   color="red"
-                  leftSection={<FontAwesomeIcon icon={faMinus} />}
+                  leftSection={<FontAwesomeIcon icon={faMinus} aria-hidden="true" />}
                 >
                   {diffResult.stats.deletions}
                 </Badge>
               </Group>
 
-              {/* Diff lines */}
-              <ScrollArea style={{ flex: 0.6 }}>
-                <Code block style={{ fontSize: 11, whiteSpace: "pre-wrap" }}>
-                  {diffResult.changes
-                    .filter((c) => c.tag !== "equal")
-                    .slice(0, 100)
-                    .map((change, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          backgroundColor:
-                            change.tag === "insert"
-                              ? "rgba(0, 255, 0, 0.1)"
-                              : change.tag === "delete"
-                                ? "rgba(255, 0, 0, 0.1)"
-                                : undefined,
-                          color:
-                            change.tag === "insert"
-                              ? "green"
-                              : change.tag === "delete"
-                                ? "red"
-                                : undefined,
-                        }}
-                      >
-                        {change.tag === "insert"
-                          ? "+ "
-                          : change.tag === "delete"
-                            ? "- "
-                            : "  "}
-                        {change.content}
-                      </div>
+              <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+                {visibleChanges.length === 0 ? (
+                  <Text size="xs" c="dimmed">
+                    {t("history.identical", {
+                      defaultValue: "This snapshot matches the current document.",
+                    })}
+                  </Text>
+                ) : (
+                  <Code
+                    block
+                    component="ol"
+                    style={{
+                      fontSize: 11,
+                      whiteSpace: "pre-wrap",
+                      listStyle: "none",
+                      margin: 0,
+                      paddingLeft: 0,
+                    }}
+                  >
+                    {visibleChanges.map((change, index) => (
+                      <li key={index}>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            color:
+                              change.tag === "insert"
+                                ? "var(--mantine-color-green-6)"
+                                : "var(--mantine-color-red-6)",
+                            userSelect: "none",
+                          }}
+                        >
+                          {change.tag === "insert" ? "+ " : "- "}
+                        </span>
+                        <span>
+                          <span style={VISUALLY_HIDDEN}>
+                            {change.tag === "insert"
+                              ? t("history.addedLine", {
+                                  defaultValue: "Added: ",
+                                })
+                              : t("history.removedLine", {
+                                  defaultValue: "Removed: ",
+                                })}
+                          </span>
+                          {change.content}
+                        </span>
+                      </li>
                     ))}
-                </Code>
+                  </Code>
+                )}
+                {hiddenChangeCount > 0 && (
+                  <Text size="xs" c="dimmed" mt="xs">
+                    {t("history.moreChanges", {
+                      defaultValue:
+                        "… and {{count}} more changed lines not shown.",
+                      count: hiddenChangeCount,
+                    })}
+                  </Text>
+                )}
               </ScrollArea>
             </>
           ) : null}
-        </>
+        </Stack>
       )}
+
+      <Modal
+        opened={pendingAction !== null}
+        onClose={() => {
+          if (!actionBusy) setPendingAction(null);
+        }}
+        title={
+          pendingAction?.kind === "delete"
+            ? t("history.deleteTitle", { defaultValue: "Delete snapshot" })
+            : t("history.restoreTitle", { defaultValue: "Restore snapshot" })
+        }
+        size="sm"
+        centered
+      >
+        <Stack gap="md">
+          <Text size="sm">
+            {pendingAction?.kind === "delete"
+              ? t("history.deleteConfirm", {
+                  defaultValue: "Delete this snapshot permanently?",
+                })
+              : t("history.restoreConfirm", {
+                  defaultValue:
+                    "Restore this version? The document's current content will be replaced. You can undo the change in the editor.",
+                })}
+          </Text>
+          <Group justify="flex-end" gap="xs">
+            <Button
+              type="button"
+              variant="default"
+              size="xs"
+              disabled={actionBusy}
+              onClick={() => setPendingAction(null)}
+            >
+              {t("history.cancel", { defaultValue: "Cancel" })}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              color={pendingAction?.kind === "delete" ? "red" : "blue"}
+              loading={actionBusy}
+              onClick={() =>
+                void (pendingAction?.kind === "delete"
+                  ? handleDeleteSnapshot()
+                  : handleRestore())
+              }
+            >
+              {pendingAction?.kind === "delete"
+                ? t("history.delete", { defaultValue: "Delete" })
+                : t("history.restore", { defaultValue: "Restore" })}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   );
 };

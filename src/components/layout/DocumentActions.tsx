@@ -2,8 +2,10 @@ import React from "react";
 import { Menu, Tooltip } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import {
   faChevronDown,
+  faCopy,
   faDatabase,
   faExchangeAlt,
   faFilePdf,
@@ -30,6 +32,7 @@ interface DocumentActionsProps {
   onAddToCollection: (collectionName: string) => void | Promise<void>;
   onRemoveFromCollection: () => void | Promise<void>;
   onMoveToCollection: (collectionName: string) => void | Promise<void>;
+  onCopyToCollection?: (collectionName: string) => void | Promise<void>;
   showPdf?: boolean;
   onTogglePdf?: () => void;
 }
@@ -74,6 +77,29 @@ const EngineItem: React.FC<EngineItemProps> = ({
   );
 };
 
+interface RowActionProps {
+  title: string;
+  icon: IconDefinition;
+  variant?: "move";
+  onClick: () => void;
+}
+
+/* An icon-only collection verb. Mantine's Menu.Item supplies the menuitem
+   role, focus management and arrow-key behavior; the accessible name and the
+   tooltip spell out what the action does, so no text column is needed. */
+const RowAction: React.FC<RowActionProps> = ({ title, icon, variant, onClick }) => (
+  <Menu.Item
+    className={`${classes.collectionAction} ${
+      variant === "move" ? classes.collectionActionMove : ""
+    }`}
+    title={title}
+    aria-label={title}
+    onClick={onClick}
+  >
+    <FontAwesomeIcon icon={icon} className={classes.collectionActionIcon} />
+  </Menu.Item>
+);
+
 export const DocumentActions: React.FC<DocumentActionsProps> = ({
   isTexFile,
   isCompiling = false,
@@ -86,6 +112,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
   onAddToCollection,
   onRemoveFromCollection,
   onMoveToCollection,
+  onCopyToCollection,
   showPdf,
   onTogglePdf,
 }) => {
@@ -104,6 +131,12 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
       await onRemoveFromCollection();
     }
   };
+
+  // Collections this document is not in yet: they are the targets of both the
+  // "Move to..." and the "Copy to..." sections.
+  const otherCollections = collections.filter(
+    (item) => item.name !== collection,
+  );
 
   return (
     <div className={classes.bar}>
@@ -174,7 +207,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
       </div>
 
       {/* Collection: one permanent slot, two states */}
-      <Menu shadow="md" width={240} position="bottom-end" withinPortal>
+      <Menu shadow="md" width={260} position="bottom-end" withinPortal>
         <Menu.Target>
           <button
             type="button"
@@ -203,15 +236,77 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
         </Menu.Target>
         <Menu.Dropdown
           bg="var(--mantine-color-default)"
+          className={classes.collectionDropdown}
           style={{
             border: "1px solid var(--mantine-color-default-border)",
           }}
         >
+          {/* One tight row per collection. When the document is already in a
+              collection, the row ends in two icon actions (copy / move);
+              otherwise the whole row is the "add" action. */}
+          <div className={classes.collectionList}>
+            {(collection ? otherCollections : collections).length > 0 ? (
+              (collection ? otherCollections : collections).map((item) =>
+                collection ? (
+                  <div key={item.name} className={classes.collectionRow}>
+                    <span className={classes.collectionName} title={item.name}>
+                      <FontAwesomeIcon
+                        icon={faDatabase}
+                        className={classes.collectionDatabaseIcon}
+                      />
+                      <span>{item.name}</span>
+                    </span>
+                    <div className={classes.collectionRowActions}>
+                      {onCopyToCollection && (
+                        <RowAction
+                          icon={faCopy}
+                          title={t("editorActionBar.copyToItemTitle", {
+                            collection: item.name,
+                          })}
+                          onClick={() => onCopyToCollection(item.name)}
+                        />
+                      )}
+                      <RowAction
+                        icon={faExchangeAlt}
+                        variant="move"
+                        title={t("editorActionBar.moveToItemTitle", {
+                          collection: item.name,
+                        })}
+                        onClick={() => onMoveToCollection(item.name)}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <Menu.Item
+                    key={item.name}
+                    leftSection={
+                      <FontAwesomeIcon
+                        icon={faPlus}
+                        style={{ width: 12, height: 12 }}
+                      />
+                    }
+                    title={t("editorActionBar.addToItemTitle", {
+                      collection: item.name,
+                    })}
+                    onClick={() => onAddToCollection(item.name)}
+                  >
+                    {item.name}
+                  </Menu.Item>
+                ),
+              )
+            ) : (
+              <p className={classes.collectionEmpty}>
+                {collection
+                  ? t("editorActionBar.noOtherCollectionsFound")
+                  : t("editorActionBar.noCollectionsFound")}
+              </p>
+            )}
+          </div>
+
+          {/* The document's own row only offers leaving it. */}
           {collection ? (
             <>
-              <Menu.Label>
-                {t("editorActionBar.collectionActionsLabel")}
-              </Menu.Label>
+              <Menu.Divider />
               <Menu.Item
                 color="red"
                 leftSection={
@@ -221,49 +316,8 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
               >
                 {t("editorActionBar.removeFromCollection")}
               </Menu.Item>
-              <Menu.Divider />
-              <Menu.Label>{t("editorActionBar.moveToLabel")}</Menu.Label>
-              {collections
-                .filter((item) => item.name !== collection)
-                .map((item) => (
-                  <Menu.Item
-                    key={item.name}
-                    leftSection={
-                      <FontAwesomeIcon
-                        icon={faExchangeAlt}
-                        style={{ width: 12 }}
-                      />
-                    }
-                    onClick={() => onMoveToCollection(item.name)}
-                  >
-                    {item.name}
-                  </Menu.Item>
-                ))}
             </>
-          ) : (
-            <>
-              <Menu.Label>
-                {t("editorActionBar.addToCollectionLabel")}
-              </Menu.Label>
-              {collections.length > 0 ? (
-                collections.map((item) => (
-                  <Menu.Item
-                    key={item.name}
-                    leftSection={
-                      <FontAwesomeIcon icon={faDatabase} style={{ width: 12 }} />
-                    }
-                    onClick={() => onAddToCollection(item.name)}
-                  >
-                    {item.name}
-                  </Menu.Item>
-                ))
-              ) : (
-                <Menu.Item disabled>
-                  {t("editorActionBar.noCollectionsFound")}
-                </Menu.Item>
-              )}
-            </>
-          )}
+          ) : null}
         </Menu.Dropdown>
       </Menu>
 

@@ -338,7 +338,7 @@ fn is_latex_engine(engine: &str) -> bool {
 }
 
 // Helper to add common LaTeX paths.
-fn get_augmented_path() -> String {
+pub(crate) fn get_augmented_path() -> String {
     let current_path = env::var("PATH").unwrap_or_default();
     let delimiter = if cfg!(windows) { ";" } else { ":" };
 

@@ -20,7 +20,8 @@
     "or": "ИЛИ",
     "noResults": "Результатов не найдено",
     "download": "Скачать",
-    "print": "Печать"
+    "print": "Печать",
+    "rename": "Переименовать"
   },
   "tools": {
     "packageBrowser": {
@@ -645,6 +646,19 @@
     "deleteCollectionTitle": "Удалить базу данных",
     "deleteCollectionConfirm": "Вы уверены, что хотите удалить базу данных",
     "deleteCollectionWarning": "ВНИМАНИЕ: Это действие удалит базу данных и все ее ресурсы, но НЕ удалит файлы из вашей файловой системы.",
+    "deleteItemTitle": "Удалить из базы данных",
+    "deleteItemConfirm": "Вы уверены, что хотите удалить",
+    "deleteItemWarning": "Запись удаляется из базы данных. Файл на диске не удаляется, его можно импортировать снова.",
+    "createFailed": "Не удалось создать: {{message}}",
+    "deleteFailed": "Не удалось удалить: {{message}}",
+    "renameFailed": "Не удалось переименовать: {{message}}",
+    "importFailed": "Не удалось импортировать: {{message}}",
+    "createCollectionFailed": "Не удалось создать базу данных: {{message}}",
+    "renameTitle": "Переименовать",
+    "nameRequired": "Введите имя.",
+    "nameNoSeparator": "Имя не может содержать / или \\.",
+    "namePlaceholder": "Имя…",
+    "newItemName": "Имя",
     "newCollectionTitle": "Новая База Данных",
     "collectionNameLabel": "Имя Базы Данных",
     "collectionNamePlaceholder": "напр., Математика, Физика",
@@ -751,7 +765,9 @@
     "detexify": "Detexify (Символы)",
     "tikzExamples": "Примеры TikZ",
     "templates": "Шаблоны",
-    "viewAllTemplates": "Показать все шаблоны"
+    "viewAllTemplates": "Показать все шаблоны",
+    "title": "Начальная страница",
+    "comingSoon": "Скоро."
   },
   "editorToolbar": {
     "bold": "Жирный (\\textbf)",

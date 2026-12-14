@@ -20,7 +20,8 @@
     "or": "OU",
     "noResults": "Nenhum resultado encontrado",
     "download": "Baixar",
-    "print": "Imprimir"
+    "print": "Imprimir",
+    "rename": "Renomear"
   },
   "tools": {
     "packageBrowser": {
@@ -645,6 +646,19 @@
     "deleteCollectionTitle": "Excluir Base de Dados",
     "deleteCollectionConfirm": "Tem certeza que deseja excluir a base de dados",
     "deleteCollectionWarning": "AVISO: Esta ação excluirá a base de dados e todos os seus recursos, mas NÃO excluirá os arquivos do seu sistema de arquivos.",
+    "deleteItemTitle": "Remover da base de dados",
+    "deleteItemConfirm": "Tem certeza de que deseja remover",
+    "deleteItemWarning": "A entrada é removida da base de dados. O ficheiro no disco não é eliminado e pode ser importado novamente.",
+    "createFailed": "Não foi possível criar o item: {{message}}",
+    "deleteFailed": "Falha ao eliminar: {{message}}",
+    "renameFailed": "Falha ao renomear: {{message}}",
+    "importFailed": "Falha na importação: {{message}}",
+    "createCollectionFailed": "Não foi possível criar a base de dados: {{message}}",
+    "renameTitle": "Renomear",
+    "nameRequired": "Introduza um nome.",
+    "nameNoSeparator": "O nome não pode conter / ou \\.",
+    "namePlaceholder": "Nome…",
+    "newItemName": "Nome",
     "newCollectionTitle": "Nova Base de Dados",
     "collectionNameLabel": "Nome da Base de Dados",
     "collectionNamePlaceholder": "ex: Matemática, Física",
@@ -751,7 +765,9 @@
     "detexify": "Detexify (Símbolos)",
     "tikzExamples": "Exemplos TikZ",
     "templates": "Modelos",
-    "viewAllTemplates": "Ver todos os modelos"
+    "viewAllTemplates": "Ver todos os modelos",
+    "title": "Página inicial",
+    "comingSoon": "Brevemente."
   },
   "editorToolbar": {
     "bold": "Negrito (\\textbf)",

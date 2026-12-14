@@ -20,7 +20,8 @@
     "or": "OR",
     "noResults": "No results found",
     "download": "Download",
-    "print": "Print"
+    "print": "Print",
+    "rename": "Rename"
   },
   "file": {
     "expandAll": "Expand All",
@@ -854,6 +855,19 @@
     "deleteCollectionTitle": "Delete Database",
     "deleteCollectionConfirm": "Are you sure you want to delete database",
     "deleteCollectionWarning": "WARNING: This action will delete the database and all its resources from the database, but will NOT delete the files from your file system.",
+    "deleteItemTitle": "Remove from database",
+    "deleteItemConfirm": "Are you sure you want to remove",
+    "deleteItemWarning": "The entry is removed from the database. The file on disk is not deleted and can be imported again.",
+    "createFailed": "Could not create the item: {{message}}",
+    "deleteFailed": "Delete failed: {{message}}",
+    "renameFailed": "Rename failed: {{message}}",
+    "importFailed": "Import failed: {{message}}",
+    "createCollectionFailed": "Could not create the collection: {{message}}",
+    "renameTitle": "Rename",
+    "nameRequired": "Please enter a name.",
+    "nameNoSeparator": "The name cannot contain / or \\.",
+    "namePlaceholder": "Name…",
+    "newItemName": "Name",
     "newCollectionTitle": "New Database",
     "collectionNameLabel": "Database Name",
     "collectionNamePlaceholder": "e.g., Mathematics, Physics",
@@ -1036,7 +1050,9 @@
     "detexify": "Detexify (Symbols)",
     "tikzExamples": "TikZ Examples",
     "templates": "Templates",
-    "viewAllTemplates": "View all templates"
+    "viewAllTemplates": "View all templates",
+    "title": "Start page",
+    "comingSoon": "Coming soon."
   },
   "statusBar": {
     "ready": "Ready",
