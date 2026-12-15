@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "此 PDF 没有本地文件路径。",
+      "rendererUnavailable": "PDF 渲染器不可用。{{message}}",
+      "openFailed": "无法打开 PDF。{{message}}",
+      "pageRenderFailed": "无法渲染此页面。{{message}}",
+      "downloadFailed": "无法打开 PDF 进行下载。{{message}}",
+      "printFailed": "无法打开 PDF 进行打印。{{message}}",
+      "retry": "重试"
+    },
+    "notifications": {
+      "copyFailed": "无法复制到剪贴板。",
+      "noTextOnPage": "第 {{page}} 页没有可选文本。",
+      "pageLinkCopied": "已复制第 {{page}} 页的链接。",
+      "pageTextCopied": "已复制第 {{page}} 页的文本。",
+      "pageImageSaved": "第 {{page}} 页图片已保存。",
+      "exportFailed": "无法导出页面图片。"
+    },
+    "pageAlt": "第 {{page}} 页",
+    "thumbnailAlt": "第 {{page}} 页缩略图",
+    "panel": {
+      "close": "关闭面板",
+      "loadingOutline": "正在加载大纲…",
+      "loadingPages": "正在加载页面…",
+      "noOutline": "此 PDF 没有大纲。",
+      "outline": "大纲",
+      "pages": "页面"
+    },
+    "performance": {
+      "tooltip": "第 {{page}} 页渲染耗时 {{milliseconds}} ms（原生 {{native}} ms：加载 {{pageLoad}} ms，栅格化 {{raster}} ms，编码 {{encode}} ms）",
+      "tooltipCached": "第 {{page}} 页来自缓存，耗时 {{milliseconds}} ms（原生 {{native}} ms：加载 {{pageLoad}} ms，栅格化 {{raster}} ms，编码 {{encode}} ms）",
+      "chip": "第{{page}}页 {{milliseconds}} ms",
+      "chipCached": "第{{page}}页 {{milliseconds}} ms（缓存）"
+    },
+    "search": {
+      "close": "关闭搜索",
+      "indexing": "正在搜索第 {{current}} / {{total}} 页…",
+      "minChars": "请输入至少 2 个字符。",
+      "next": "下一个匹配项",
+      "noHits": "未找到匹配项。",
+      "placeholder": "在 PDF 中搜索",
+      "previous": "上一个匹配项",
+      "summary": "第 {{current}} 个匹配，共 {{pages}} 页（{{hits}} 处）"
+    },
+    "toolbar": {
+      "actualSize": "实际大小",
+      "copyPageLink": "复制页面链接",
+      "copyPageText": "复制页面文本",
+      "exitFullscreen": "退出全屏",
+      "fitPage": "适合页面",
+      "fitWidth": "适合宽度",
+      "fullscreen": "全屏",
+      "label": "PDF 阅读器",
+      "nextPage": "下一页",
+      "outline": "大纲",
+      "pageOf": "第 {{current}} 页，共 {{total}} 页",
+      "previousPage": "上一页",
+      "rotateClockwise": "顺时针旋转",
+      "search": "搜索",
+      "thumbnails": "缩略图",
+      "toggleSyncTex": "SyncTeX：点击 PDF 跳转到源文件",
+      "zoomIn": "放大",
+      "zoomLevel": "缩放级别",
+      "zoomOut": "缩小",
+      "splitHorizontal": "在编辑器旁显示 PDF",
+      "splitVertical": "在编辑器下方显示 PDF",
+      "exportPageImage": "将页面导出为图片"
+    }
+  },
   "common": {
     "cancel": "取消",
     "clear": "清除",

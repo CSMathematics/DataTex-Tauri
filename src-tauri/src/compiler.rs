@@ -324,7 +324,7 @@ fn is_allowed_engine(engine: &str) -> bool {
     allowed_engines.contains(&name.as_str())
 }
 
-fn is_latex_engine(engine: &str) -> bool {
+pub(crate) fn is_latex_engine(engine: &str) -> bool {
     let path = Path::new(engine);
     let name = path
         .file_stem()

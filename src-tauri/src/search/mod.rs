@@ -305,7 +305,7 @@ fn build_search_regex(query: &SearchQuery) -> Result<Regex, String> {
         .map_err(|error| format!("Invalid regex: {}", error))
 }
 
-fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()

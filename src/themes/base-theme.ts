@@ -7,6 +7,7 @@ export const baseTheme = createTheme({
     Switch: {
       defaultProps: {
         thumbIcon: null,
+        withThumbIndicator: false,
       },
       styles: {
         root: { display: "flex", alignItems: "center" },

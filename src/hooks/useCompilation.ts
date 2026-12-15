@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { parseLatexLog, LogEntry } from "../utils/logParser";
-import { getPreambleContent } from "../data/preambles";
+import { latexEngineName, resolveLatexEngine } from "../data/preambles";
 
 const PDF_SOURCE_EXTENSION = /\.(?:tex|sty|cls|bib|dtx|ins)$/i;
 
@@ -159,9 +159,6 @@ export function useCompilation({
   const defaultFilePreamble = useSettingsStore(
     (store) => store.settings.compilation.defaultFilePreamble || "auto",
   );
-  const shellEscape = useSettingsStore(
-    (store) => store.settings.texEngine.shellEscape,
-  );
 
   const refreshPdfForSource = useCallback(
     (sourcePath: string) => {
@@ -211,74 +208,40 @@ export function useCompilation({
         setIsCompiling(true);
         setCompileError(null);
 
-        let selectedEngine = engine || "pdflatex";
-        let args = ["-interaction=nonstopmode", "-synctex=1"];
-        const outputDir = "";
-
-        // If no engine explicitly passed, check config
-        if (!engine) {
-          const savedConfig = localStorage.getItem("tex-engine-config");
-          if (savedConfig) {
-            try {
-              const config = JSON.parse(savedConfig);
-              const engineKey = config.defaultEngine || "pdflatex";
-              if (engineKey === "xelatex")
-                selectedEngine = config.xelatexPath || "xelatex";
-              else if (engineKey === "lualatex")
-                selectedEngine = config.lualatexPath || "lualatex";
-              else selectedEngine = config.pdflatexPath || "pdflatex";
-
-              args = ["-interaction=nonstopmode"];
-              if (config.synctex) args.push("-synctex=1");
-              if (config.shellEscape) args.push("-shell-escape");
-            } catch (e) {
-              // Failed to parse config, using defaults
-            }
-          }
-        }
+        const texSettings = useSettingsStore.getState().settings.texEngine;
+        const defaultEngine = resolveLatexEngine(texSettings);
 
         // --- DYNAMIC COMPILATION CHECK ---
-        const allResources = useDatabaseStore.getState().allLoadedResources;
-        // Normalize paths for comparison if needed (though usually identical)
-        const resource = allResources.find((r) => r.path === filePath);
+        const { resources, allLoadedResources } = useDatabaseStore.getState();
+        const resource = resources.find((row) => row.path === filePath)
+          ?? allLoadedResources.find((row) => row.path === filePath);
+        const resourceId = resource
+          ? resource.kind === "file" || resource.kind === "document" ? resource.id : null
+          : await invoke<string | null>("find_latex_resource_id_cmd", { path: filePath });
 
-        const preambleRef =
-          typeof resource?.metadata?.preamble === "string"
-            ? resource.metadata.preamble
-            : typeof resource?.metadata?.preambleId === "string"
-              ? resource.metadata.preambleId
-              : undefined;
-
-        // File fragments go through the resource compiler even without an
-        // explicit preamble. The backend then adds the automatic fragment
-        // preamble, using the resource's build engine.
-        if (resource && (resource.kind === "file" || Boolean(preambleRef))) {
-          let preambleOverride: string | undefined;
-          if (preambleRef?.startsWith("builtin:")) {
-            preambleOverride = getPreambleContent(preambleRef, selectedEngine);
-          }
-
-          // The toolbar can hold a configured path or an auxiliary tool;
-          // only pass a real engine name to the resource compiler.
-          const resourceEngine = (
-            ["pdflatex", "xelatex", "lualatex", "latexmk"] as const
-          ).find((name) => selectedEngine.toLowerCase().includes(name));
-
+        // Resolve saved preambles in Rust, including older typed-only rows.
+        // An editor snapshot must not turn a previous choice into an override.
+        if (resourceId) {
           await invoke("compile_resource_cmd", {
-            id: resource.id,
-            preambleOverride, // Pass optional override
-            engine: resourceEngine,
+            id: resourceId,
+            engine: latexEngineName(engine) ? resolveLatexEngine(texSettings, undefined, engine).command : undefined,
+            defaultEngine: defaultEngine.command,
             defaultPreamble: defaultFilePreamble,
-            shellEscape,
+            shellEscape: texSettings.shellEscape,
+            synctex: texSettings.synctex,
             compilationId,
           });
         } else {
-          // Standard Compilation
+          const args = ["-interaction=nonstopmode"];
+          if (texSettings.synctex) args.push("-synctex=1");
+          if (texSettings.shellEscape) args.push("-shell-escape");
           await invoke("compile_tex", {
             filePath,
-            engine: selectedEngine,
+            engine: engine && !latexEngineName(engine)
+              ? engine
+              : resolveLatexEngine(texSettings, undefined, engine).command,
             args,
-            outputDir,
+            outputDir: "",
             compilationId,
           });
         }
@@ -318,7 +281,6 @@ export function useCompilation({
       refreshPdfForSource,
       setCompileError,
       defaultFilePreamble,
-      shellEscape,
     ],
   );
 

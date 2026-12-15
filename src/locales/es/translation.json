@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "Este PDF no tiene una ruta local.",
+      "rendererUnavailable": "El renderizador de PDF no está disponible. {{message}}",
+      "openFailed": "No se pudo abrir el PDF. {{message}}",
+      "pageRenderFailed": "No se pudo renderizar esta página. {{message}}",
+      "downloadFailed": "No se pudo abrir el PDF para descargar. {{message}}",
+      "printFailed": "No se pudo abrir el PDF para imprimir. {{message}}",
+      "retry": "Intentar de nuevo"
+    },
+    "notifications": {
+      "copyFailed": "No se pudo copiar al portapapeles.",
+      "noTextOnPage": "La página {{page}} no tiene texto seleccionable.",
+      "pageLinkCopied": "Enlace a la página {{page}} copiado.",
+      "pageTextCopied": "Texto de la página {{page}} copiado.",
+      "pageImageSaved": "Imagen de la página {{page}} guardada.",
+      "exportFailed": "No se pudo exportar la imagen de la página."
+    },
+    "pageAlt": "Página {{page}}",
+    "thumbnailAlt": "Miniatura de la página {{page}}",
+    "panel": {
+      "close": "Cerrar panel",
+      "loadingOutline": "Cargando índice…",
+      "loadingPages": "Cargando páginas…",
+      "noOutline": "Este PDF no tiene índice.",
+      "outline": "Índice",
+      "pages": "Páginas"
+    },
+    "performance": {
+      "tooltip": "Página {{page}} renderizada en {{milliseconds}} ms (nativo {{native}} ms: carga {{pageLoad}} ms, raster {{raster}} ms, codificación {{encode}} ms)",
+      "tooltipCached": "Página {{page}} desde caché en {{milliseconds}} ms (nativo {{native}} ms: carga {{pageLoad}} ms, raster {{raster}} ms, codificación {{encode}} ms)",
+      "chip": "p{{page}} {{milliseconds}} ms",
+      "chipCached": "p{{page}} {{milliseconds}} ms (caché)"
+    },
+    "search": {
+      "close": "Cerrar búsqueda",
+      "indexing": "Buscando página {{current}} de {{total}}…",
+      "minChars": "Escribe al menos 2 caracteres.",
+      "next": "Coincidencia siguiente",
+      "noHits": "No se encontraron coincidencias.",
+      "placeholder": "Buscar en el PDF",
+      "previous": "Coincidencia anterior",
+      "summary": "Coincidencia {{current}} de {{pages}} páginas ({{hits}} resultados)"
+    },
+    "toolbar": {
+      "actualSize": "Tamaño real",
+      "copyPageLink": "Copiar enlace de página",
+      "copyPageText": "Copiar texto de página",
+      "exitFullscreen": "Salir de pantalla completa",
+      "fitPage": "Ajustar a página",
+      "fitWidth": "Ajustar al ancho",
+      "fullscreen": "Pantalla completa",
+      "label": "Visor de PDF",
+      "nextPage": "Página siguiente",
+      "outline": "Índice",
+      "pageOf": "Página {{current}} de {{total}}",
+      "previousPage": "Página anterior",
+      "rotateClockwise": "Girar a la derecha",
+      "search": "Buscar",
+      "thumbnails": "Miniaturas",
+      "toggleSyncTex": "SyncTeX: haz clic en el PDF para ir al origen",
+      "zoomIn": "Acercar",
+      "zoomLevel": "Nivel de zoom",
+      "zoomOut": "Alejar",
+      "splitHorizontal": "Mostrar PDF junto al editor",
+      "splitVertical": "Mostrar PDF debajo del editor",
+      "exportPageImage": "Exportar página como imagen"
+    }
+  },
   "common": {
     "cancel": "Cancelar",
     "clear": "Limpiar",

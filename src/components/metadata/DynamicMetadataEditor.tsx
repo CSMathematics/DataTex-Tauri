@@ -297,6 +297,22 @@ export const DynamicMetadataEditor: React.FC<DynamicMetadataEditorProps> = ({
 
   const getResourceById = useDatabaseStore((state) => state.getResourceById);
 
+  useEffect(() => {
+    if (skipDatabaseSave || (resourceType !== "file" && resourceType !== "document")) return;
+    const updatePreamble = (event: Event) => {
+      const { detail } = event as CustomEvent<{ resourceId: string; preambleId: string | null }>;
+      if (detail.resourceId !== resourceId) return;
+      // The inspector can stay mounted behind the library with unrelated edits.
+      setMetadata((previous: Record<string, unknown>) => ({
+        ...previous,
+        preamble: detail.preambleId,
+        preambleId: detail.preambleId,
+      }));
+    };
+    window.addEventListener("datatex:preamble-assigned", updatePreamble);
+    return () => window.removeEventListener("datatex:preamble-assigned", updatePreamble);
+  }, [resourceId, resourceType, skipDatabaseSave]);
+
   // Load lookup data and resource metadata on mount
   useEffect(() => {
     let cancelled = false;

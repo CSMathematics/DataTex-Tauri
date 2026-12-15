@@ -384,6 +384,16 @@ async fn list_bibliography_pdf_annotations_cmd(
 }
 
 #[tauri::command]
+async fn list_bibliography_pdf_annotations_for_path_cmd(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<bibliography::service::BibliographyPdfAnnotationSummary>, String> {
+    let db_guard = state.db_manager.lock().await;
+    let db = db_guard.as_ref().ok_or("Database not initialized")?;
+    bibliography::service::list_bibliography_pdf_annotations_for_path(&db.pool, &path).await
+}
+
+#[tauri::command]
 async fn save_bibliography_pdf_annotation_cmd(
     request: bibliography::service::BibliographyPdfAnnotationUpsertRequest,
     state: State<'_, AppState>,
@@ -623,8 +633,10 @@ async fn compile_resource_cmd(
     id: String,
     preamble_override: Option<String>,
     engine: Option<String>,
+    default_engine: Option<String>,
     default_preamble: Option<String>,
     shell_escape: Option<bool>,
+    synctex: Option<bool>,
     compilation_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -632,6 +644,8 @@ async fn compile_resource_cmd(
     let permit = state.compilation_manager.begin(compilation_id)?;
     let (
         resource,
+        body_content,
+        body_has_class,
         preamble_id,
         build_command,
         preamble_path,
@@ -645,21 +659,25 @@ async fn compile_resource_cmd(
             .get_resource_by_id(&id)
             .await?
             .ok_or("Resource not found")?;
+        let body_content = tokio::fs::read_to_string(&resource.path)
+            .await
+            .map_err(|error| format!("Failed to read resource file: {}", error))?;
+        let body_has_class = preambles::has_document_class(&body_content);
         // A fragment may have no metadata row at all; it still compiles with
         // the automatic preamble.
         let metadata = resource
             .metadata
             .clone()
             .unwrap_or(serde_json::Value::Null);
-        let mut preamble_id = ["preamble", "preambleId"]
+        let mut preamble_id = ["preambleId", "preamble"]
             .iter()
-            .find_map(|key| metadata.get(*key).and_then(|value| value.as_str()))
+            .filter_map(|key| metadata.get(*key).and_then(|value| value.as_str()))
             .map(str::trim)
-            .filter(|value| !value.is_empty())
+            .find(|value| !value.is_empty())
             .map(str::to_owned);
 
         // Older rows keep the typed preamble only in the extension table.
-        if preamble_id.is_none() {
+        if !body_has_class && preamble_override.is_none() && preamble_id.is_none() {
             let table = match resource.kind.as_str() {
                 "file" => Some("resource_files"),
                 "document" => Some("resource_documents"),
@@ -673,17 +691,14 @@ async fn compile_resource_cmd(
                     .await
                     .map_err(|error| error.to_string())?
                     .flatten()
-                    .filter(|value| !value.trim().is_empty());
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty());
             }
         }
 
-        // The Settings default applies only to files without their own
-        // preamble; "auto" means the probe-based fragment preamble.
-        if preamble_id.is_none() && resource.kind == "file" {
-            preamble_id = default_preamble
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty() && value != "auto");
-        }
+        let preamble_id = preambles::external_selection(
+            preamble_id, default_preamble, &resource.kind, body_has_class,
+        );
         // Toolbar engine wins; otherwise the resource's build command, and
         // pdflatex when that field is empty. An empty engine was rejected by
         // the compiler and the fragment never built.
@@ -694,9 +709,11 @@ async fn compile_resource_cmd(
                 metadata
                     .get("buildCommand")
                     .and_then(|value| value.as_str())
-                    .map(|value| value.trim().to_string())
-                    .filter(|value| !value.is_empty())
+                    .map(str::trim)
+                    .filter(|value| compiler::is_latex_engine(value))
+                    .map(str::to_owned)
             })
+            .or(default_engine)
             .unwrap_or_else(|| "pdflatex".to_string());
         let use_bibliography = metadata
             .get("useBibliography")
@@ -712,12 +729,16 @@ async fn compile_resource_cmd(
         // A human-readable description of the preamble that will be applied,
         // used to explain compile failures. Built-in templates keep their
         // label; saved preambles use their title (or file name).
-        let mut preamble_source = preamble_id.as_deref().and_then(|id| {
-            preambles::BUILTIN_PREAMBLES
-                .iter()
-                .find(|template| template.id == id)
-                .map(|template| format!("{} ({})", template.label, template.id))
-        });
+        let mut preamble_source = if preamble_override.is_some() {
+            Some("the supplied preamble".to_string())
+        } else {
+            preamble_id.as_deref().and_then(|id| {
+                preambles::BUILTIN_PREAMBLES
+                    .iter()
+                    .find(|template| template.id == id)
+                    .map(|template| format!("{} ({})", template.label, template.id))
+            })
+        };
         let preamble_path = match (&preamble_override, &preamble_id) {
             (None, Some(preamble_id)) if !preamble_id.starts_with("builtin:") => {
                 let preamble_resource = db
@@ -745,11 +766,10 @@ async fn compile_resource_cmd(
             }
             _ => None,
         };
-        if preamble_override.is_some() && preamble_source.is_none() {
-            preamble_source = Some("the supplied preamble".to_string());
-        }
         (
             resource,
+            body_content,
+            body_has_class,
             preamble_id,
             build_command,
             preamble_path,
@@ -772,10 +792,7 @@ async fn compile_resource_cmd(
             .to_string();
         let output_dir = parent_dir.to_string_lossy().to_string();
 
-        let body_content = fs::read_to_string(&original_path)
-            .map_err(|error| format!("Failed to read resource file: {}", error))?;
-        let body_has_document = body_content.contains("\\begin{document}");
-        let body_has_class = body_content.contains("\\documentclass");
+        let body_has_document = preambles::has_document_start(&body_content);
 
         // Which preamble actually shapes this compile; it is added to compiler
         // errors so a failure can be traced to the preamble that caused it.
@@ -789,8 +806,8 @@ async fn compile_resource_cmd(
             None
         };
 
-        // Precedence: explicit override, `preamble` / `preambleId` metadata,
-        // the typed extension table, then the automatic fragment preamble.
+        // Precedence: explicit override, resource metadata, typed extension,
+        // Settings default (for fragments of kind "file"), then Auto.
         // A body that already declares a class is a full document; adding a
         // preamble would duplicate `\documentclass`.
         let preamble_content = if body_has_class {
@@ -843,11 +860,10 @@ async fn compile_resource_cmd(
             fs::write(&temp_path, full_document)
                 .map_err(|error| format!("Failed to write preview file: {}", error))?;
 
-            let mut compile_args = vec![
-                "-interaction=nonstopmode".to_string(),
-                "-synctex=1".to_string(),
-                format!("-jobname={}", file_stem),
-            ];
+            let mut compile_args = vec!["-interaction=nonstopmode".to_string(), format!("-jobname={}", file_stem)];
+            if synctex.unwrap_or(true) {
+                compile_args.push("-synctex=1".to_string());
+            }
             if shell_escape.unwrap_or(false) {
                 compile_args.push("-shell-escape".to_string());
             }
@@ -868,10 +884,10 @@ async fn compile_resource_cmd(
                 None => error,
             })?;
         } else {
-            let mut compile_args = vec![
-                "-interaction=nonstopmode".to_string(),
-                "-synctex=1".to_string(),
-            ];
+            let mut compile_args = vec!["-interaction=nonstopmode".to_string()];
+            if synctex.unwrap_or(true) {
+                compile_args.push("-synctex=1".to_string());
+            }
             if shell_escape.unwrap_or(false) {
                 compile_args.push("-shell-escape".to_string());
             }
@@ -940,12 +956,9 @@ async fn test_compile_preamble_cmd(
         .begin(Uuid::new_v4().to_string())?;
 
     tokio::task::spawn_blocking(move || {
-        let dir = std::env::temp_dir().join("datatex-preamble-test");
+        let dir = std::env::temp_dir().join(format!("datatex-preamble-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&dir)
             .map_err(|error| format!("Failed to create the test folder: {}", error))?;
-        for extension in ["aux", "log", "pdf", "out", "toc"] {
-            let _ = fs::remove_file(dir.join(format!("preamble-test.{}", extension)));
-        }
 
         let test_path = dir.join("preamble-test.tex");
         let document = format!(
@@ -1125,16 +1138,47 @@ async fn get_resources_by_collection_cmd(
 #[tauri::command]
 async fn get_resources_by_collections_cmd(
     collections: Vec<String>,
+    include_preamble_assignments: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<Resource>, String> {
     let db_guard = state.db_manager.lock().await;
-    if let Some(db) = &*db_guard {
-        db.get_resources_by_collections(&collections).await
-    } else {
-        Err("Database not initialized".to_string())
+    let db = db_guard.as_ref().ok_or("Database not initialized")?;
+    let mut rows = db.get_resources_by_collections(&collections).await?;
+    if include_preamble_assignments == Some(true) && !rows.is_empty() {
+        let references = sqlx::query_as::<_, (String, String)>(
+            "SELECT resource_id, preamble_id FROM resource_files WHERE preamble_id IS NOT NULL
+             UNION ALL SELECT resource_id, preamble_id FROM resource_documents WHERE preamble_id IS NOT NULL
+             UNION ALL SELECT resource_id, preamble_id FROM resource_figures WHERE preamble_id IS NOT NULL",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .map_err(|error| error.to_string())?;
+        let typed: std::collections::HashMap<_, _> = references.into_iter().collect();
+        for row in &mut rows {
+            let Some(id) = typed.get(&row.id) else { continue };
+            let metadata = row.metadata.get_or_insert_with(|| serde_json::json!({}));
+            if let Some(object) = metadata.as_object_mut() {
+                let has_reference = ["preambleId", "preamble"].into_iter().any(|key| {
+                    object.get(key).and_then(|value| value.as_str()).is_some_and(|id| !id.trim().is_empty())
+                });
+                if !has_reference {
+                    object.insert("preambleId".to_owned(), serde_json::json!(id));
+                }
+            }
+        }
     }
+    Ok(rows)
 }
 
+#[tauri::command]
+async fn get_preamble_resources_cmd(state: State<'_, AppState>) -> Result<Vec<Resource>, String> {
+    let guard = state.db_manager.lock().await;
+    let db = guard.as_ref().ok_or("Database not initialized")?;
+    sqlx::query_as("SELECT * FROM resources WHERE type = 'preamble' ORDER BY title, path")
+        .fetch_all(&db.pool)
+        .await
+        .map_err(|error| error.to_string())
+}
 #[tauri::command]
 async fn get_resource_cmd(
     state: State<'_, AppState>,
@@ -1146,6 +1190,67 @@ async fn get_resource_cmd(
     manager.get_resource_by_id(&id).await
 }
 
+#[tauri::command]
+async fn get_tex_file_preamble_state_cmd(
+    resource_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<bool>, String> {
+    let resource = get_resource_cmd(state, resource_id).await?;
+    let Some(resource) = resource.filter(|row| matches!(row.kind.as_str(), "file" | "document") && is_tex_path(&row.path)) else {
+        return Ok(None);
+    };
+    let source = tokio::fs::read_to_string(resource.path).await.map_err(|error| error.to_string())?;
+    Ok(Some(preambles::has_document_class(&source)))
+}
+
+fn is_tex_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tex"))
+}
+
+#[tauri::command]
+async fn read_preamble_resource_cmd(resource_id: String, state: State<'_, AppState>) -> Result<String, String> {
+    let resource = get_resource_cmd(state, resource_id).await?
+        .filter(|row| row.kind == "preamble" && is_tex_path(&row.path))
+        .ok_or("No matching preamble file in the library.")?;
+    tokio::fs::read_to_string(resource.path).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn write_preamble_resource_cmd(
+    resource_id: String,
+    content: String,
+    expected_content: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    preambles::validate_preamble(&content)?;
+    let guard = state.db_manager.lock().await;
+    let db = guard.as_ref().ok_or("Database not initialized")?;
+    let resource = db.get_resource_by_id(&resource_id).await?
+        .filter(|row| row.kind == "preamble" && is_tex_path(&row.path))
+        .ok_or("No matching preamble file in the library.")?;
+    tokio::task::spawn_blocking(move || {
+        // Follow a registered symlink, without replacing the link itself.
+        let path = fs::canonicalize(resource.path).map_err(|error| error.to_string())?;
+        let current = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        if current != expected_content {
+            return Err("The preamble file changed on disk. Keep a copy of your edits before reloading.".into());
+        }
+        search::atomic_write(&path, content.as_bytes())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn find_latex_resource_id_cmd(path: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let guard = state.db_manager.lock().await;
+    let Some(db) = guard.as_ref() else { return Ok(None) };
+    sqlx::query_scalar("SELECT id FROM resources WHERE path = ? AND type IN ('file', 'document')")
+        .bind(path)
+        .fetch_optional(&db.pool)
+        .await
+        .map_err(|error| error.to_string())
+}
 struct ScannedFolderResource {
     id: String,
     path: String,
@@ -1659,6 +1764,177 @@ async fn create_resource_cmd(
     };
 
     db.add_resource(&resource).await
+}
+
+#[tauri::command]
+async fn create_preamble_resource_cmd(
+    path: String,
+    collection_name: String,
+    content: String,
+    state: State<'_, AppState>,
+) -> Result<Resource, String> {
+    let guard = state.db_manager.lock().await;
+    let db = guard.as_ref().ok_or("Database not initialized")?;
+    create_preamble_resource(&db.pool, path, collection_name, &content).await
+}
+
+async fn create_preamble_resource(
+    pool: &sqlx::SqlitePool,
+    path: String,
+    collection_name: String,
+    content: &str,
+) -> Result<Resource, String> {
+    let path_buf = std::path::Path::new(&path);
+    if !is_tex_path(&path) {
+        return Err("Choose a .tex file for the preamble.".into());
+    }
+    let title = path_buf
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Choose a valid preamble file name.")?
+        .to_owned();
+    let resource = Resource {
+        id: Uuid::new_v4().to_string(),
+        path,
+        kind: "preamble".into(),
+        collection: collection_name,
+        title: Some(title),
+        content_hash: None,
+        metadata: Some(serde_json::json!({})),
+        created_at: None,
+        updated_at: None,
+    };
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    sqlx::query("INSERT INTO resources (id, path, type, collection, title) VALUES (?, ?, 'preamble', ?, ?)")
+        .bind(&resource.id)
+        .bind(&resource.path)
+        .bind(&resource.collection)
+        .bind(&resource.title)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    use tokio::io::AsyncWriteExt;
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&resource.path)
+        .await
+        .map_err(|error| error.to_string())?;
+    let written = async {
+        file.write_all(content.as_bytes()).await?;
+        file.sync_all().await
+    }.await;
+    drop(file);
+    let result = match written {
+        Ok(()) => transaction.commit().await.map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    if let Err(error) = result {
+        if let Err(cleanup) = tokio::fs::remove_file(&resource.path).await {
+            return Err(format!("{error}. Could not remove the incomplete file: {cleanup}"));
+        }
+        return Err(error);
+    }
+    Ok(resource)
+}
+
+#[tauri::command]
+async fn remove_preamble_resource_cmd(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let guard = state.db_manager.lock().await;
+    let db = guard.as_ref().ok_or("Database not initialized")?;
+    remove_preamble_resource(&db.pool, &id).await
+}
+
+async fn remove_preamble_resource(pool: &sqlx::SqlitePool, id: &str) -> Result<bool, String> {
+    // The test and deletion form one write. A reference added by another
+    // window between opening the confirmation and clicking Remove still wins.
+    let deleted = sqlx::query(
+        "DELETE FROM resources WHERE id = ?1 AND type = 'preamble'
+         AND NOT EXISTS (
+           SELECT 1 FROM resources WHERE id <> ?1 AND (
+             json_extract(metadata, '$.preambleId') = ?1 OR json_extract(metadata, '$.preamble') = ?1
+           )
+         )
+         AND NOT EXISTS (SELECT 1 FROM resource_files WHERE preamble_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM resource_documents WHERE preamble_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM resource_figures WHERE preamble_id = ?1)",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(deleted.rows_affected() != 0)
+}
+
+#[tauri::command]
+async fn assign_file_preamble_cmd(
+    resource_id: String,
+    preamble_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let guard = state.db_manager.lock().await;
+    let db = guard.as_ref().ok_or("Database not initialized")?;
+    assign_file_preamble(&db.pool, &resource_id, preamble_id.as_deref()).await
+}
+
+async fn assign_file_preamble(
+    pool: &sqlx::SqlitePool,
+    resource_id: &str,
+    preamble_id: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let preamble_id = preamble_id.map(str::trim).filter(|id| !id.is_empty());
+    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+    // Update only the two preamble keys so draft changes elsewhere in metadata
+    // never become part of this write's snapshot.
+    let (kind, metadata): (String, String) = sqlx::query_as(
+        "WITH current AS (
+           SELECT CASE WHEN json_type(metadata) = 'object' THEN metadata ELSE '{}' END AS value
+           FROM resources WHERE id = ?1
+         )
+         UPDATE resources
+         SET metadata = CASE WHEN ?2 IS NULL
+           THEN json_remove((SELECT value FROM current), '$.preambleId', '$.preamble')
+           ELSE json_set((SELECT value FROM current), '$.preambleId', ?2, '$.preamble', ?2) END
+         WHERE id = ?1 AND type IN ('file', 'document')
+         RETURNING type, metadata",
+    )
+    .bind(resource_id)
+    .bind(preamble_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| error.to_string())?
+    .ok_or("No matching LaTeX file in the library.")?;
+    let typed_id = match preamble_id {
+        None | Some("auto") => None,
+        Some(id) if preambles::get(id).is_some() => None,
+        Some(id) => {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM resources WHERE id = ? AND type = 'preamble')")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            if !exists {
+                return Err("The selected preamble is no longer available.".into());
+            }
+            Some(id)
+        }
+    };
+    let update = if kind == "file" {
+        "UPDATE resource_files SET preamble_id = ? WHERE resource_id = ?"
+    } else {
+        "UPDATE resource_documents SET preamble_id = ? WHERE resource_id = ?"
+    };
+    sqlx::query(update)
+        .bind(typed_id)
+        .bind(resource_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| error.to_string())?;
+    let snapshot = serde_json::from_str(&metadata).map_err(|error| error.to_string())?;
+    tx.commit().await.map_err(|error| error.to_string())?;
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -3431,7 +3707,7 @@ async fn validate_metadata_foreign_keys(
 
     for (spec, id) in references {
         // Built-in preamble IDs live in the app, not in the resources table.
-        if id.starts_with("builtin:") {
+        if id.starts_with("builtin:") || (spec.key == "preambleId" && id == "auto") {
             continue;
         }
         // Table and column names only come from the constants above; values
@@ -3984,11 +4260,11 @@ async fn save_typed_metadata_in_pool(
                 .get("fileDescription")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            // Built-in IDs have no resources row; keep them in JSON only.
+            // Built-in IDs and explicit Auto have no resources row.
             let preamble_id: Option<String> = metadata
                 .get("preambleId")
                 .and_then(|v| v.as_str())
-                .filter(|id| !id.is_empty() && !id.starts_with("builtin:"))
+                .filter(|id| !id.is_empty() && *id != "auto" && !id.starts_with("builtin:"))
                 .map(|s| s.to_string());
 
             // Upsert without deleting the parent row. REPLACE can cascade-delete
@@ -4003,7 +4279,7 @@ async fn save_typed_metadata_in_pool(
                    solved_prooved = excluded.solved_prooved,
                    build_command = excluded.build_command,
                    file_description = excluded.file_description,
-                   preamble_id = excluded.preamble_id"
+                   preamble_id = CASE WHEN ? THEN excluded.preamble_id ELSE resource_files.preamble_id END"
             )
             .bind(&resource_id)
             .bind(&file_type_id)
@@ -4013,6 +4289,7 @@ async fn save_typed_metadata_in_pool(
             .bind(&build_command)
             .bind(&file_description)
             .bind(&preamble_id)
+            .bind(preamble_supplied)
             .execute(&mut *transaction)
             .await
             .map_err(|e| e.to_string())?;
@@ -4150,7 +4427,7 @@ async fn save_typed_metadata_in_pool(
             let preamble_id: Option<String> = metadata
                 .get("preambleId")
                 .and_then(|v| v.as_str())
-                .filter(|id| !id.is_empty() && !id.starts_with("builtin:"))
+                .filter(|id| !id.is_empty() && *id != "auto" && !id.starts_with("builtin:"))
                 .map(|s| s.to_string());
             let build_command: Option<String> = metadata
                 .get("buildCommand")
@@ -4176,7 +4453,7 @@ async fn save_typed_metadata_in_pool(
                    document_type_id = excluded.document_type_id,
                    field_id = excluded.field_id,
                    date = excluded.date,
-                   preamble_id = excluded.preamble_id,
+                   preamble_id = CASE WHEN ? THEN excluded.preamble_id ELSE resource_documents.preamble_id END,
                    build_command = excluded.build_command,
                    bibliography = excluded.bibliography,
                    description = excluded.description,
@@ -4192,6 +4469,7 @@ async fn save_typed_metadata_in_pool(
             .bind(&bibliography)
             .bind(&description)
             .bind(&solution_document_id)
+            .bind(preamble_supplied)
             .execute(&mut *transaction)
             .await
             .map_err(|e| e.to_string())?;
@@ -7062,6 +7340,71 @@ mod typed_metadata_round_trip_tests {
     }
 
     #[tokio::test]
+    async fn preamble_assign_and_clear_preserve_other_metadata_on_file_and_document() {
+        let manager = test_manager().await;
+        add_resource(&manager, "saved-preamble", "preamble", json!({})).await;
+        for (resource_id, kind) in [("fragment", "file"), ("document", "document")] {
+            add_resource(&manager, resource_id, kind, json!({"retained": "keep"})).await;
+            save(&manager, resource_id, kind, json!({"buildCommand": "xelatex", "preambleId": "saved-preamble"}))
+                .await
+                .expect("assign saved preamble in metadata form");
+
+            let assigned = assign_file_preamble(&manager.pool, resource_id, Some("auto"))
+                .await
+                .expect("assign explicit Auto without an FK");
+            assert_eq!(assigned["preambleId"], "auto");
+            assert_eq!(assigned["retained"], "keep");
+            assert_eq!(load(&manager, resource_id, kind).await["buildCommand"], "xelatex");
+            assert_eq!(load(&manager, resource_id, kind).await["preambleId"], "auto");
+
+            let cleared = assign_file_preamble(&manager.pool, resource_id, None)
+                .await
+                .expect("clear explicit Auto");
+            assert!(cleared.get("preambleId").is_none());
+            assert!(cleared.get("preamble").is_none());
+            assert_eq!(load(&manager, resource_id, kind).await["preambleId"], Value::Null);
+
+            let from_form = save(&manager, resource_id, kind, json!({"preambleId": "auto"}))
+                .await
+                .expect("choose Auto in the metadata form");
+            assert_eq!(from_form["preambleId"], "auto");
+            let unrelated = save(&manager, resource_id, kind, json!({"buildCommand": "lualatex"}))
+                .await
+                .expect("save unrelated metadata");
+            assert_eq!(unrelated["preambleId"], "auto");
+            let from_form = save(&manager, resource_id, kind, json!({"preambleId": null}))
+                .await
+                .expect("clear via metadata form");
+            assert!(from_form.get("preambleId").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn preamble_creation_leaves_existing_file_intact_and_removal_checks_assignments() {
+        let manager = test_manager().await;
+        let dir = std::env::temp_dir().join(format!("datatex-preamble-create-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).expect("create isolated test directory");
+        let path = dir.join("existing.tex");
+        fs::write(&path, "original").expect("write fixture");
+        let result = create_preamble_resource(
+            &manager.pool, path.to_string_lossy().into_owned(), "metadata-tests".into(), "replacement",
+        ).await;
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).expect("read fixture"), "original");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM resources WHERE type = 'preamble'")
+            .fetch_one(&manager.pool).await.expect("count preambles");
+        assert_eq!(count, 0);
+
+        add_resource(&manager, "saved-preamble", "preamble", json!({})).await;
+        add_resource(&manager, "fragment", "file", json!({"preamble": "saved-preamble"})).await;
+        assert!(!remove_preamble_resource(&manager.pool, "saved-preamble").await.expect("check deletion"));
+        assign_file_preamble(&manager.pool, "fragment", None).await.expect("clear reference");
+        assert!(remove_preamble_resource(&manager.pool, "saved-preamble").await.expect("delete"));
+        fs::remove_file(path).expect("remove fixture");
+        fs::remove_dir(dir).expect("remove isolated test directory");
+    }
+
+    #[tokio::test]
     async fn preamble_content_tracks_the_tex_file() {
         let manager = test_manager().await;
         let dir =
@@ -7246,6 +7589,7 @@ pub fn run() {
             attach_bibliography_entry_file_cmd,
             delete_bibliography_entry_attachment_cmd,
             list_bibliography_pdf_annotations_cmd,
+            list_bibliography_pdf_annotations_for_path_cmd,
             save_bibliography_pdf_annotation_cmd,
             delete_bibliography_pdf_annotation_cmd,
             bibliography_citation_graph_cmd,
@@ -7268,6 +7612,9 @@ pub fn run() {
             compile_resource_cmd,
             fragment_preamble_cmd,
             test_compile_preamble_cmd,
+            create_preamble_resource_cmd,
+            remove_preamble_resource_cmd,
+            assign_file_preamble_cmd,
             missing_latex_files_cmd,
             get_system_fonts,
             get_table_data_cmd,
@@ -7283,8 +7630,13 @@ pub fn run() {
             create_collection_cmd,
             get_resources_by_collection_cmd,
             get_resources_by_collections_cmd, // Batch version for performance
+            get_preamble_resources_cmd,
+            get_tex_file_preamble_state_cmd,
+            read_preamble_resource_cmd,
+            write_preamble_resource_cmd,
             get_collection_stats_cmd,
             get_resource_cmd,                 // Single resource
+            find_latex_resource_id_cmd,
             import_folder_cmd,
             delete_collection_cmd,
             delete_resource_cmd,

@@ -36,27 +36,22 @@ import { BUILTIN_PREAMBLES } from "../../data/preambles";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
 import { useTabsStore } from "../../stores/useTabsStore";
-import { readFile } from "@tauri-apps/plugin-fs";
-import { PdfViewerContainer } from "./PdfViewerContainer";
+import { stat } from "@tauri-apps/plugin-fs";
+import {
+  PdfViewerContainer,
+  type PdfViewerAnnotation,
+} from "./PdfViewerContainer";
+import { localPdfUrl } from "../../hooks/usePdfState";
 import { InsertBasketPanel } from "./InsertBasketPanel";
 import { useInsertBasketStore } from "../../stores/insertBasketStore";
 import { LoadingState, EmptyState } from "../ui";
-import { faCode, faFileImport } from "@fortawesome/free-solid-svg-icons";
-import { loadLocalMonaco } from "../../services/monacoLoader";
-import { configureLatexMonaco } from "../../services/latexMonaco";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { faFileImport } from "@fortawesome/free-solid-svg-icons";
 import { markPerf } from "../../services/perfMarks";
 import "../../styles/pdf-viewer.css";
 
 const DynamicMetadataEditor = lazy(() =>
   import("../metadata/DynamicMetadataEditor").then((module) => ({
     default: module.DynamicMetadataEditor,
-  })),
-);
-
-const CodeEditor = lazy(() =>
-  loadLocalMonaco().then(({ reactMonaco }) => ({
-    default: reactMonaco.default,
   })),
 );
 
@@ -248,7 +243,6 @@ const ResourceInspectorComponent = ({
   const markMetadataDirty = useTabsStore(
     (state) => state.markMetadataDirty,
   );
-  const editorTheme = useSettingsStore((state) => state.settings.editor.theme);
 
   // Do two separate lookups so an earlier activeResourceId match cannot win
   // over the resource that belongs to the active editor tab.
@@ -330,6 +324,9 @@ const ResourceInspectorComponent = ({
     key: string;
     message: string;
   } | null>(null);
+  const [pdfAnnotations, setPdfAnnotations] = useState<PdfViewerAnnotation[]>(
+    [],
+  );
   const pdfUrl =
     expectedLocalPdfPath && loadedLocalPdf?.path === expectedLocalPdfPath
       ? loadedLocalPdf.url
@@ -345,9 +342,6 @@ const ResourceInspectorComponent = ({
   const pdfError =
     localPdfError?.path === expectedLocalPdfPath ? localPdfError : null;
 
-  // Code Preview state
-  const [codeContent, setCodeContent] = useState<string>("");
-  const [codeLoading, setCodeLoading] = useState(false);
   const [bibliographyEntries, setBibliographyEntries] = useState<
     BibliographyEntrySummary[]
   >([]);
@@ -384,16 +378,12 @@ const ResourceInspectorComponent = ({
       (activeEditorTab?.isDtexFile && activeEditorTab.dtexMetadata),
   );
   const hasBibliographyTab = Boolean(resource);
-  const hasCodeTab = Boolean(
-    resource && resource.path.toLowerCase().endsWith(".tex"),
-  );
 
   useEffect(() => {
     const activeTabIsAvailable =
       activeInspectorTab === "preview" ||
       (activeInspectorTab === "metadata" && hasMetadataTab) ||
       (activeInspectorTab === "bibliography" && hasBibliographyTab) ||
-      (activeInspectorTab === "code" && hasCodeTab) ||
       (activeInspectorTab === "basket" && basketItemCount > 0);
 
     if (!activeTabIsAvailable) setActiveInspectorTab("preview");
@@ -401,7 +391,6 @@ const ResourceInspectorComponent = ({
     activeInspectorTab,
     hasMetadataTab,
     hasBibliographyTab,
-    hasCodeTab,
     basketItemCount,
   ]);
 
@@ -436,7 +425,7 @@ const ResourceInspectorComponent = ({
   }, [activeInspectorTab, loadAllLookupData, resource?.collection]);
 
   useEffect(() => {
-    if (!loadedLocalPdf) return;
+    if (!loadedLocalPdf || !loadedLocalPdf.url.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(loadedLocalPdf.url);
   }, [loadedLocalPdf]);
 
@@ -462,16 +451,16 @@ const ResourceInspectorComponent = ({
       );
 
       try {
-        // A direct read avoids a separate exists IPC round-trip.
-        const fileContents = await readFile(pdfPath);
+        // Stat only: the viewer renders through pdfium with the local path.
+        const info = await stat(pdfPath);
         if (cancelled) return;
-        if (fileContents.byteLength === 0) {
+        if (!info.isFile) {
+          throw new Error("not found");
+        }
+        if (info.size <= 0) {
           throw new Error("empty-pdf");
         }
-
-        const blob = new Blob([fileContents], { type: "application/pdf" });
-        const nextBlobUrl = URL.createObjectURL(blob);
-        setLoadedLocalPdf({ path: pdfPath, url: nextBlobUrl });
+        setLoadedLocalPdf({ path: pdfPath, url: localPdfUrl(pdfPath) });
       } catch (e) {
         if (cancelled) return;
         console.warn("PDF load failed:", e);
@@ -499,54 +488,6 @@ const ResourceInspectorComponent = ({
       cancelled = true;
     };
   }, [expectedLocalPdfPath]);
-
-  // Load code only when its tab is actually visible. Inactive Mantine panels
-  // are unmounted below, so this also avoids a hidden Monaco instance.
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadCode = async () => {
-      if (activeInspectorTab !== "code" || !hasCodeTab || !resource) {
-        setCodeLoading(false);
-        return;
-      }
-
-      if (!resource.path) {
-        setCodeContent("");
-        return;
-      }
-
-      // Only load code for .tex, .sty, .cls, .bib files
-      const codeExtensions = [".tex", ".sty", ".cls", ".bib", ".dtx", ".ins"];
-      const hasCodeExtension = codeExtensions.some((ext) =>
-        resource.path.toLowerCase().endsWith(ext),
-      );
-
-      if (!hasCodeExtension) {
-        setCodeContent("");
-        return;
-      }
-
-      setCodeLoading(true);
-      setCodeContent("");
-      try {
-        const { readTextFile } = await import("@tauri-apps/plugin-fs");
-        const content = await readTextFile(resource.path);
-        if (!cancelled) setCodeContent(content);
-      } catch (e) {
-        if (cancelled) return;
-        console.warn("Code load failed:", e);
-        setCodeContent(`% Failed to load: ${String(e)}`);
-      } finally {
-        if (!cancelled) setCodeLoading(false);
-      }
-    };
-
-    void loadCode();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeInspectorTab, hasCodeTab, resource?.path]);
 
   const loadBibliography = useCallback(async () => {
     if (!resource) return;
@@ -837,6 +778,32 @@ const ResourceInspectorComponent = ({
     ? Boolean(mainEditorPdfLoading)
     : pdfLoading;
 
+  // Show bibliography highlight/note links on the PDF pages of this path.
+  useEffect(() => {
+    let cancelled = false;
+    if (!effectivePdfPath) {
+      setPdfAnnotations([]);
+      return;
+    }
+    void invoke<PdfViewerAnnotation[]>(
+      "list_bibliography_pdf_annotations_for_path_cmd",
+      { path: effectivePdfPath },
+    )
+      .then((annotations) => {
+        if (!cancelled) {
+          setPdfAnnotations(Array.isArray(annotations) ? annotations : []);
+        }
+      })
+      .catch((annotationsError) => {
+        if (cancelled) return;
+        console.warn("Failed to load PDF annotations:", annotationsError);
+        setPdfAnnotations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectivePdfPath, activeInspectorTab, resource?.id]);
+
   // Observational only: the perf harness needs the moment the panel exists and
   // the moment a PDF URL is resolved, before the viewer itself mounts.
   useEffect(() => {
@@ -895,15 +862,6 @@ const ResourceInspectorComponent = ({
                 )}
               </>
             )}
-            {/* Code tab - read-only source of .tex files */}
-            {resource && resource.path.endsWith(".tex") && (
-              <Tabs.Tab
-                value="code"
-                leftSection={<FontAwesomeIcon icon={faCode} />}
-              >
-                Code
-              </Tabs.Tab>
-            )}
             {basketItemCount > 0 && (
               <Tabs.Tab
                 value="basket"
@@ -951,6 +909,7 @@ const ResourceInspectorComponent = ({
                   pdfPath={effectivePdfPath}
                   pdfUrl={effectivePdfUrl}
                   isVisible={activeInspectorTab === "preview"}
+                  annotations={pdfAnnotations}
                   syncTexCoords={syncTexCoords}
                   onSyncTexInverse={onSyncTexInverse}
                 />
@@ -1864,55 +1823,6 @@ const ResourceInspectorComponent = ({
             </Tabs.Panel>
           )}
 
-          {/* Code Tab - Read-only Monaco Editor */}
-          {hasCodeTab && resource && (
-            <Tabs.Panel value="code" style={{ flex: 1, position: "relative" }}>
-              <Box
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                }}
-              >
-                {codeLoading ? (
-                  <LoadingState message="Loading code..." />
-                ) : codeContent ? (
-                  <Suspense fallback={<LoadingState message="Loading editor..." />}>
-                    <CodeEditor
-                      value={codeContent}
-                      language="my-latex"
-                      beforeMount={configureLatexMonaco}
-                      theme={editorTheme}
-                      options={{
-                        readOnly: true,
-                        minimap: { enabled: true, scale: 2 },
-                        lineNumbers: "on",
-                        scrollBeyondLastLine: false,
-                        wordWrap: "on",
-                        fontSize: 12,
-                        matchBrackets: "always",
-                        bracketPairColorization: {
-                          enabled: true,
-                          independentColorPoolPerBracketType: true,
-                        },
-                        guides: {
-                          bracketPairs: true,
-                          bracketPairsHorizontal: "active",
-                          highlightActiveBracketPair: true,
-                        },
-                      }}
-                    />
-                  </Suspense>
-                ) : (
-                  <EmptyState message="No code content available." />
-                )}
-              </Box>
-            </Tabs.Panel>
-          )}
         </Tabs>
       </Stack>
     </>

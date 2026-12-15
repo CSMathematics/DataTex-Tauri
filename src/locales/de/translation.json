@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "Dieses PDF hat keinen lokalen Dateipfad.",
+      "rendererUnavailable": "Der PDF-Renderer ist nicht verfügbar. {{message}}",
+      "openFailed": "Das PDF konnte nicht geöffnet werden. {{message}}",
+      "pageRenderFailed": "Diese Seite konnte nicht gerendert werden. {{message}}",
+      "downloadFailed": "Das PDF konnte nicht zum Herunterladen geöffnet werden. {{message}}",
+      "printFailed": "Das PDF konnte nicht zum Drucken geöffnet werden. {{message}}",
+      "retry": "Erneut versuchen"
+    },
+    "notifications": {
+      "copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen.",
+      "noTextOnPage": "Seite {{page}} enthält keinen auswählbaren Text.",
+      "pageLinkCopied": "Link zu Seite {{page}} kopiert.",
+      "pageTextCopied": "Text von Seite {{page}} kopiert.",
+      "pageImageSaved": "Bild von Seite {{page}} gespeichert.",
+      "exportFailed": "Seitenbild konnte nicht exportiert werden."
+    },
+    "pageAlt": "Seite {{page}}",
+    "thumbnailAlt": "Vorschaubild von Seite {{page}}",
+    "panel": {
+      "close": "Bereich schließen",
+      "loadingOutline": "Gliederung wird geladen…",
+      "loadingPages": "Seiten werden geladen…",
+      "noOutline": "Dieses PDF hat keine Gliederung.",
+      "outline": "Gliederung",
+      "pages": "Seiten"
+    },
+    "performance": {
+      "tooltip": "Seite {{page}} in {{milliseconds}} ms gerendert (nativ {{native}} ms: laden {{pageLoad}} ms, Raster {{raster}} ms, Kodierung {{encode}} ms)",
+      "tooltipCached": "Seite {{page}} aus dem Cache in {{milliseconds}} ms (nativ {{native}} ms: laden {{pageLoad}} ms, Raster {{raster}} ms, Kodierung {{encode}} ms)",
+      "chip": "S{{page}} {{milliseconds}} ms",
+      "chipCached": "S{{page}} {{milliseconds}} ms (Cache)"
+    },
+    "search": {
+      "close": "Suche schließen",
+      "indexing": "Durchsuche Seite {{current}} von {{total}}…",
+      "minChars": "Mindestens 2 Zeichen eingeben.",
+      "next": "Nächster Treffer",
+      "noHits": "Keine Treffer gefunden.",
+      "placeholder": "Im PDF suchen",
+      "previous": "Vorheriger Treffer",
+      "summary": "Treffer {{current}} von {{pages}} Seiten ({{hits}} Funde)"
+    },
+    "toolbar": {
+      "actualSize": "Originalgröße",
+      "copyPageLink": "Seitenlink kopieren",
+      "copyPageText": "Seitentext kopieren",
+      "exitFullscreen": "Vollbild beenden",
+      "fitPage": "An Seite anpassen",
+      "fitWidth": "An Breite anpassen",
+      "fullscreen": "Vollbild",
+      "label": "PDF-Ansicht",
+      "nextPage": "Nächste Seite",
+      "outline": "Gliederung",
+      "pageOf": "Seite {{current}} von {{total}}",
+      "previousPage": "Vorherige Seite",
+      "rotateClockwise": "Im Uhrzeigersinn drehen",
+      "search": "Suchen",
+      "thumbnails": "Miniaturansichten",
+      "toggleSyncTex": "SyncTeX: PDF klicken, um zur Quelle zu springen",
+      "zoomIn": "Vergrößern",
+      "zoomLevel": "Zoomstufe",
+      "zoomOut": "Verkleinern",
+      "splitHorizontal": "PDF neben dem Editor anzeigen",
+      "splitVertical": "PDF unter dem Editor anzeigen",
+      "exportPageImage": "Seite als Bild exportieren"
+    }
+  },
   "common": {
     "cancel": "Abbrechen",
     "clear": "Leeren",

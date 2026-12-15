@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   Badge,
   Box,
+  Button,
   Group,
   ScrollArea,
   Text,
@@ -28,7 +29,8 @@ export interface PreambleListProps {
   userEntries: PreambleEntry[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  width?: number;
+  status: "loading" | "ready" | "error";
+  onRetry: () => void;
 }
 
 const EntryIcon = ({ entry }: { entry: PreambleEntry }) => {
@@ -64,10 +66,17 @@ const EntryRow = ({
   <UnstyledButton
     onClick={onSelect}
     aria-current={selected ? "true" : undefined}
+    title={entry.label}
+    aria-label={[
+      entry.label,
+      entry.isDefault ? defaultLabel : null,
+      entry.usageCount ? usedByLabel(entry.usageCount) : null,
+    ].filter(Boolean).join(", ")}
     style={{
       display: "block",
       width: "100%",
-      padding: "6px 8px",
+      padding: "7px 8px",
+      minHeight: 34,
       borderRadius: 6,
       background: selected ? "var(--mantine-primary-color-light)" : undefined,
       color: selected ? "var(--mantine-primary-color-light-color)" : undefined,
@@ -99,7 +108,7 @@ const EntryRow = ({
 );
 
 const GroupLabel = ({ children }: { children: ReactNode }) => (
-  <Text size="xs" fw={700} c="dimmed" tt="uppercase" mt="sm" mb={4} px={8}>
+  <Text component="h3" size="xs" fw={600} c="dimmed" mt="sm" mb={4} px={8}>
     {children}
   </Text>
 );
@@ -110,7 +119,8 @@ export const PreambleList = ({
   userEntries,
   selectedId,
   onSelect,
-  width = 260,
+  status,
+  onRetry,
 }: PreambleListProps) => {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -127,8 +137,9 @@ export const PreambleList = ({
   };
 
   const filtered = useMemo(() => {
-    const keep = (entry: PreambleEntry) => matches(entry, query);
-    const auto = query && !keep(autoEntry) ? [] : [autoEntry];
+    const needle = query.trim();
+    const keep = (entry: PreambleEntry) => matches(entry, needle);
+    const auto = keep(autoEntry) ? [autoEntry] : [];
     return {
       auto,
       builtin: builtinEntries.filter(keep),
@@ -136,22 +147,21 @@ export const PreambleList = ({
     };
   }, [autoEntry, builtinEntries, userEntries, query]);
 
+  const hasResults = filtered.auto.length + filtered.builtin.length + filtered.user.length > 0;
   return (
     <Box
-      w={width}
+      h="100%"
       style={{
-        flexShrink: 0,
         display: "flex",
         flexDirection: "column",
         minHeight: 0,
-        borderRight: "1px solid var(--app-border-color)",
-        background: "var(--app-bg)",
+        background: "var(--app-panel-bg)",
       }}
     >
-      <Box p="xs" pb={4}>
+      <Box px="xs" pt="xs" pb={4}>
         <TextInput
-          size="xs"
-          placeholder={t("preambles.search", {
+          size="sm"
+          label={t("preambles.search", {
             defaultValue: "Search preambles",
           })}
           leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} size="xs" />}
@@ -160,6 +170,7 @@ export const PreambleList = ({
               <UnstyledButton
                 aria-label={t("common.clear", { defaultValue: "Clear" })}
                 onClick={() => setQuery("")}
+                style={{ minWidth: 24, minHeight: 26 }}
               >
                 <FontAwesomeIcon icon={faXmark} size="xs" />
               </UnstyledButton>
@@ -210,11 +221,9 @@ export const PreambleList = ({
             </>
           )}
 
-          <GroupLabel>
-            {t("preambles.userGroup", {
-              defaultValue: "My preambles",
-            })}
-          </GroupLabel>
+          {(filtered.user.length > 0 || !query.trim()) && (
+            <GroupLabel>{t("preambles.userGroup", { defaultValue: "My preambles" })}</GroupLabel>
+          )}
           {filtered.user.map((entry) => (
             <EntryRow
               key={entry.id}
@@ -224,17 +233,20 @@ export const PreambleList = ({
               {...rowLabels}
             />
           ))}
-          {filtered.user.length === 0 && (
-            <Text size="xs" c="dimmed" px={8} py={4}>
-              {query
-                ? t("preambles.noMatches", {
-                    defaultValue: "No preamble matches.",
-                  })
-                : t("preambles.emptyUserList", {
-                    defaultValue:
-                      "No saved preambles yet. Create one from a built-in template.",
-                  })}
-            </Text>
+          {status === "loading" && (
+            <Text size="sm" role="status" p="xs">{t("preambles.loadingCatalog", { defaultValue: "Loading library preambles…" })}</Text>
+          )}
+          {status === "error" && (
+            <Box p="xs">
+              <Text size="sm" role="status">{t("preambles.catalogError", { defaultValue: "Some library preambles could not be loaded." })}</Text>
+              <Button size="compact-sm" variant="subtle" onClick={onRetry}>{t("preambles.retry", { defaultValue: "Retry" })}</Button>
+            </Box>
+          )}
+          {status === "ready" && !filtered.user.length && !query.trim() && (
+            <Text size="sm" c="dimmed" p="xs">{t("preambles.emptyUserList", { defaultValue: "No saved preambles yet. Create one from a built-in template." })}</Text>
+          )}
+          {status === "ready" && !hasResults && (
+            <Text size="sm" role="status" p="xs">{t("preambles.noMatches", { defaultValue: "No preamble matches." })}</Text>
           )}
         </Box>
       </ScrollArea>

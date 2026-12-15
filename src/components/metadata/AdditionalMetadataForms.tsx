@@ -1,7 +1,6 @@
 // Additional Typed Metadata Forms
 import React, { useEffect, useState } from "react";
 import {
-  Alert,
   Stack,
   Select,
   TextInput,
@@ -32,13 +31,10 @@ import { CreatableSelect, CreatableMultiSelect } from "./TypedMetadataForms";
 import { HierarchyEditor } from "./HierarchyEditor";
 import { ManageableSelect } from "./ManageableSelect";
 
-import { IconAlertTriangle, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useDatabaseStore } from "../../stores/databaseStore";
-import {
-  builtinPreambleOptions,
-  isMissingPreamble,
-  savedPreambleOptions,
-} from "../../data/preambles";
+import { readPreambleReference } from "../../data/preambles";
+import { FilePreambleField } from "../preambles/FilePreambleField";
 
 const EMPTY_METADATA = {};
 
@@ -398,6 +394,7 @@ interface DocumentMetadataFormProps {
 }
 
 export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
+  resourceId,
   initialMetadata = EMPTY_METADATA,
   onChange,
   collectionName,
@@ -418,7 +415,6 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
     (state) => state.deleteDocumentType,
   );
 
-  // Get preambles and documents from loaded resources
   const allLoadedResources = useDatabaseStore((s) => s.allLoadedResources);
   const currentResources = useDatabaseStore((s) => s.resources);
   const availableResources = Array.from(
@@ -429,28 +425,12 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
       ]),
     ).values(),
   );
-  const preambleOptions = [
-    ...builtinPreambleOptions(),
-    ...savedPreambleOptions(availableResources),
-  ];
-  // The selected preamble resource may have been deleted. Warn before the
-  // compile fails with "Preamble resource not found".
-  const missingPreamble = isMissingPreamble(
-    metadata.preambleId,
-    availableResources,
-  );
   const documentOptions = availableResources
     .filter((r) => r.kind === "document")
     .map((r) => ({
       value: r.id,
       label: r.title || r.path.split(/[\/\\]/).pop() || r.id,
     }));
-  if (missingPreamble) {
-    preambleOptions.unshift({
-      value: metadata.preambleId!,
-      label: metadata.preambleId!,
-    });
-  }
   if (
     metadata.solutionDocumentId &&
     !documentOptions.some(
@@ -533,38 +513,12 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
         }
       />
 
-      {/* Preamble Selection */}
-      <Select
-        label="Preamble"
-        placeholder="Auto (fragment)"
-        data={preambleOptions}
-        value={metadata.preambleId}
-        onChange={(value) => handleChange("preambleId", value || undefined)}
-        searchable
-        clearable
+      <FilePreambleField
+        resourceId={resourceId}
+        kind="document"
+        value={metadata.preambleId === null ? null : readPreambleReference({ ...metadata })}
+        onChange={(value) => handleChange("preambleId", value)}
       />
-      {missingPreamble && (
-        <Alert
-          color="yellow"
-          variant="light"
-          icon={<IconAlertTriangle size={16} />}
-          title="Preamble resource not found"
-        >
-          <Stack gap="xs">
-            <Text size="sm">
-              This document points to a preamble that is not in the database, so
-              a compile will stop. Choose another preamble, or reset it to Auto.
-            </Text>
-            <Button
-              size="compact-sm"
-              variant="light"
-              onClick={() => handleChange("preambleId", undefined)}
-            >
-              Use Auto
-            </Button>
-          </Stack>
-        </Alert>
-      )}
 
       {/* Build Command */}
       <Select

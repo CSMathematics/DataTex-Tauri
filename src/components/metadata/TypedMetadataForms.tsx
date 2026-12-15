@@ -1,10 +1,7 @@
 // Typed Metadata Form Components with Creatable Combobox Lookups
 import React, { useEffect, useState } from "react";
 import {
-  Alert,
-  Button,
   Stack,
-  Text,
   Textarea,
   NumberInput,
   Checkbox,
@@ -12,15 +9,10 @@ import {
   Select,
   MultiSelect,
 } from "@mantine/core";
-import { IconAlertTriangle } from "@tabler/icons-react";
 
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
-import { useDatabaseStore } from "../../stores/databaseStore";
-import {
-  builtinPreambleOptions,
-  isMissingPreamble,
-  savedPreambleOptions,
-} from "../../data/preambles";
+import { readPreambleReference } from "../../data/preambles";
+import { FilePreambleField } from "../preambles/FilePreambleField";
 import type { FileMetadata } from "../../types/typedMetadata";
 import { HierarchyEditor } from "./HierarchyEditor";
 import { ManageableSelect, ManageableMultiSelect } from "./ManageableSelect";
@@ -206,6 +198,7 @@ interface FileMetadataFormProps {
 const EMPTY_FILE_METADATA: FileMetadata = {};
 
 export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
+  resourceId,
   initialMetadata = EMPTY_FILE_METADATA,
   onChange,
   collectionName,
@@ -230,23 +223,6 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
     (state) => state.createExerciseType,
   );
 
-  // Built-in templates plus saved preamble resources.
-  const allLoadedResources = useDatabaseStore((s) => s.allLoadedResources);
-  const currentResources = useDatabaseStore((s) => s.resources);
-  const combinedResources = [...allLoadedResources, ...currentResources];
-  const preambleOptions = savedPreambleOptions(combinedResources);
-  // The selected preamble resource may have been deleted. Warn before the
-  // compile fails with "Preamble resource not found".
-  const missingPreamble = isMissingPreamble(
-    metadata.preambleId,
-    combinedResources,
-  );
-  if (missingPreamble) {
-    preambleOptions.unshift({
-      value: metadata.preambleId!,
-      label: metadata.preambleId!,
-    });
-  }
   const renameExerciseType = useTypedMetadataStore(
     (state) => state.renameExerciseType,
   );
@@ -317,54 +293,12 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
         onDelete={deleteExerciseType}
       />
 
-      {/* Preamble: empty means the automatic fragment preamble. */}
-      <Select
-        label="Preamble"
-        placeholder="Auto (fragment)"
-        description="Empty uses the automatic fragment preamble with this file's build engine."
-        data={[...builtinPreambleOptions(), ...preambleOptions]}
-        value={metadata.preambleId}
-        onChange={(value) => handleChange("preambleId", value || undefined)}
-        searchable
-        clearable
+      <FilePreambleField
+        resourceId={resourceId}
+        kind="file"
+        value={metadata.preambleId === null ? null : readPreambleReference({ ...metadata })}
+        onChange={(value) => handleChange("preambleId", value)}
       />
-      <Button
-        variant="subtle"
-        size="compact-xs"
-        px={0}
-        w="fit-content"
-        onClick={() =>
-          window.dispatchEvent(
-            new CustomEvent("datatex:open-preambles", {
-              detail: { preambleId: metadata.preambleId },
-            }),
-          )
-        }
-      >
-        Manage preambles…
-      </Button>
-      {missingPreamble && (
-        <Alert
-          color="yellow"
-          variant="light"
-          icon={<IconAlertTriangle size={16} />}
-          title="Preamble resource not found"
-        >
-          <Stack gap="xs">
-            <Text size="sm">
-              This file points to a preamble that is not in the database, so a
-              compile will stop. Choose another preamble, or reset it to Auto.
-            </Text>
-            <Button
-              size="compact-sm"
-              variant="light"
-              onClick={() => handleChange("preambleId", undefined)}
-            >
-              Use Auto
-            </Button>
-          </Stack>
-        </Alert>
-      )}
 
       <NumberInput
         label="Difficulty Level"

@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "Ce PDF n'a pas de chemin local.",
+      "rendererUnavailable": "Le moteur de rendu PDF n'est pas disponible. {{message}}",
+      "openFailed": "Impossible d'ouvrir le PDF. {{message}}",
+      "pageRenderFailed": "Impossible de rendre cette page. {{message}}",
+      "downloadFailed": "Impossible d'ouvrir le PDF pour le téléchargement. {{message}}",
+      "printFailed": "Impossible d'ouvrir le PDF pour l'impression. {{message}}",
+      "retry": "Réessayer"
+    },
+    "notifications": {
+      "copyFailed": "Impossible de copier dans le presse-papiers.",
+      "noTextOnPage": "La page {{page}} ne contient pas de texte sélectionnable.",
+      "pageLinkCopied": "Lien vers la page {{page}} copié.",
+      "pageTextCopied": "Texte de la page {{page}} copié.",
+      "pageImageSaved": "Image de la page {{page}} enregistrée.",
+      "exportFailed": "Impossible d’exporter l’image de la page."
+    },
+    "pageAlt": "Page {{page}}",
+    "thumbnailAlt": "Miniature de la page {{page}}",
+    "panel": {
+      "close": "Fermer le panneau",
+      "loadingOutline": "Chargement du sommaire…",
+      "loadingPages": "Chargement des pages…",
+      "noOutline": "Ce PDF n'a pas de sommaire.",
+      "outline": "Sommaire",
+      "pages": "Pages"
+    },
+    "performance": {
+      "tooltip": "Page {{page}} rendue en {{milliseconds}} ms (natif {{native}} ms : chargement {{pageLoad}} ms, raster {{raster}} ms, encodage {{encode}} ms)",
+      "tooltipCached": "Page {{page}} depuis le cache en {{milliseconds}} ms (natif {{native}} ms : chargement {{pageLoad}} ms, raster {{raster}} ms, encodage {{encode}} ms)",
+      "chip": "p{{page}} {{milliseconds}} ms",
+      "chipCached": "p{{page}} {{milliseconds}} ms (cache)"
+    },
+    "search": {
+      "close": "Fermer la recherche",
+      "indexing": "Recherche de la page {{current}} sur {{total}}…",
+      "minChars": "Saisissez au moins 2 caractères.",
+      "next": "Occurrence suivante",
+      "noHits": "Aucune occurrence trouvée.",
+      "placeholder": "Rechercher dans le PDF",
+      "previous": "Occurrence précédente",
+      "summary": "Occurrence {{current}} sur {{pages}} pages ({{hits}} résultats)"
+    },
+    "toolbar": {
+      "actualSize": "Taille réelle",
+      "copyPageLink": "Copier le lien de la page",
+      "copyPageText": "Copier le texte de la page",
+      "exitFullscreen": "Quitter le plein écran",
+      "fitPage": "Ajuster à la page",
+      "fitWidth": "Ajuster à la largeur",
+      "fullscreen": "Plein écran",
+      "label": "Visionneuse PDF",
+      "nextPage": "Page suivante",
+      "outline": "Sommaire",
+      "pageOf": "Page {{current}} sur {{total}}",
+      "previousPage": "Page précédente",
+      "rotateClockwise": "Pivoter à droite",
+      "search": "Rechercher",
+      "thumbnails": "Miniatures",
+      "toggleSyncTex": "SyncTeX : cliquez sur le PDF pour aller à la source",
+      "zoomIn": "Zoom avant",
+      "zoomLevel": "Niveau de zoom",
+      "zoomOut": "Zoom arrière",
+      "splitHorizontal": "Afficher le PDF à côté de l’éditeur",
+      "splitVertical": "Afficher le PDF sous l’éditeur",
+      "exportPageImage": "Exporter la page en image"
+    }
+  },
   "common": {
     "cancel": "Annuler",
     "clear": "Effacer",

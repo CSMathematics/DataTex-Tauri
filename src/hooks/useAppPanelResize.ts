@@ -7,11 +7,13 @@ interface UseAppPanelResizeOptions {
   initialRightPanelWidth?: number;
   initialDatabasePanelWidth?: number;
   initialDatabasePanelHeight?: number;
+  initialRightPanelHeight?: number;
 }
 
 interface UseAppPanelResizeReturn {
   startResizeSidebar: (event: ReactPointerEvent<HTMLElement>) => void;
   startResizeRightPanel: (event: ReactPointerEvent<HTMLElement>) => void;
+  startResizeRightPanelVertical: (event: ReactPointerEvent<HTMLElement>) => void;
   startResizeDatabase: (event: ReactPointerEvent<HTMLElement>) => void;
   startResizeDatabaseHeight: (event: ReactPointerEvent<HTMLElement>) => void;
 }
@@ -55,6 +57,12 @@ interface DatabaseHeightBounds extends VerticalBounds {
   currentSize: number;
 }
 
+interface RightPanelVerticalBounds extends VerticalBounds {
+  layout: HTMLElement | null;
+  panel: HTMLElement | null;
+  currentSize: number;
+}
+
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(value, Math.max(min, max)));
 
@@ -73,6 +81,7 @@ export function useAppPanelResize({
   initialRightPanelWidth = 600,
   initialDatabasePanelWidth = 400,
   initialDatabasePanelHeight = 300,
+  initialRightPanelHeight = 420,
 }: UseAppPanelResizeOptions = {}): UseAppPanelResizeReturn {
   const sidebarBoundsRef = useRef<SidebarBounds>({
     startPointer: 0,
@@ -92,6 +101,16 @@ export function useAppPanelResize({
     multiplier: -1,
     panel: null,
     currentSize: initialRightPanelWidth,
+  });
+  const rightPanelVerticalBoundsRef = useRef<RightPanelVerticalBounds>({
+    startPointer: 0,
+    startSize: initialRightPanelHeight,
+    min: 150,
+    max: Math.max(150, window.innerHeight * 0.8),
+    multiplier: -1,
+    layout: null,
+    panel: null,
+    currentSize: initialRightPanelHeight,
   });
   const databaseWidthBoundsRef = useRef<DatabaseWidthBounds>({
     startPointer: 0,
@@ -119,11 +138,13 @@ export function useAppPanelResize({
     setPanelSize("--right-panel-width", initialRightPanelWidth);
     setPanelSize("--database-panel-width", initialDatabasePanelWidth);
     setPanelSize("--database-panel-height", initialDatabasePanelHeight);
+    setPanelSize("--right-panel-height", initialRightPanelHeight);
   }, [
     initialSidebarWidth,
     initialRightPanelWidth,
     initialDatabasePanelWidth,
     initialDatabasePanelHeight,
+    initialRightPanelHeight,
   ]);
 
   const sidebarDrag = useResizeDrag({
@@ -133,7 +154,10 @@ export function useAppPanelResize({
       const panel = handle.previousElementSibling as HTMLElement | null;
       const sidebar = handle.parentElement;
       const layout = sidebar?.parentElement as HTMLElement | null;
-      const center = sidebar?.nextElementSibling as HTMLElement | null;
+      const splitArea = sidebar?.nextElementSibling as HTMLElement | null;
+      const center =
+        (splitArea?.querySelector(".app-center-panel") as HTMLElement | null) ??
+        splitArea;
       if (!sidebar || !panel || !layout) return false;
 
       const startSize = panel.getBoundingClientRect().width;
@@ -251,6 +275,76 @@ export function useAppPanelResize({
         panel.removeAttribute("data-resizing");
         panel.style.removeProperty("--right-panel-frozen-width");
       }
+      bounds.panel = null;
+    },
+  });
+
+  const rightPanelVerticalDrag = useResizeDrag({
+    cursor: "row-resize",
+    onStart: (event) => {
+      const layout = event.currentTarget.parentElement;
+      const center = event.currentTarget
+        .previousElementSibling as HTMLElement | null;
+      const panel = event.currentTarget.nextElementSibling as HTMLElement | null;
+      if (!layout || !center || !panel) return false;
+
+      const rect = layout.getBoundingClientRect();
+      const handleHeight = event.currentTarget.getBoundingClientRect().height;
+      const centerHeight = center.clientHeight;
+      const startSize = panel.getBoundingClientRect().height;
+      const contentHeight =
+        panel.firstElementChild?.getBoundingClientRect().height ??
+        panel.clientHeight;
+      rightPanelVerticalBoundsRef.current = {
+        startPointer: event.clientY,
+        startSize,
+        min: Math.min(150, startSize),
+        max: Math.max(
+          startSize,
+          Math.min(
+            rect.height * 0.8,
+            Math.max(150, rect.height - 120 - handleHeight),
+          ),
+        ),
+        multiplier: -1,
+        layout,
+        panel,
+        currentSize: startSize,
+      };
+
+      layout.style.setProperty(
+        "--center-vertical-frozen-height",
+        `${centerHeight}px`,
+      );
+      layout.style.setProperty(
+        "--right-panel-frozen-height",
+        `${contentHeight}px`,
+      );
+      layout.setAttribute("data-right-vertical-resizing", "");
+      return true;
+    },
+    onMove: ({ clientY }) => {
+      const bounds = rightPanelVerticalBoundsRef.current;
+      const nextSize = clamp(
+        bounds.startSize +
+          (clientY - bounds.startPointer) * bounds.multiplier,
+        bounds.min,
+        bounds.max,
+      );
+      bounds.currentSize = nextSize;
+      bounds.panel?.style.setProperty("height", `${nextSize}px`);
+    },
+    onEnd: () => {
+      const bounds = rightPanelVerticalBoundsRef.current;
+      const { layout, panel } = bounds;
+      setPanelSize("--right-panel-height", bounds.currentSize);
+      panel?.style.removeProperty("height");
+      if (layout) {
+        layout.removeAttribute("data-right-vertical-resizing");
+        layout.style.removeProperty("--center-vertical-frozen-height");
+        layout.style.removeProperty("--right-panel-frozen-height");
+      }
+      bounds.layout = null;
       bounds.panel = null;
     },
   });
@@ -407,6 +501,7 @@ export function useAppPanelResize({
   return {
     startResizeSidebar: sidebarDrag.startResizing,
     startResizeRightPanel: rightPanelDrag.startResizing,
+    startResizeRightPanelVertical: rightPanelVerticalDrag.startResizing,
     startResizeDatabase: databaseDrag.startResizing,
     startResizeDatabaseHeight: databaseHeightDrag.startResizing,
   };

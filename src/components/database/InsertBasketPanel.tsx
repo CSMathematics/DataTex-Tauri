@@ -22,7 +22,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
-import { readFile, readTextFile, stat } from "@tauri-apps/plugin-fs";
+import { readTextFile, stat } from "@tauri-apps/plugin-fs";
 import {
   useInsertBasketStore,
   type InsertBasketItem,
@@ -30,6 +30,7 @@ import {
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { PdfViewerContainer } from "./PdfViewerContainer";
+import { localPdfUrl } from "../../hooks/usePdfState";
 import { EmptyState, LoadingState } from "../ui";
 import { loadLocalMonaco } from "../../services/monacoLoader";
 import { configureLatexMonaco } from "../../services/latexMonaco";
@@ -81,14 +82,18 @@ function PdfPreview({ item }: { item: InsertBasketItem }) {
   const urlRef = useRef<string | null>(null);
 
   const replacePdf = (next: { path: string; url: string } | null) => {
-    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    if (urlRef.current?.startsWith("blob:")) {
+      URL.revokeObjectURL(urlRef.current);
+    }
     urlRef.current = next?.url ?? null;
     setPdf(next);
   };
 
   useEffect(() => {
     return () => {
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      if (urlRef.current?.startsWith("blob:")) {
+        URL.revokeObjectURL(urlRef.current);
+      }
       urlRef.current = null;
     };
   }, []);
@@ -129,15 +134,10 @@ function PdfPreview({ item }: { item: InsertBasketItem }) {
       }
 
       try {
-        const bytes = await readFile(pdfPath);
+        const info = await stat(pdfPath);
         if (cancelled) return;
-        if (bytes.byteLength === 0) throw new Error("empty");
-        replacePdf({
-          path: pdfPath,
-          url: URL.createObjectURL(
-            new Blob([bytes], { type: "application/pdf" }),
-          ),
-        });
+        if (!info.isFile || info.size <= 0) throw new Error("empty");
+        replacePdf({ path: pdfPath, url: localPdfUrl(pdfPath) });
       } catch {
         if (!cancelled) setStale(true);
       } finally {

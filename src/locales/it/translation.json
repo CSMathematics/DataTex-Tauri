@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "Questo PDF non ha un percorso locale.",
+      "rendererUnavailable": "Il renderer PDF non è disponibile. {{message}}",
+      "openFailed": "Impossibile aprire il PDF. {{message}}",
+      "pageRenderFailed": "Impossibile eseguire il rendering di questa pagina. {{message}}",
+      "downloadFailed": "Impossibile aprire il PDF per il download. {{message}}",
+      "printFailed": "Impossibile aprire il PDF per la stampa. {{message}}",
+      "retry": "Riprova"
+    },
+    "notifications": {
+      "copyFailed": "Impossibile copiare negli appunti.",
+      "noTextOnPage": "La pagina {{page}} non contiene testo selezionabile.",
+      "pageLinkCopied": "Link alla pagina {{page}} copiato.",
+      "pageTextCopied": "Testo della pagina {{page}} copiato.",
+      "pageImageSaved": "Immagine della pagina {{page}} salvata.",
+      "exportFailed": "Impossibile esportare l’immagine della pagina."
+    },
+    "pageAlt": "Pagina {{page}}",
+    "thumbnailAlt": "Anteprima della pagina {{page}}",
+    "panel": {
+      "close": "Chiudi pannello",
+      "loadingOutline": "Caricamento indice…",
+      "loadingPages": "Caricamento pagine…",
+      "noOutline": "Questo PDF non ha un indice.",
+      "outline": "Indice",
+      "pages": "Pagine"
+    },
+    "performance": {
+      "tooltip": "Pagina {{page}} renderizzata in {{milliseconds}} ms (nativo {{native}} ms: caricamento {{pageLoad}} ms, raster {{raster}} ms, codifica {{encode}} ms)",
+      "tooltipCached": "Pagina {{page}} dalla cache in {{milliseconds}} ms (nativo {{native}} ms: caricamento {{pageLoad}} ms, raster {{raster}} ms, codifica {{encode}} ms)",
+      "chip": "p{{page}} {{milliseconds}} ms",
+      "chipCached": "p{{page}} {{milliseconds}} ms (cache)"
+    },
+    "search": {
+      "close": "Chiudi ricerca",
+      "indexing": "Ricerca pagina {{current}} di {{total}}…",
+      "minChars": "Digita almeno 2 caratteri.",
+      "next": "Risultato successivo",
+      "noHits": "Nessun risultato trovato.",
+      "placeholder": "Cerca nel PDF",
+      "previous": "Risultato precedente",
+      "summary": "Risultato {{current}} di {{pages}} pagine ({{hits}} risultati)"
+    },
+    "toolbar": {
+      "actualSize": "Dimensione reale",
+      "copyPageLink": "Copia link pagina",
+      "copyPageText": "Copia testo pagina",
+      "exitFullscreen": "Esci da schermo intero",
+      "fitPage": "Adatta alla pagina",
+      "fitWidth": "Adatta alla larghezza",
+      "fullscreen": "Schermo intero",
+      "label": "Visualizzatore PDF",
+      "nextPage": "Pagina successiva",
+      "outline": "Indice",
+      "pageOf": "Pagina {{current}} di {{total}}",
+      "previousPage": "Pagina precedente",
+      "rotateClockwise": "Ruota in senso orario",
+      "search": "Cerca",
+      "thumbnails": "Miniature",
+      "toggleSyncTex": "SyncTeX: fai clic sul PDF per andare alla sorgente",
+      "zoomIn": "Zoom avanti",
+      "zoomLevel": "Livello zoom",
+      "zoomOut": "Zoom indietro",
+      "splitHorizontal": "Mostra PDF accanto all’editor",
+      "splitVertical": "Mostra PDF sotto l’editor",
+      "exportPageImage": "Esporta pagina come immagine"
+    }
+  },
   "common": {
     "cancel": "Annulla",
     "clear": "Cancella",

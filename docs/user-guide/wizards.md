@@ -29,40 +29,40 @@ Open it from any of these places:
 
 - **Sidebar → Preambles**
 - **Settings → Compilation → Manage preambles…**
-- **Manage preambles…** next to the preamble selector in a file's metadata form
+- **View in Preamble Library** next to the selector in file or document metadata
 - The **Preambles** card on the Start Page
 
-The list on the left groups **Generated** (the Auto entry), **Built-in** and **My preambles**, and has a search box. The center is the editor; **Details** on the right shows the path, collection, how many files use the preamble, and the actions.
+**Browse preambles** opens a searchable list of **Generated** (Auto), **Built-in** and **My preambles**. **Details** shows the file path, collection, explicit file assignments and library actions. In a narrow window these panels open over the editor and can be closed to return to the source.
 
 ### Built-in preambles
 
-Built-in templates are **read-only**: the editor shows their code, but the compiler adds the engine's encoding lines when it builds (see below). You can **Set as default**, **Assign to the open file**, **Copy content**, or **Duplicate** — a duplicate becomes an ordinary saved preamble that you can edit freely.
+Built-in templates are **read-only**. The editor shows the original code, and test and document compilation both add the engine-specific encoding lines. Use **Create a copy** to make an editable version.
 
 ### Saved preambles
 
 1. Select a preamble to load its `.tex` file into the editor.
-2. Edit and press **Save** (or Ctrl/Cmd+S). The code is written to the `.tex` file and the library copy in the database is refreshed. If that refresh fails, DataTex tells you the file was written and the cache will catch up on the next load.
-3. **Test compile** builds the preamble against a minimal document with the default engine from **Settings > TeX Engine**; **Open test PDF** shows the result.
+2. Edit and press **Save** (or Ctrl/Cmd+S). The code is written to the `.tex` file and the library copy in the database is refreshed. If only the database update fails, use **Retry library sync**.
+3. **Test compile** builds a minimal document using the engine shown above the source. It uses the target file’s engine when there is a target, or the configured default otherwise. **Open test PDF** shows the result.
 4. **Rename** changes only the display name; the `.tex` file keeps its name.
-5. **Remove from library** deletes the preamble from the library but leaves the `.tex` file on disk. If it was the default, the default returns to Auto.
-6. **Set as default** makes it the preamble for files without their own choice.
+5. Before you **Remove from library**, change or clear any explicit file assignments listed in **Details**. Removal leaves the `.tex` file on disk. If it was the compilation default, the default returns to Auto.
+6. **Set as compilation default** changes the fallback for file fragments without their own selection.
 
-The editor rejects code that contains `\begin{document}`, `\end{document}`, or a number of `\documentclass` lines other than one. Switching to another entry with unsaved changes asks whether to save, discard or stay.
+The editor requires exactly one `\documentclass` and no `\begin{document}` or `\end{document}`. When you switch entries or leave the workspace with unsaved edits, you can save, discard or keep editing.
 
 ### Auto
 
-**Auto (fragment)** is a read-only preview of the automatic preamble DataTex generates for file fragments. It is not saved anywhere — it is rebuilt from the build engine and the packages available on your system.
-
-When a saved preamble is deleted while files still point at it, the metadata form shows **Preamble resource not found** with a **Use Auto** button, and the library lists the missing reference under its warning banner.
+**Auto (fragment)** is a read-only preview of what DataTex generates from the selected engine and the available packages. Assigning Auto to a file stores the selection, and DataTex generates the code again when the file compiles.
 
 ### Preambles for fragments
 
-A file fragment has no preamble. DataTex compiles it with one of these, in this order:
+A `.tex` file that declares its own `\documentclass` uses its embedded preamble. For a registered fragment, the metadata selector and the library show the effective choice:
 
-1. The preamble chosen for the file (toolbar override or file metadata).
-2. The default preamble in **Settings > Compilation > Default Preamble**.
-3. The automatic fragment preamble. It uses the file's build engine and skips missing packages.
+- **Explicit selection:** the chosen built-in, saved preamble, or **Auto** for that file.
+- **Use the compilation default:** for a File resource with no explicit choice, use **Settings → Compilation → Default Preamble**.
+- **Automatic fallback:** use Auto when there is no applicable default. This includes Document fragments without a file-specific selection.
+
+The workspace identifies the file that receives the assignment. **Clear assignment** restores the fallback. If an old reference points to an unavailable preamble, choose another or use Auto for that file.
 
 Encoding lines follow the engine: `inputenc` and `fontenc` for `pdflatex`, `fontspec` for `xelatex` and `lualatex`.
 
-If the selected preamble resource was deleted, the metadata form shows **Preamble resource not found** with a **Use Auto** button. When a compile fails, the error names the preamble that was applied, so a broken preamble can be traced from the log.
+When a fragment compile fails, the error names the preamble that was applied so you can trace it from the log.

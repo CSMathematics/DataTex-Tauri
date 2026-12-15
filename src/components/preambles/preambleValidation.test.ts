@@ -31,11 +31,11 @@ describe("documentClassCount", () => {
     expect(documentClassCount("")).toBe(0);
   });
 
-  it("counts commented-out classes too", () => {
+  it("counts only uncommented classes", () => {
     const content = String.raw`% \documentclass{article}
 \documentclass{book}
 `;
-    expect(documentClassCount(content)).toBe(2);
+    expect(documentClassCount(content)).toBe(1);
   });
 
   it("does not count similar commands", () => {

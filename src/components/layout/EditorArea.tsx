@@ -135,6 +135,8 @@ interface EditorAreaProps {
   onTogglePdf: () => void;
   isTexFile: boolean;
   onCompile?: (engine?: string) => void;
+  compileEngine?: string;
+  onSelectCompileEngine?: (engine: string) => void;
   isCompiling?: boolean;
   onStopCompile?: () => void;
   onSave?: () => void;
@@ -407,6 +409,8 @@ export const EditorArea = React.memo<EditorAreaProps>(
     showPdf,
     isTexFile,
     onCompile,
+    compileEngine,
+    onSelectCompileEngine,
     isCompiling,
     onStopCompile,
     onSave,
@@ -532,14 +536,16 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const [symbolCategory, setSymbolCategory] =
       React.useState<SymbolCategory>("greek");
 
-    // Local state for compile engine
-    const [selectedEngine, setSelectedEngine] =
-      React.useState<string>("pdflatex");
+    const [localEngine, setLocalEngine] = React.useState("pdflatex");
+    const selectedEngine = compileEngine ?? localEngine;
 
     // --- Memoized Handlers for Performance ---
     const handleSelectEngine = useCallback(
-      (engine: string) => setSelectedEngine(engine),
-      [],
+      (engine: string) => {
+        if (onSelectCompileEngine) onSelectCompileEngine(engine);
+        else setLocalEngine(engine);
+      },
+      [onSelectCompileEngine],
     );
     const handleToggleTopToolbar = useCallback(
       () => setShowTopEditorToolbar((prev) => !prev),
@@ -578,6 +584,12 @@ export const EditorArea = React.memo<EditorAreaProps>(
       () => allResources.find((r) => r.path === activeFileId),
       [allResources, activeFileId],
     );
+
+    // Monaco listeners are registered once on mount, so keep the latest
+    // callback in a ref. A captured closure would keep using the tab that was
+    // open when the editor first mounted (for example `start-page`).
+    const onSyncTexForwardRef = React.useRef(onSyncTexForward);
+    onSyncTexForwardRef.current = onSyncTexForward;
 
     const handleEditorMount: OnMount = (editor, monaco) => {
       setEditorInstance(editor);
@@ -620,9 +632,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
             editor.deltaDecorations(decoration, []);
           }, 1200);
 
-          if (onSyncTexForward) {
-            onSyncTexForward(lineNumber, column);
-          }
+          onSyncTexForwardRef.current?.(lineNumber, column);
         }
       });
 

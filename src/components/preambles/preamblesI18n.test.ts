@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import i18n from "../../i18n";
+import { BUILTIN_PREAMBLES } from "../../data/preambles";
 
 /**
  * The preamble library ships complete translations for English and Greek.
@@ -10,7 +11,7 @@ import i18n from "../../i18n";
  * them: the workspace mounts Monaco, Tauri and the database store.
  */
 
-const sources = import.meta.glob<string>("./*.tsx", {
+const sources = import.meta.glob<string>(["./*.tsx", "./usePreamble*.ts"], {
   query: "?raw",
   import: "default",
   eager: true,
@@ -49,6 +50,11 @@ const localeKeys = (locale: string): Set<string> => {
 const requiredKeys = () => [
   ...new Set([
     ...staticKeys(),
+    ...BUILTIN_PREAMBLES.flatMap(({ id }) => {
+      const key = `preambles.templates.${id.slice("builtin:".length)}`;
+      return [`${key}.label`, `${key}.description`];
+    }),
+    ...["document-begin", "document-end", "missing-class", "multiple-classes"].map((key) => `preambles.validation.${key}`),
     // The library is opened from Compilation settings too.
     "settings.compilation.preamble.manage",
   ]),
@@ -74,12 +80,10 @@ describe("preamble library i18n", () => {
       >;
       const preambles = bundle.preambles as Record<string, unknown>;
       expect(preambles).toBeTruthy();
-      for (const [key, value] of Object.entries(preambles)) {
-        expect(typeof value, `${lang}: preambles.${key}`).toBe("string");
-        expect(
-          (value as string).trim().length,
-          `${lang}: preambles.${key}`,
-        ).toBeGreaterThan(0);
+      for (const key of requiredKeys()) {
+        const value = i18n.getResource(lang, "translation", key);
+        expect(typeof value, `${lang}: ${key}`).toBe("string");
+        expect(value.trim().length, `${lang}: ${key}`).toBeGreaterThan(0);
       }
     }
   });

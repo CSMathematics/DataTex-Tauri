@@ -16,7 +16,7 @@ export interface FileMetadata {
   solutionId?: string;
   bibliography?: string;
   fileContent?: string;
-  preambleId?: string;
+  preambleId?: string | null;
   buildCommand?: string;
   fileDescription?: string;
   // Arrays (junction tables)
@@ -55,7 +55,7 @@ export interface DocumentMetadata {
   // Other fields
   date?: string;
   content?: string;
-  preambleId?: string;
+  preambleId?: string | null;
   buildCommand?: string;
   bibliography?: string;
   description?: string;

@@ -1,655 +1,510 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Group,
-  Modal,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-  ThemeIcon,
-} from "@mantine/core";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import {
-  faArrowLeft,
-  faFileCode,
-  faPlus,
-  faTriangleExclamation,
-} from "@fortawesome/free-solid-svg-icons";
+import { Alert, Badge, Box, Button, Drawer, Group, Modal, Select, Stack, Text, TextInput, Title } from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-
-import type { Resource } from "../../stores/databaseStore";
-import { useDatabaseStore } from "../../stores/databaseStore";
-import { PreambleDetails } from "./PreambleDetails";
+import { AUTO_PREAMBLE_ID, inheritedPreamble, readPreambleReference } from "../../data/preambles";
+import { useDatabaseStore, type Resource } from "../../stores/databaseStore";
+import { PreambleDetails, preambleFileLabel } from "./PreambleDetails";
 import { PreambleEditor } from "./PreambleEditor";
 import { PreambleList } from "./PreambleList";
-import {
-  AUTO_PREAMBLE_ID,
-  usePreambleLibrary,
-} from "./usePreambleLibrary";
+import { usePreambleLibrary } from "./usePreambleLibrary";
 
-export interface PreambleLibraryWorkspaceProps {
+type Props = {
   activeFilePath?: string | null;
+  activeFileSource?: string;
+  activeFileEngine?: string;
+  targetResourceId?: string;
   initialPreambleId?: string | null;
-  /** Bumped by callers so a new request re-selects even for the same id. */
   requestKey?: number;
-  onBackToEditor: () => void;
-  onOpenResource?: (resource: Resource) => void;
-}
+  navigationGuard: RefObject<((next: () => void) => void) | null>;
+  onBack: () => void;
+  onOpenResource: (resource: Resource) => void;
+};
 
-export const PreambleLibraryWorkspace = ({
-  activeFilePath,
-  initialPreambleId,
-  requestKey = 0,
-  onBackToEditor,
-  onOpenResource,
-}: PreambleLibraryWorkspaceProps) => {
+export function PreambleLibraryWorkspace({
+  activeFilePath, activeFileSource, activeFileEngine, targetResourceId, initialPreambleId,
+  requestKey = 0, navigationGuard, onBack, onOpenResource,
+}: Props) {
   const { t } = useTranslation();
   const collections = useDatabaseStore((state) => state.collections);
-
-  const library = usePreambleLibrary({ activeFilePath });
+  const library = usePreambleLibrary({ activeFilePath, activeFileSource, activeFileEngine, targetResourceId });
   const {
-    entries,
-    autoEntry,
-    builtinEntries,
-    userEntries,
-    missingReferences,
-    selectedId,
-    selectedEntry,
-    content,
-    dirty,
-    readOnly,
-    loadingContent,
-    issue,
-    autoContent,
-    autoLoading,
-    autoError,
-    defaultPreambleId,
-    defaultEngine,
-    busy,
-    error,
-    notice,
-    syncWarning,
-    testPdf,
-    activeFileResource,
-    selectEntry,
-    setContent,
-    save: savePreamble,
-    setAsDefault,
-    testCompile,
-    readEntryContent,
-    createPreamble,
-    duplicateEntry,
-    renameSelected,
-    removeSelected,
-    assignToFile,
+    entries, autoEntry, builtinEntries, userEntries, selectedEntry: entry, selectedId,
+    catalogStatus, defaultPreambleId, defaultEngine, activeFileResource: target,
+    targetHasDocumentClass, targetSourceStatus, dirty, busy, operation, selectEntry,
+    save, discardDraft, error, clearFeedback,
   } = library;
 
-  const collectionNames = useMemo(
-    () =>
-      collections.map((collection) => ({
-        value: collection.name,
-        label: collection.name,
-      })),
-    [collections],
-  );
-  const defaultCollection = collections[0]?.name ?? null;
-
-  const displayContent = selectedEntry?.kind === "auto" ? autoContent : content;
-  const displayLoading =
-    selectedEntry?.kind === "auto" ? autoLoading : loadingContent;
-
-  // --- Selection (with an unsaved-changes guard) -------------------------
-
-  const [pendingSelection, setPendingSelection] = useState<string | null>(null);
-
-  const handleSelect = useCallback(
-    (id: string) => {
-      if (id === selectedId) return;
-      if (dirty) {
-        setPendingSelection(id);
-        return;
-      }
-      selectEntry(id);
-    },
-    [dirty, selectedId, selectEntry],
-  );
-
-  const handleSelectRef = useRef(handleSelect);
-  handleSelectRef.current = handleSelect;
-
-  const appliedRequest = useRef<number | null>(null);
-  useEffect(() => {
-    if (appliedRequest.current === requestKey) return;
-    if (initialPreambleId) {
-      if (entries.some((entry) => entry.id === initialPreambleId)) {
-        appliedRequest.current = requestKey;
-        handleSelectRef.current(initialPreambleId);
-      }
-      return;
-    }
-    const fallback = entries.some((entry) => entry.id === defaultPreambleId)
-      ? defaultPreambleId
-      : AUTO_PREAMBLE_ID;
-    appliedRequest.current = requestKey;
-    handleSelectRef.current(fallback);
-  }, [requestKey, initialPreambleId, entries, defaultPreambleId]);
-
-  const discardAndSelect = useCallback(() => {
-    if (pendingSelection) selectEntry(pendingSelection);
-    setPendingSelection(null);
-  }, [pendingSelection, selectEntry]);
-
-  const saveAndSelect = useCallback(async () => {
-    const ok = await savePreamble();
-    if (ok && pendingSelection) selectEntry(pendingSelection);
-    if (ok) setPendingSelection(null);
-  }, [pendingSelection, savePreamble, selectEntry]);
-
-  // --- Keyboard shortcut -------------------------------------------------
-
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return;
-      if (event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!readOnly && dirty) void savePreamble();
-    };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, [readOnly, dirty, savePreamble]);
-
-  // --- Create / duplicate -------------------------------------------------
-
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createSourceId, setCreateSourceId] = useState<string | null>(null);
-  const [newName, setNewName] = useState("");
-  const [newCollection, setNewCollection] = useState<string | null>(
-    defaultCollection,
-  );
+  const { ref, width } = useElementSize();
+  const docked = width >= 820;
+  const [listOpen, setListOpen] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [drawer, setDrawer] = useState<"list" | "details" | null>(null);
+  const [pending, setPending] = useState<{ run: () => void } | null>(null);
+  const [create, setCreate] = useState<{ source?: string } | null>(null);
+  const [name, setName] = useState("");
+  const [collection, setCollection] = useState<string | null>(null);
   const [startFrom, setStartFrom] = useState<string | null>(null);
-  const [modalError, setModalError] = useState<string | null>(null);
+  const [choosingPath, setChoosingPath] = useState(false);
+  const [rename, setRename] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [localFeedback, setLocalFeedback] = useState<{ message: string; error?: boolean } | null>(null);
+  const appliedRequest = useRef<number | null>(null);
+  const closeApproved = useRef(false);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
 
-  const startOptions = useMemo(
-    () => [
-      {
-        value: AUTO_PREAMBLE_ID,
-        label: t("preambles.autoLabel", { defaultValue: "Auto (fragment)" }),
-      },
-      ...builtinEntries.map((entry) => ({
-        value: entry.id,
-        label: entry.label,
-      })),
-      ...userEntries.map((entry) => ({
-        value: entry.id,
-        label: entry.label,
-      })),
-    ],
-    [builtinEntries, userEntries, t],
-  );
+  const requestTransition = useCallback((run: () => void) => {
+    if (busy || choosingPath || pending) return;
+    if (dirty) {
+      clearFeedback();
+      setPending({ run });
+    } else {
+      run();
+    }
+  }, [busy, choosingPath, pending, dirty, clearFeedback]);
 
-  const openCreate = useCallback(
-    (sourceId: string | null) => {
-      const source = sourceId
-        ? entries.find((entry) => entry.id === sourceId) ?? null
-        : null;
-      setCreateSourceId(sourceId);
-      setNewName(source ? `${source.label} copy` : "");
-      setStartFrom(sourceId);
-      setNewCollection(source?.collection ?? defaultCollection);
-      setModalError(null);
-      setCreateOpen(true);
-    },
-    [entries, defaultCollection],
-  );
+  useLayoutEffect(() => {
+    navigationGuard.current = requestTransition;
+    return () => { navigationGuard.current = null; };
+  }, [navigationGuard, requestTransition]);
 
-  const closeCreate = useCallback(() => {
-    setCreateOpen(false);
-    setModalError(null);
-  }, []);
+  const targetAssignment = readPreambleReference(target?.metadata);
+  const inherited = target ? inheritedPreamble(target.kind, defaultPreambleId) : defaultPreambleId;
+  const effective = targetAssignment ?? inherited;
+  const requested = initialPreambleId || (targetHasDocumentClass ? defaultPreambleId : effective);
+  useEffect(() => {
+    if (appliedRequest.current === requestKey || busy || pending || choosingPath) return;
+    if (!initialPreambleId && catalogStatus === "loading") return;
+    // A cross-collection ID may arrive after the initial render.
+    const known = entries.some(({ id }) => id === requested);
+    if (!known && catalogStatus !== "ready") return;
+    appliedRequest.current = requestKey;
+    setUnavailable(known ? null : requested);
+    const fallback = entries.some(({ id }) => id === defaultPreambleId) ? defaultPreambleId : AUTO_PREAMBLE_ID;
+    requestTransition(() => selectEntry(known ? requested : fallback));
+  }, [busy, pending, choosingPath, catalogStatus, defaultPreambleId, entries, initialPreambleId, requested, requestKey, requestTransition, selectEntry]);
 
-  const handleCreate = useCallback(async () => {
-    const name = newName.trim();
-    if (!name) {
-      setModalError(
-        t("preambles.nameRequired", {
-          defaultValue: "Give the preamble a file name.",
-        }),
-      );
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat && dirty && !busy && !create && rename === null && !removing && !pending && !drawer) {
+        void save();
+      }
+    };
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, [busy, dirty, save, create, rename, removing, pending, drawer]);
+
+  useEffect(() => {
+    if (!dirty && !busy) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", beforeUnload);
+    let active = true;
+    const nativeListener = "__TAURI_INTERNALS__" in window
+      ? getCurrentWindow().onCloseRequested((event) => {
+          if (!active || closeApproved.current) return;
+          event.preventDefault();
+          requestTransition(() => {
+            closeApproved.current = true;
+            void getCurrentWindow().close().catch((reason) => {
+              closeApproved.current = false;
+              setLocalFeedback({ error: true, message: String(reason) });
+            });
+          });
+        })
+      : undefined;
+    return () => {
+      active = false;
+      window.removeEventListener("beforeunload", beforeUnload);
+      void nativeListener?.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [dirty, busy, requestTransition]);
+
+  const continueTransition = async (keepChanges: boolean) => {
+    if (busy || !pending) return;
+    if (keepChanges) {
+      if (!await save(true)) return;
+    } else {
+      discardDraft();
+    }
+    setPending(null);
+    pending.run();
+  };
+
+  const select = (id: string) => {
+    if (id === selectedId) {
+      setDrawer(null);
       return;
     }
-    if (!newCollection) {
-      setModalError(
-        t("preambles.collectionRequired", {
-          defaultValue: "Choose a collection for the new preamble.",
-        }),
-      );
-      return;
-    }
-    const fileName = name.toLowerCase().endsWith(".tex")
-      ? name
-      : `${name}.tex`;
-    let targetPath: string | null = null;
+    requestTransition(() => {
+      setDrawer(null);
+      setUnavailable(null);
+      setLocalFeedback(null);
+      selectEntry(id);
+    });
+  };
+
+  const openCreate = (source?: string) => requestTransition(() => {
+    clearFeedback();
+    setDrawer(null);
+    setName(source && entry
+      ? t("preambles.copyName", { defaultValue: "{{name}} copy", name: entry.label })
+      : "");
+    setCollection(entry && source ? entry.collection ?? collections[0]?.name ?? null : collections[0]?.name ?? null);
+    setStartFrom(source ?? null);
+    setLocalFeedback(null);
+    setCreate({ source });
+  });
+
+  const createFile = async () => {
+    if (!create || !collection || !name.trim() || choosingPath || busy) return;
+    setChoosingPath(true);
+    clearFeedback();
+    setLocalFeedback(null);
     try {
-      targetPath = await saveDialog({
-        defaultPath: fileName,
-        filters: [{ name: "TeX preamble", extensions: ["tex"] }],
+      const base = name.trim().split(/[\\/]/).pop() || name.trim();
+      const path = await saveDialog({
+        defaultPath: /\.tex$/i.test(base) ? base : `${base}.tex`,
+        filters: [{ name: "TeX", extensions: ["tex"] }],
       });
-    } catch (err) {
-      setModalError(err instanceof Error ? err.message : String(err));
-      return;
+      if (path && await library.createPreamble(create.source ?? startFrom ?? "", path, collection)) {
+        setUnavailable(null);
+        setCreate(null);
+      }
+    } catch (reason) {
+      setLocalFeedback({ error: true, message: String(reason) });
+    } finally {
+      setChoosingPath(false);
     }
-    if (!targetPath) return;
-    setModalError(null);
-    const initialContent = startFrom
-      ? await readEntryContent(startFrom)
-      : "";
-    const created = createSourceId
-      ? await duplicateEntry(createSourceId, targetPath, newCollection)
-      : await createPreamble(targetPath, newCollection, initialContent);
-    if (created) closeCreate();
-  }, [
-    newName,
-    newCollection,
-    startFrom,
-    createSourceId,
-    readEntryContent,
-    duplicateEntry,
-    createPreamble,
-    closeCreate,
-    t,
-  ]);
+  };
 
-  // --- Rename / delete ----------------------------------------------------
+  const content = entry?.kind === "auto" ? library.autoContent : library.content;
+  const loading = entry?.kind === "auto" ? library.autoLoading : library.loadingContent;
+  const readError = entry?.kind === "auto" ? library.autoError ?? undefined : library.contentError;
+  const canActOnContent = !loading && !readError && !busy;
+  const targetName = target && preambleFileLabel(target);
+  const effectiveName = entries.find(({ id }) => id === effective)?.label ?? effective;
+  const targetHint = !target
+    ? catalogStatus === "loading" && (targetResourceId || activeFilePath)
+      ? t("preambles.loadingCatalog", { defaultValue: "Loading library preambles…" })
+      : t("preambles.targetUnavailable", { defaultValue: "Choose a LaTeX file in the library first." })
+    : targetSourceStatus === "loading"
+      ? t("preambles.checkingTarget", { defaultValue: "Checking the file's LaTeX source…" })
+      : targetSourceStatus === "error"
+        ? t("preambles.targetReadError", { defaultValue: "The file's LaTeX source could not be read." })
+        : targetHasDocumentClass
+          ? t("preambles.embedded", { defaultValue: "This .tex file declares its own document class and uses its embedded preamble." })
+          : t("preambles.effective", {
+              defaultValue: "Uses {{name}} ({{source}}).", name: effectiveName,
+              source: targetAssignment
+                ? t("preambles.sourceAssigned", { defaultValue: "assigned to this file" })
+                : target.kind === "file"
+                  ? t("preambles.sourceDefault", { defaultValue: "from Compilation settings" })
+                  : t("preambles.sourceInherited", { defaultValue: "no file-specific selection" }),
+            });
+  const canAssign = Boolean(target && targetSourceStatus === "ready" && !targetHasDocumentClass && entry);
+  const canSave = dirty && !library.issue && canActOnContent;
+  const preferAssignment = Boolean(targetResourceId && canAssign && !dirty);
+  const busyModal = choosingPath || busy;
+  const labelDetails = t("preambles.details", { defaultValue: "Details" });
+  const labelBrowse = t("preambles.browse", { defaultValue: "Browse preambles" });
+  const errorAlert = error && <Alert color="red" role="alert">{error}</Alert>;
+  const showStatus = library.issue || library.syncWarning || library.notice || library.testPdf ||
+    operation === "test" || (catalogStatus === "ready" && library.missingReferences.length > 0) ||
+    (!pending && !create && rename === null && !removing && (error || localFeedback));
 
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameValue, setRenameValue] = useState("");
-  const [deleteOpen, setDeleteOpen] = useState(false);
-
-  const openRename = useCallback(() => {
-    if (!selectedEntry || selectedEntry.kind !== "user") return;
-    setRenameValue(selectedEntry.label);
-    setRenameOpen(true);
-  }, [selectedEntry]);
-
-  const handleRename = useCallback(async () => {
-    const ok = await renameSelected(renameValue);
-    if (ok) setRenameOpen(false);
-  }, [renameSelected, renameValue]);
-
-  const handleDelete = useCallback(async () => {
-    const ok = await removeSelected();
-    if (ok) setDeleteOpen(false);
-  }, [removeSelected]);
-
-  // --- Misc actions -------------------------------------------------------
-
-  const handleCopy = useCallback(() => {
-    if (displayContent) void navigator.clipboard.writeText(displayContent);
-  }, [displayContent]);
-
-  const handleOpenTestPdf = useCallback(() => {
-    if (testPdf) void openPath(testPdf);
-  }, [testPdf]);
-
-  const handleOpenResource = useCallback(
-    (resource: Resource) => {
-      onOpenResource?.(resource);
-    },
-    [onOpenResource],
+  const showFile = (file: Resource) => requestTransition(() => onOpenResource(file));
+  const openRename = () => {
+    clearFeedback();
+    setDrawer(null);
+    setRename(entry?.label ?? "");
+  };
+  const openRemove = () => requestTransition(() => {
+    clearFeedback();
+    setDrawer(null);
+    setRemoving(true);
+  });
+  const list = (
+    <PreambleList autoEntry={autoEntry} builtinEntries={builtinEntries} userEntries={userEntries}
+      selectedId={selectedId} onSelect={select} status={catalogStatus} onRetry={library.refresh} />
   );
-
-  const hasStatus =
-    Boolean(error || notice || syncWarning || autoError) ||
-    Boolean(issue) ||
-    missingReferences.length > 0;
+  const details = entry && (
+    <PreambleDetails key={entry.id} entry={entry} busy={busy} onOpenResource={showFile}
+      onSetDefault={() => library.setAsDefault()} onDuplicate={() => openCreate(entry.id)}
+      onRename={openRename} onRemove={openRemove} />
+  );
+  const reportExternal = async (action: () => Promise<void>, success?: string) => {
+    try {
+      await action();
+      setLocalFeedback(success ? { message: success } : null);
+    } catch (reason) {
+      setLocalFeedback({ message: String(reason), error: true });
+    }
+  };
 
   return (
-    <Box
-      h="100%"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        background: "var(--app-bg)",
-      }}
-    >
-      <Group
-        h={56}
-        px="md"
-        justify="space-between"
-        wrap="nowrap"
-        style={{
-          flexShrink: 0,
-          borderBottom: "1px solid var(--app-border-color)",
-          background: "var(--app-header-bg)",
-        }}
-      >
-        <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-          <ThemeIcon size={32} radius="md" variant="light" color="blue">
-            <FontAwesomeIcon icon={faFileCode} />
-          </ThemeIcon>
-          <Box style={{ minWidth: 0 }}>
-            <Text fw={600} fz="h4" truncate>
-              {t("preambles.title", { defaultValue: "Preambles" })}
-            </Text>
-            <Text size="xs" c="dimmed" truncate>
-              {t("preambles.workspaceSubtitle", {
-                defaultValue:
-                  "{{engine}} · {{count}} preambles · edits are saved to the .tex file",
-                engine: defaultEngine,
-                count: entries.length,
-              })}
-            </Text>
-          </Box>
-        </Group>
-        <Group gap="xs" wrap="nowrap">
-          <Button
-            size="xs"
-            leftSection={<FontAwesomeIcon icon={faPlus} />}
-            onClick={() => openCreate(null)}
-            loading={busy}
-          >
-            {t("preambles.new", { defaultValue: "New preamble" })}
+    <Box ref={ref} h="100%" bg="var(--app-bg)" style={{ minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+      <Group component="header" px="sm" py="xs" gap="xs" justify="space-between"
+        style={{ borderBottom: "1px solid var(--app-border-color)", background: "var(--app-header-bg)", flexShrink: 0 }}>
+        <Group gap="xs">
+          <Button size="compact-sm" variant="subtle" disabled={busy} onClick={() => requestTransition(onBack)}>
+            {t("preambles.back", { defaultValue: "Back" })}
           </Button>
-          <Button
-            size="xs"
-            variant="light"
-            color="gray"
-            leftSection={<FontAwesomeIcon icon={faArrowLeft} />}
-            onClick={onBackToEditor}
-          >
-            {t("preambles.backToEditor", { defaultValue: "Back to editor" })}
+          <Title order={2} size="h4" tabIndex={-1} ref={heading}>{t("preambles.title", { defaultValue: "Preambles" })}</Title>
+        </Group>
+        <Group gap="xs">
+          <Button size="compact-sm" variant="default" {...(docked ? { "aria-expanded": listOpen } : { "aria-haspopup": "dialog" })}
+            onClick={() => docked ? setListOpen(!listOpen) : setDrawer("list")}>{labelBrowse}</Button>
+          <Button size="compact-sm" variant="default" disabled={!entry} {...(docked ? { "aria-expanded": detailsOpen } : { "aria-haspopup": "dialog" })}
+            onClick={() => docked ? setDetailsOpen(!detailsOpen) : setDrawer("details")}>{labelDetails}</Button>
+          <Button size="compact-sm" variant="light" disabled={busy} onClick={() => openCreate()}>
+            {t("preambles.new", { defaultValue: "New preamble" })}
           </Button>
         </Group>
       </Group>
 
       <Box style={{ flex: 1, minHeight: 0, display: "flex" }}>
-        <PreambleList
-          autoEntry={autoEntry}
-          builtinEntries={builtinEntries}
-          userEntries={userEntries}
-          selectedId={selectedId}
-          onSelect={handleSelect}
-        />
-        <PreambleEditor
-          entry={selectedEntry}
-          content={displayContent}
-          readOnly={readOnly}
-          loading={displayLoading}
-          dirty={dirty}
-          busy={busy}
-          onChange={setContent}
-          onSave={() => void savePreamble()}
-          onTestCompile={() => void testCompile()}
-          onDuplicate={() => openCreate(selectedEntry?.id ?? null)}
-          onCopy={handleCopy}
-        />
-        <PreambleDetails
-          entry={selectedEntry}
-          defaultPreambleId={defaultPreambleId}
-          defaultEngine={defaultEngine}
-          busy={busy}
-          activeFileResource={activeFileResource}
-          testPdf={testPdf}
-          onSetDefault={() => setAsDefault()}
-          onDuplicate={() => openCreate(selectedEntry?.id ?? null)}
-          onRename={openRename}
-          onDelete={() => setDeleteOpen(true)}
-          onAssign={() => {
-            if (selectedEntry) void assignToFile(selectedEntry.id);
-          }}
-          onOpenResource={handleOpenResource}
-          onOpenTestPdf={handleOpenTestPdf}
-        />
+        {docked && listOpen && (
+          <Box component="nav" aria-label={labelBrowse} w={216} style={{ flexShrink: 0, borderRight: "1px solid var(--app-border-color)" }}>{list}</Box>
+        )}
+        <Box component="section" aria-label={t("preambles.source", { defaultValue: "Preamble source" })}
+          style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "auto" }}>
+          <Stack gap="xs" px="md" py="sm" style={{ flexShrink: 0, borderBottom: "1px solid var(--app-border-color)" }}>
+            {(target || targetResourceId || activeFilePath) && (
+              <Stack gap={4}>
+                <Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{targetName ?? t("preambles.fileContext", { defaultValue: "File preamble" })}</Text>
+                <Text size="sm" c="dimmed" role="status">{targetHint}</Text>
+                {(canAssign || targetAssignment) && (
+                  <Group gap="xs">
+                    {canAssign && entry && targetAssignment !== entry.id && (
+                      <Button size="compact-sm" variant={preferAssignment ? "filled" : "light"}
+                        disabled={busy || dirty || Boolean(loading || readError)}
+                        styles={{ root: { maxWidth: "100%", height: "auto", minHeight: 28 }, label: { whiteSpace: "normal" } }}
+                        onClick={() => void library.assignToFile(entry.id)}>
+                        {t("preambles.assignNamed", { defaultValue: "Assign “{{name}}” to this file", name: entry.label })}
+                      </Button>
+                    )}
+                    {targetAssignment && (
+                      <Button size="compact-sm" variant="subtle" disabled={busy} onClick={() => void library.assignToFile(null)}>
+                        {t("preambles.clearAssignment", { defaultValue: "Clear assignment" })}
+                      </Button>
+                    )}
+                  </Group>
+                )}
+              </Stack>
+            )}
+            {unavailable && (
+              <Alert color="yellow" role="status" withCloseButton onClose={() => setUnavailable(null)}
+                closeButtonLabel={t("common.clear", { defaultValue: "Dismiss" })}>
+                {t("preambles.unavailableEntry", { defaultValue: "Preamble “{{id}}” is unavailable. Select another preamble to continue.", id: unavailable })}
+              </Alert>
+            )}
+            {catalogStatus === "error" && (
+              <Group gap="xs">
+                <Text size="sm" role="status">{t("preambles.catalogError", { defaultValue: "Some library preambles could not be loaded." })}</Text>
+                <Button size="compact-sm" variant="subtle" onClick={() => void library.refresh()}>{t("preambles.retry", { defaultValue: "Retry" })}</Button>
+              </Group>
+            )}
+            {entry && (
+              <>
+                <Group justify="space-between" gap="xs" align="flex-start">
+                  <Group gap="xs" style={{ minWidth: 0 }}>
+                    <Title order={3} size="h5" style={{ overflowWrap: "anywhere" }}>{entry.label}</Title>
+                    {entry.kind !== "user" && <Badge variant="light" color="gray">{t("preambles.readOnly", { defaultValue: "Read-only" })}</Badge>}
+                    {dirty && <Badge variant="light" color="orange">{t("preambles.unsaved", { defaultValue: "Unsaved" })}</Badge>}
+                  </Group>
+                  <Group gap="xs">
+                    <Button size="compact-sm" variant="subtle" disabled={!canActOnContent || !content}
+                      onClick={() => void reportExternal(() => writeText(content), t("preambles.copied", { defaultValue: "LaTeX source copied." }))}>
+                      {t("preambles.copy", { defaultValue: "Copy source" })}
+                    </Button>
+                    {entry.kind !== "auto" && (
+                      <Button size="compact-sm" variant="default" disabled={!canActOnContent || !content.trim() || Boolean(library.issue)}
+                        loading={operation === "test"} onClick={() => void library.testCompile()}>
+                        {t("preambles.testCompile", { defaultValue: "Test compile" })}
+                      </Button>
+                    )}
+                    {entry.kind === "builtin" && (
+                      <Button size="compact-sm" variant={preferAssignment ? "light" : "filled"} disabled={busy} onClick={() => openCreate(entry.id)}>
+                        {t("preambles.duplicate", { defaultValue: "Create a copy" })}
+                      </Button>
+                    )}
+                    {entry.kind === "user" && (
+                      <Button size="compact-sm" variant={dirty ? "filled" : "default"} disabled={!canSave}
+                        loading={operation === "save"} onClick={() => void save()}>
+                        {t("common.save", { defaultValue: "Save" })}
+                      </Button>
+                    )}
+                  </Group>
+                </Group>
+                <Text size="xs" c="dimmed">
+                  {entry.kind === "auto"
+                    ? t("preambles.autoDescription", { defaultValue: "Generated for {{engine}} from packages available on this system.", engine: defaultEngine })
+                    : t("preambles.testHint", { defaultValue: "Test with {{engine}} using a minimal document.", engine: defaultEngine })}
+                  {entry.kind === "builtin" && ` ${t("preambles.engineNotice", { defaultValue: "The editor shows the original template; engine lines are added when it compiles." })}`}
+                </Text>
+              </>
+            )}
+          </Stack>
+
+          <Box style={{ flex: 1, minHeight: 140, display: "flex", flexDirection: "column" }}>
+            {entry ? (
+              <PreambleEditor key={entry.id} name={entry.label} content={content} readOnly={library.readOnly}
+                loading={loading} readError={readError}
+                onRetry={entry.kind === "auto" ? library.retryAuto : library.retryRead} onChange={library.setContent} />
+            ) : (
+              <Text p="md" size="sm" c="dimmed" role="status">
+                {catalogStatus === "loading"
+                  ? t("preambles.loadingCatalog", { defaultValue: "Loading library preambles…" })
+                  : t("preambles.selectPrompt", { defaultValue: "Browse preambles and select one to see its LaTeX source." })}
+              </Text>
+            )}
+          </Box>
+          {showStatus && <Stack gap={6} px="md" py="xs" style={{ flexShrink: 0, borderTop: "1px solid var(--app-border-color)" }}>
+            {library.issue && <Text size="sm" c="red" role="status">{t(`preambles.validation.${library.issue.code}`, { defaultValue: library.issue.message })}</Text>}
+            {library.syncWarning && (
+              <Group gap="xs">
+                <Text size="sm" role="status">{library.syncWarning}</Text>
+                <Button size="compact-sm" variant="light" disabled={busy} loading={operation === "sync"}
+                  onClick={() => void library.retrySync()}>{t("preambles.retrySync", { defaultValue: "Retry library sync" })}</Button>
+              </Group>
+            )}
+            {!pending && !create && rename === null && !removing && errorAlert}
+            {library.notice && <Text size="sm" role="status">{library.notice}</Text>}
+            {localFeedback && !create && <Text size="sm" c={localFeedback.error ? "red" : undefined} role={localFeedback.error ? "alert" : "status"}>{localFeedback.message}</Text>}
+            {operation === "test" && <Text size="sm" role="status">{t("preambles.testing", { defaultValue: "Running test compile…" })}</Text>}
+            {library.testPdf && (
+              <Group gap="xs">
+                <Text size="sm" role="status">{t("preambles.testPassed", { defaultValue: "Test compiled successfully." })}</Text>
+                <Button size="compact-sm" variant="light" onClick={() => void reportExternal(() => openPath(library.testPdf!))}>
+                  {t("preambles.openTestPdf", { defaultValue: "Open test PDF" })}
+                </Button>
+              </Group>
+            )}
+            {catalogStatus === "ready" && library.missingReferences.length > 0 && (
+              <details>
+                <Text component="summary" size="sm" style={{ cursor: "pointer" }}>
+                  {t("preambles.missingAssignments", { defaultValue: "Files with unavailable preambles" })}
+                </Text>
+                {library.missingReferences.map((reference) => (
+                  <Group key={reference.id} gap="xs" py={4}>
+                    <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>{reference.id}</Text>
+                    {reference.users.map((file) => (
+                      <Button key={file.id} size="compact-sm" variant="subtle" disabled={busy} onClick={() => showFile(file)}>
+                        {preambleFileLabel(file)}
+                      </Button>
+                    ))}
+                  </Group>
+                ))}
+              </details>
+            )}
+          </Stack>}
+        </Box>
+        {docked && detailsOpen && details && (
+          <Box component="aside" aria-label={labelDetails} w={234} style={{ flexShrink: 0, borderLeft: "1px solid var(--app-border-color)" }}>{details}</Box>
+        )}
       </Box>
 
-      {hasStatus && (
-        <Stack
-          gap={4}
-          px="md"
-          py={6}
-          style={{
-            flexShrink: 0,
-            borderTop: "1px solid var(--app-border-color)",
-            background: "var(--app-header-bg)",
-          }}
-        >
-          {error && (
-            <Text size="xs" c="red">
-              {error}
-            </Text>
-          )}
-          {syncWarning && (
-            <Text size="xs" c="yellow.7">
-              {syncWarning}
-            </Text>
-          )}
-          {autoError && (
-            <Text size="xs" c="red">
-              {t("preambles.autoError", {
-                defaultValue: "Could not generate the Auto preamble: {{error}}",
-                error: autoError,
-              })}
-            </Text>
-          )}
-          {issue && (
-            <Text size="xs" c={issue.severity === "error" ? "red" : "orange.7"}>
-              {issue.message}
-            </Text>
-          )}
-          {missingReferences.length > 0 && (
-            <Group gap={4} wrap="nowrap" align="flex-start">
-              <Box c="yellow.7" mt={2} style={{ display: "flex" }}>
-                <FontAwesomeIcon icon={faTriangleExclamation} size="xs" />
-              </Box>
-              <Text size="xs" c="yellow.7">
-                {t("preambles.missingReferences", {
-                  defaultValue:
-                    "Some files reference preambles that no longer exist: {{list}}",
-                  list: missingReferences
-                    .map((reference) => `${reference.id} (${reference.count})`)
-                    .join(", "),
-                })}
-              </Text>
-            </Group>
-          )}
-          {notice && !error && !syncWarning && (
-            <Text size="xs" c="green.7">
-              {notice}
-            </Text>
-          )}
-        </Stack>
-      )}
+      <Drawer opened={!docked && drawer !== null} onClose={() => setDrawer(null)}
+        title={drawer === "list" ? labelBrowse : labelDetails} size={320}
+        styles={{ body: { height: "calc(100% - 60px)", minHeight: 0, padding: 0 } }}>
+        {drawer === "list" ? list : details}
+      </Drawer>
 
-      <Modal
-        opened={createOpen}
-        onClose={closeCreate}
-        title={
-          createSourceId
-            ? t("preambles.duplicateTitle", {
-                defaultValue: "Duplicate preamble",
-              })
-            : t("preambles.createTitle", { defaultValue: "New preamble" })
-        }
-        centered
-      >
-        <Stack gap="sm">
-          <TextInput
-            label={t("preambles.fileName", { defaultValue: "File name" })}
-            placeholder="my-preamble"
-            value={newName}
-            onChange={(event) => setNewName(event.currentTarget.value)}
-            data-autofocus
-          />
-          <Select
-            label={t("preambles.collection", { defaultValue: "Collection" })}
-            data={collectionNames}
-            value={newCollection}
-            onChange={setNewCollection}
-            placeholder={t("preambles.collectionPlaceholder", {
-              defaultValue: "Choose a collection",
-            })}
-            allowDeselect={false}
-          />
-          <Select
-            label={t("preambles.startFrom", { defaultValue: "Start from" })}
-            data={startOptions}
-            value={startFrom}
-            onChange={setStartFrom}
-            placeholder={t("preambles.blankTemplate", {
-              defaultValue: "Blank template",
-            })}
-            clearable
-          />
-          <Text size="xs" c="dimmed">
-            {t("preambles.createHint", {
-              defaultValue:
-                "You will pick where the .tex file is stored. Engine lines are added automatically for built-in copies.",
-            })}
-          </Text>
-          {(modalError || error) && (
-            <Text size="xs" c="red">
-              {modalError || error}
-            </Text>
-          )}
+      <Modal opened={pending !== null} onClose={() => setPending(null)} closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy}
+        title={t("preambles.unsavedChanges", { defaultValue: "Unsaved changes" })} centered>
+        <Stack>
+          <Text size="sm">{t("preambles.unsavedWarning", { defaultValue: "The selected preamble has edits that have not been saved to its .tex file." })}</Text>
+          {errorAlert}
           <Group justify="flex-end" gap="xs">
-            <Button variant="default" size="xs" onClick={closeCreate}>
-              {t("common.cancel", { defaultValue: "Cancel" })}
+            <Button data-autofocus variant="default" disabled={busy} onClick={() => setPending(null)}>
+              {t("preambles.stay", { defaultValue: "Keep editing" })}
             </Button>
-            <Button
-              size="xs"
-              onClick={() => void handleCreate()}
-              loading={busy}
-              disabled={!newName.trim() || !newCollection}
-            >
-              {t("preambles.create", { defaultValue: "Create" })}
+            <Button color="red" variant="light" disabled={busy} onClick={() => void continueTransition(false)}>
+              {t("preambles.discardChanges", { defaultValue: "Discard changes" })}
+            </Button>
+            <Button loading={operation === "save"} disabled={!canSave} onClick={() => void continueTransition(true)}>
+              {t("preambles.saveAndContinue", { defaultValue: "Save and continue" })}
+            </Button>
+          </Group>
+          {library.issue && <Text size="xs" c="dimmed">{t(`preambles.validation.${library.issue.code}`, { defaultValue: library.issue.message })}</Text>}
+        </Stack>
+      </Modal>
+
+      <Modal opened={create !== null} onClose={() => setCreate(null)} closeOnClickOutside={!busyModal}
+        closeOnEscape={!busyModal} withCloseButton={!busyModal} centered
+        title={create?.source
+          ? t("preambles.duplicateTitle", { defaultValue: "Create a copy" })
+          : t("preambles.createTitle", { defaultValue: "New preamble" })}>
+        <Stack component="form" onSubmit={(event) => { event.preventDefault(); void createFile(); }} gap="sm">
+          <TextInput label={t("preambles.fileName", { defaultValue: "File name" })} data-autofocus required
+            disabled={busyModal} value={name} onChange={(event) => setName(event.currentTarget.value)} />
+          <Select label={t("preambles.collection", { defaultValue: "Collection" })} required disabled={busyModal || !collections.length}
+            data={collections.map(({ name: value }) => value)} value={collection} onChange={setCollection} allowDeselect={false} />
+          {!collections.length && <Text size="sm" role="status">{t("preambles.noCollections", { defaultValue: "Create a collection before adding a preamble." })}</Text>}
+          {create?.source ? (
+            <Text size="sm">{t("preambles.copySource", { defaultValue: "Copying {{name}}.", name: entries.find(({ id }) => id === create.source)?.label })}</Text>
+          ) : (
+            <Select label={t("preambles.startFrom", { defaultValue: "Start from" })} disabled={busyModal}
+              data={[{ value: "", label: t("preambles.articleSkeleton", { defaultValue: "Basic article" }) }, ...entries.map(({ id, label }) => ({ value: id, label }))]}
+              value={startFrom ?? ""} onChange={setStartFrom} allowDeselect={false} searchable />
+          )}
+          {localFeedback?.error && <Alert color="red" role="alert">{localFeedback.message}</Alert>}
+          {errorAlert}
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" disabled={busyModal} onClick={() => setCreate(null)}>{t("common.cancel", { defaultValue: "Cancel" })}</Button>
+            <Button type="submit" disabled={!name.trim() || !collection} loading={busyModal}>
+              {t("preambles.chooseLocation", { defaultValue: "Choose file location…" })}
             </Button>
           </Group>
         </Stack>
       </Modal>
 
-      <Modal
-        opened={pendingSelection !== null}
-        onClose={() => setPendingSelection(null)}
-        title={t("preambles.unsavedChanges", {
-          defaultValue: "Unsaved changes",
-        })}
-        centered
-      >
-        <Stack gap="md">
-          <Text size="sm">
-            {t("preambles.unsavedWarning", {
-              defaultValue:
-                "The selected preamble has changes that have not been saved to the .tex file.",
-            })}
-          </Text>
+      <Modal opened={rename !== null} onClose={() => setRename(null)} closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy}
+        title={t("preambles.renameTitle", { defaultValue: "Rename preamble" })} centered>
+        <Stack component="form" onSubmit={(event) => {
+          event.preventDefault();
+          if (rename?.trim()) void library.renameSelected(rename).then((ok) => { if (ok) setRename(null); });
+        }}>
+          <TextInput data-autofocus label={t("preambles.name", { defaultValue: "Name" })} value={rename ?? ""} disabled={busy}
+            onChange={(event) => setRename(event.currentTarget.value)} />
+          {errorAlert}
           <Group justify="flex-end" gap="xs">
-            <Button
-              variant="default"
-              size="xs"
-              onClick={() => setPendingSelection(null)}
-            >
-              {t("common.cancel", { defaultValue: "Cancel" })}
-            </Button>
-            <Button
-              variant="light"
-              color="red"
-              size="xs"
-              onClick={discardAndSelect}
-            >
-              {t("preambles.discardChanges", {
-                defaultValue: "Discard changes",
-              })}
-            </Button>
-            <Button
-              size="xs"
-              onClick={() => void saveAndSelect()}
-              loading={busy}
-            >
-              {t("preambles.saveAndSwitch", {
-                defaultValue: "Save and switch",
-              })}
-            </Button>
+            <Button variant="default" disabled={busy} onClick={() => setRename(null)}>{t("common.cancel", { defaultValue: "Cancel" })}</Button>
+            <Button type="submit" loading={operation === "rename"} disabled={!rename?.trim()}>{t("common.save", { defaultValue: "Save" })}</Button>
           </Group>
         </Stack>
       </Modal>
 
-      <Modal
-        opened={renameOpen}
-        onClose={() => setRenameOpen(false)}
-        title={t("preambles.renameTitle", {
-          defaultValue: "Rename preamble",
-        })}
-        centered
-      >
-        <Stack gap="sm">
-          <TextInput
-            label={t("preambles.name", { defaultValue: "Name" })}
-            value={renameValue}
-            onChange={(event) => setRenameValue(event.currentTarget.value)}
-            data-autofocus
-          />
+      <Modal opened={removing} onClose={() => setRemoving(false)} closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy}
+        title={t("preambles.deleteTitle", { defaultValue: "Remove preamble" })} centered>
+        <Stack>
+          <Text size="sm">{t("preambles.deleteConfirm", { defaultValue: "Remove “{{name}}” from the library?", name: entry?.label })}</Text>
+          <Text size="sm">{t("preambles.removeKeepsFile", { defaultValue: "The .tex file will stay on disk." })}</Text>
+          {entry?.isDefault && <Text size="sm">{t("preambles.removeResetsDefault", { defaultValue: "The compilation default will return to Auto." })}</Text>}
+          {Boolean(entry?.usageCount) && (
+            <Alert color="yellow">
+              <Text size="sm">{t("preambles.reassignBeforeRemove", { defaultValue: "Change or clear these file assignments before removing this preamble." })}</Text>
+              {entry?.usedBy.map((file) => (
+                <Button key={file.id} variant="subtle" size="compact-sm" onClick={() => showFile(file)}>
+                  {preambleFileLabel(file)}
+                </Button>
+              ))}
+            </Alert>
+          )}
+          {errorAlert}
           <Group justify="flex-end" gap="xs">
-            <Button
-              variant="default"
-              size="xs"
-              onClick={() => setRenameOpen(false)}
-            >
-              {t("common.cancel", { defaultValue: "Cancel" })}
-            </Button>
-            <Button
-              size="xs"
-              onClick={() => void handleRename()}
-              loading={busy}
-              disabled={!renameValue.trim()}
-            >
-              {t("common.save", { defaultValue: "Save" })}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
-
-      <Modal
-        opened={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        title={t("preambles.deleteTitle", {
-          defaultValue: "Remove preamble",
-        })}
-        centered
-      >
-        <Stack gap="md">
-          <Alert color="red" variant="light">
-            {t("preambles.deleteWarning", {
-              defaultValue:
-                "The preamble is removed from the library. The .tex file stays on disk, and any file still using it falls back to its stored copy.",
-            })}
-          </Alert>
-          <Text size="sm">
-            {t("preambles.deleteConfirm", {
-              defaultValue: "Remove “{{name}}” from the library?",
-              name: selectedEntry?.label ?? "",
-            })}
-          </Text>
-          <Group justify="flex-end" gap="xs">
-            <Button
-              variant="default"
-              size="xs"
-              onClick={() => setDeleteOpen(false)}
-            >
-              {t("common.cancel", { defaultValue: "Cancel" })}
-            </Button>
-            <Button
-              color="red"
-              size="xs"
-              onClick={() => void handleDelete()}
-              loading={busy}
-            >
+            <Button data-autofocus variant="default" disabled={busy} onClick={() => setRemoving(false)}>{t("common.cancel", { defaultValue: "Cancel" })}</Button>
+            <Button color="red" disabled={Boolean(entry?.usageCount) || !entry || catalogStatus !== "ready"} loading={operation === "remove"}
+              onClick={() => void library.removeSelected().then((ok) => { if (ok) setRemoving(false); })}>
               {t("preambles.remove", { defaultValue: "Remove" })}
             </Button>
           </Group>
@@ -657,4 +512,4 @@ export const PreambleLibraryWorkspace = ({
       </Modal>
     </Box>
   );
-};
+}

@@ -1,20 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
-import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
+  AUTO_PREAMBLE_ID,
   BUILTIN_PREAMBLES,
   composePreamble,
-  currentDefaultEngine,
+  hasDocumentClass,
   preambleResourceLabel,
+  readPreambleReference,
+  resolveLatexEngine,
 } from "../../data/preambles";
 import type { Resource } from "../../stores/databaseStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
-import type { ResourceType } from "../../types/typedMetadata";
 import { firstPreambleError, type PreambleIssue } from "./preambleValidation";
 
-export const AUTO_PREAMBLE_ID = "auto";
+export { AUTO_PREAMBLE_ID } from "../../data/preambles";
 
 export type PreambleEntryKind = "auto" | "builtin" | "user";
 
@@ -47,8 +49,8 @@ export const buildPreambleUsage = (resources: Resource[]) => {
   const users = new Map<string, Resource[]>();
   for (const resource of resources) {
     if (resource.kind === "preamble") continue;
-    const reference = resource.metadata?.preambleId ?? resource.metadata?.preamble;
-    if (typeof reference !== "string" || !reference) continue;
+    const reference = readPreambleReference(resource.metadata);
+    if (!reference) continue;
     counts.set(reference, (counts.get(reference) ?? 0) + 1);
     const list = users.get(reference);
     if (list) list.push(resource);
@@ -77,7 +79,19 @@ const errorMessage = (error: unknown): string =>
 export interface UsePreambleLibraryOptions {
   /** Path of the file open in the editor, used by "Assign to current file". */
   activeFilePath?: string | null;
+  targetResourceId?: string;
+  activeFileSource?: string;
+  activeFileEngine?: string;
 }
+
+type Operation = "save" | "sync" | "test" | "create" | "rename" | "remove" | "assign";
+
+type EditorSnapshot = {
+  key: string;
+  content: string;
+  savedContent: string;
+  error?: string;
+};
 
 export interface PreambleReference {
   id: string;
@@ -92,6 +106,7 @@ export interface PreambleLibrary {
   userEntries: PreambleEntry[];
   /** Ids referenced by files that no longer resolve to a known preamble. */
   missingReferences: PreambleReference[];
+  catalogStatus: "loading" | "ready" | "error";
   selectedId: string | null;
   selectedEntry: PreambleEntry | null;
   content: string;
@@ -99,12 +114,14 @@ export interface PreambleLibrary {
   dirty: boolean;
   readOnly: boolean;
   loadingContent: boolean;
+  contentError?: string;
   issue: PreambleIssue | null;
   autoContent: string;
   autoLoading: boolean;
   autoError: string | null;
   defaultPreambleId: string;
   defaultEngine: string;
+  operation: Operation | null;
   busy: boolean;
   error: string | null;
   notice: string | null;
@@ -112,34 +129,34 @@ export interface PreambleLibrary {
   testPdf: string | null;
   activeFilePath?: string | null;
   activeFileResource: Resource | null;
+  targetHasDocumentClass: boolean;
+  targetSourceStatus: "loading" | "ready" | "error";
   selectEntry: (id: string | null) => void;
   setContent: (value: string) => void;
+  discardDraft: () => void;
   clearFeedback: () => void;
-  clearTestPdf: () => void;
   refresh: () => Promise<void>;
-  save: () => Promise<boolean>;
+  retryAuto: () => void;
+  retryRead: () => void;
+  retrySync: () => Promise<void>;
+  save: (notifyOnSyncError?: boolean) => Promise<boolean>;
   setAsDefault: (id?: string) => void;
   testCompile: () => Promise<void>;
-  readEntryContent: (id: string) => Promise<string>;
   createPreamble: (
-    targetPath: string,
-    collection: string,
-    initialContent: string,
-  ) => Promise<string | null>;
-  duplicateEntry: (
     sourceId: string,
     targetPath: string,
     collection: string,
   ) => Promise<string | null>;
   renameSelected: (title: string) => Promise<boolean>;
   removeSelected: () => Promise<boolean>;
-  assignToFile: (preambleId: string, filePath?: string | null) => Promise<boolean>;
+  assignToFile: (preambleId: string | null, filePath?: string | null) => Promise<boolean>;
 }
 
 export const usePreambleLibrary = (
   options: UsePreambleLibraryOptions = {},
 ): PreambleLibrary => {
-  const { activeFilePath } = options;
+  const { activeFilePath, activeFileSource, activeFileEngine, targetResourceId } = options;
+  const { t } = useTranslation();
   const collections = useDatabaseStore((state) => state.collections);
   const storedResources = useDatabaseStore((state) => state.allLoadedResources);
   const currentResources = useDatabaseStore((state) => state.resources);
@@ -149,14 +166,7 @@ export const usePreambleLibrary = (
   const updateCompilationSetting = useSettingsStore(
     (state) => state.updateCompilationSetting,
   );
-  const saveTypedMetadata = useTypedMetadataStore(
-    (state) => state.saveTypedMetadata,
-  );
-  const loadTypedMetadata = useTypedMetadataStore(
-    (state) => state.loadTypedMetadata,
-  );
-
-  const defaultEngine = useMemo(() => currentDefaultEngine(), []);
+  const texSettings = useSettingsStore((state) => state.settings.texEngine);
   const collectionNames = useMemo(
     () => collections.map((collection) => collection.name),
     [collections],
@@ -166,18 +176,21 @@ export const usePreambleLibrary = (
   const [fetchedResources, setFetchedResources] = useState<Resource[] | null>(
     null,
   );
+  const [catalogStatus, setCatalogStatus] = useState<PreambleLibrary["catalogStatus"]>("loading");
+  const request = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [content, setContentState] = useState("");
-  const [savedContent, setSavedContent] = useState("");
-  const [loadingContent, setLoadingContent] = useState(false);
+  const [snapshot, setSnapshot] = useState<EditorSnapshot | null>(null);
+  const [readRevision, setReadRevision] = useState(0);
   const [autoContent, setAutoContent] = useState("");
   const [autoLoading, setAutoLoading] = useState(false);
   const [autoError, setAutoError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [autoRevision, setAutoRevision] = useState(0);
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const operationRef = useRef<Operation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [syncWarning, setSyncWarning] = useState<string | null>(null);
-  const [testPdf, setTestPdf] = useState<string | null>(null);
+  const [unsynced, setUnsynced] = useState<ReadonlySet<string>>(() => new Set());
+  const [testResult, setTestResult] = useState<{ key: string; content: string; engine: string; pdf: string } | null>(null);
 
   const fetchAllResources = useCallback(async (): Promise<Resource[] | null> => {
     const names = useDatabaseStore.getState().collections.map((c) => c.name);
@@ -185,6 +198,7 @@ export const usePreambleLibrary = (
     try {
       return await invoke<Resource[]>("get_resources_by_collections_cmd", {
         collections: names,
+        includePreambleAssignments: true,
       });
     } catch {
       return null;
@@ -192,13 +206,56 @@ export const usePreambleLibrary = (
   }, []);
 
   const refresh = useCallback(async () => {
+    const version = ++request.current;
     const rows = await fetchAllResources();
+    if (version !== request.current) return;
     if (rows) setFetchedResources(rows);
+    setCatalogStatus(rows ? "ready" : "error");
   }, [fetchAllResources]);
 
   useEffect(() => {
+    setCatalogStatus("loading");
     void refresh();
+    return () => { ++request.current; };
   }, [refresh, collectionKey]);
+
+  const resources = useMemo(
+    () => fetchedResources ?? mergeResources(storedResources, currentResources),
+    [storedResources, currentResources, fetchedResources],
+  );
+  const resourcesRef = useRef(resources);
+  resourcesRef.current = resources;
+  const activeFileResource = useMemo(
+    () => resources.find((resource) =>
+      (targetResourceId ? resource.id === targetResourceId : resource.path === activeFilePath) &&
+      (resource.kind === "file" || resource.kind === "document") &&
+      /\.tex$/i.test(resource.path),
+    ) ?? null,
+    [resources, activeFilePath, targetResourceId],
+  );
+  const targetPath = activeFileResource?.path;
+  const targetDraft = targetPath === activeFilePath ? activeFileSource : undefined;
+  const [targetSource, setTargetSource] = useState<{ path: string; embedded?: boolean } | null>(null);
+  const targetSourceStatus = targetPath && targetDraft === undefined
+    ? targetSource?.path !== targetPath ? "loading" : targetSource.embedded === undefined ? "error" : "ready"
+    : "ready";
+  const targetHasDocumentClass = targetDraft !== undefined
+    ? hasDocumentClass(targetDraft)
+    : targetSource?.path === targetPath && targetSource?.embedded === true;
+  useEffect(() => {
+    if (!activeFileResource?.id || !targetPath || targetDraft !== undefined) return;
+    let active = true;
+    invoke<boolean | null>("get_tex_file_preamble_state_cmd", { resourceId: activeFileResource.id }).then(
+      (embedded) => { if (active) setTargetSource({ path: targetPath, embedded: embedded ?? undefined }); },
+      () => { if (active) setTargetSource({ path: targetPath }); },
+    );
+    return () => { active = false; };
+  }, [activeFileResource?.id, targetPath, targetDraft]);
+
+  const { name: defaultEngine, command: engineCommand } = resolveLatexEngine(
+    texSettings, activeFileResource?.metadata?.buildCommand,
+    targetPath === activeFilePath ? activeFileEngine : undefined,
+  );
 
   // The Auto entry is generated on demand by the backend for the active engine.
   useEffect(() => {
@@ -218,20 +275,9 @@ export const usePreambleLibrary = (
     return () => {
       cancelled = true;
     };
-  }, [defaultEngine]);
+  }, [defaultEngine, autoRevision]);
 
-  const resources = useMemo(
-    () =>
-      mergeResources(
-        storedResources,
-        currentResources,
-        fetchedResources ?? [],
-      ),
-    [storedResources, currentResources, fetchedResources],
-  );
-
-  const resourcesRef = useRef(resources);
-  resourcesRef.current = resources;
+  const retryAuto = useCallback(() => setAutoRevision((revision) => revision + 1), []);
 
   const { counts, users } = useMemo(
     () => buildPreambleUsage(resources),
@@ -242,7 +288,7 @@ export const usePreambleLibrary = (
     const autoEntry: PreambleEntry = {
       id: AUTO_PREAMBLE_ID,
       kind: "auto",
-      label: "Auto (fragment)",
+      label: t("preambles.autoLabel", { defaultValue: "Auto (fragment)" }),
       usageCount: counts.get(AUTO_PREAMBLE_ID) ?? 0,
       usedBy: users.get(AUTO_PREAMBLE_ID) ?? [],
       isDefault: defaultPreambleId === AUTO_PREAMBLE_ID,
@@ -251,8 +297,8 @@ export const usePreambleLibrary = (
       (template) => ({
         id: template.id,
         kind: "builtin" as const,
-        label: template.label,
-        description: template.description,
+        label: t(`preambles.templates.${template.id.slice("builtin:".length)}.label`, { defaultValue: template.label }),
+        description: t(`preambles.templates.${template.id.slice("builtin:".length)}.description`, { defaultValue: template.description }),
         usageCount: counts.get(template.id) ?? 0,
         usedBy: users.get(template.id) ?? [],
         isDefault: defaultPreambleId === template.id,
@@ -272,7 +318,7 @@ export const usePreambleLibrary = (
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     return [autoEntry, ...builtinEntries, ...userEntries];
-  }, [resources, counts, users, defaultPreambleId]);
+  }, [resources, counts, users, defaultPreambleId, t]);
 
   const selectedEntry = useMemo(
     () => entries.find((entry) => entry.id === selectedId) ?? null,
@@ -291,221 +337,200 @@ export const usePreambleLibrary = (
   const selectedKind = selectedEntry?.kind;
   const selectedPath = selectedEntry?.path;
   const selectedEntryId = selectedEntry?.id;
+  const editorKey = selectedEntryId && selectedKind === "user"
+    ? `${selectedEntryId}\0${selectedPath}\0${readRevision}`
+    : null;
+  const loaded = editorKey !== null && snapshot?.key === editorKey ? snapshot : null;
+  const loadingContent = editorKey !== null && !loaded;
+  const content = selectedKind === "builtin"
+    ? BUILTIN_PREAMBLES.find((template) => template.id === selectedEntryId)?.content ?? ""
+    : loaded?.content ?? "";
+  const savedContent = loaded?.savedContent ?? content;
+  const dirty = Boolean(loaded && content !== savedContent);
+  const contentRef = useRef({ key: selectedEntryId, content, engine: defaultEngine });
+  contentRef.current = { key: selectedEntryId, content, engine: defaultEngine };
 
   useEffect(() => {
-    let cancelled = false;
-    setTestPdf(null);
-    if (!selectedEntryId) {
-      setContentState("");
-      setSavedContent("");
-      return;
-    }
-    if (selectedKind === "user" && selectedPath) {
-      setLoadingContent(true);
-      readTextFile(selectedPath)
-        .then((text) => {
-          if (cancelled) return;
-          setContentState(text);
-          setSavedContent(text);
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          setContentState("");
-          setSavedContent("");
-          setError(`Could not read ${selectedPath}: ${errorMessage(err)}`);
-        })
-        .finally(() => {
-          if (!cancelled) setLoadingContent(false);
-        });
-    } else if (selectedKind === "builtin") {
-      const template = BUILTIN_PREAMBLES.find(
-        (candidate) => candidate.id === selectedEntryId,
-      );
-      setContentState(template?.content ?? "");
-      setSavedContent(template?.content ?? "");
-    } else {
-      setContentState("");
-      setSavedContent("");
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedEntryId, selectedKind, selectedPath]);
-
-  const activeFileResource = useMemo(() => {
-    if (!activeFilePath) return null;
-    return (
-      resources.find(
-        (resource) =>
-          resource.path === activeFilePath &&
-          (resource.kind === "file" || resource.kind === "document"),
-      ) ?? null
+    if (!editorKey || !selectedEntryId) return;
+    let active = true;
+    invoke<string>("read_preamble_resource_cmd", { resourceId: selectedEntryId }).then(
+      (text) => {
+        if (active) setSnapshot({ key: editorKey, content: text, savedContent: text });
+      },
+      (err) => {
+        if (active) setSnapshot({ key: editorKey, content: "", savedContent: "", error: errorMessage(err) });
+      },
     );
-  }, [resources, activeFilePath]);
+    return () => { active = false; };
+  }, [editorKey, selectedEntryId]);
 
-  const selectEntry = useCallback((id: string | null) => {
-    setSelectedId(id);
+  const retryRead = useCallback(() => setReadRevision((revision) => revision + 1), []);
+
+  const begin = useCallback((action: Operation) => {
+    if (operationRef.current) return false;
+    operationRef.current = action;
+    setOperation(action);
     setError(null);
     setNotice(null);
-    setSyncWarning(null);
-    setTestPdf(null);
+    return true;
   }, []);
 
+  const end = useCallback(() => {
+    operationRef.current = null;
+    setOperation(null);
+  }, []);
+
+  const selectEntry = useCallback((id: string | null) => {
+    if (id === selectedId || operationRef.current) return;
+    setSelectedId(id);
+    setSnapshot(null);
+    setError(null);
+    setNotice(null);
+    setTestResult(null);
+  }, [selectedId]);
+
   const setContent = useCallback((value: string) => {
-    setContentState(value);
+    if (operationRef.current === "save") return;
+    setSnapshot((previous) => previous && previous.key === editorKey && !previous.error
+      ? { ...previous, content: value } : previous);
+    setTestResult(null);
+    setError(null);
+  }, [editorKey]);
+
+  const discardDraft = useCallback(() => {
+    setSnapshot((previous) => previous && { ...previous, content: previous.savedContent });
+    setError(null);
+    setTestResult(null);
   }, []);
 
   const clearFeedback = useCallback(() => {
     setError(null);
     setNotice(null);
-    setSyncWarning(null);
   }, []);
-
-  const clearTestPdf = useCallback(() => setTestPdf(null), []);
 
   const readEntryContent = useCallback(
     async (id: string): Promise<string> => {
+      if (!id) return "\\documentclass{article}\n";
       if (id === AUTO_PREAMBLE_ID) return readFragment(defaultEngine);
       const template = BUILTIN_PREAMBLES.find(
         (candidate) => candidate.id === id,
       );
       if (template) return composePreamble(template.content, defaultEngine);
       const entry = entries.find((candidate) => candidate.id === id);
-      if (entry?.kind === "user" && entry.path) return readTextFile(entry.path);
-      return "";
+      if (entry?.kind === "user") return invoke<string>("read_preamble_resource_cmd", { resourceId: id });
+      throw new Error(t("preambles.sourceUnavailable", { defaultValue: "The source preamble is no longer available." }));
     },
-    [defaultEngine, entries],
+    [defaultEngine, entries, t],
   );
 
-  const save = useCallback(async (): Promise<boolean> => {
-    const entry = entries.find((candidate) => candidate.id === selectedId);
-    if (!entry || entry.kind !== "user" || !entry.path) return false;
+  const syncEntry = useCallback(async (id: string) => {
+    const synced = await syncPreambleContent(id);
+    setUnsynced((previous) => {
+      const next = new Set(previous);
+      if (synced) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    return synced;
+  }, []);
+
+  const retrySync = useCallback(async () => {
+    if (!selectedId || !begin("sync")) return;
+    try {
+      if (await syncEntry(selectedId)) {
+        setNotice(t("preambles.synced", { defaultValue: "Library copy refreshed." }));
+      }
+    } finally {
+      end();
+    }
+  }, [begin, end, selectedId, syncEntry, t]);
+
+  const save = useCallback(async (notifyOnSyncError = false): Promise<boolean> => {
+    if (!selectedEntryId || !selectedPath || !loaded || loaded.error || !dirty) return false;
     const blockingIssue = firstPreambleError(content);
     if (blockingIssue) {
-      setError(blockingIssue.message);
+      setError(t(`preambles.validation.${blockingIssue.code}`, { defaultValue: blockingIssue.message }));
       return false;
     }
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    setSyncWarning(null);
+    if (!begin("save")) return false;
     try {
-      await writeTextFile(entry.path, content);
-      setSavedContent(content);
-      const synced = await syncPreambleContent(entry.id);
-      if (!synced) {
-        setSyncWarning(
-          "Saved to the file, but the library copy could not be refreshed.",
-        );
-      } else {
-        setNotice("Preamble saved.");
+      await invoke("write_preamble_resource_cmd", { resourceId: selectedEntryId, content, expectedContent: loaded.savedContent });
+      setSnapshot({ ...loaded, savedContent: content });
+      if (await syncEntry(selectedEntryId)) {
+        setNotice(t("preambles.saved", { defaultValue: "Preamble saved." }));
+      } else if (notifyOnSyncError) {
+        notifications.show({
+          color: "yellow",
+          message: t("preambles.syncWarning", { defaultValue: "Saved to disk. The library copy could not be refreshed." }),
+        });
       }
-      await refresh();
       return true;
     } catch (err) {
       setError(errorMessage(err));
       return false;
     } finally {
-      setBusy(false);
+      end();
     }
-  }, [entries, selectedId, content, refresh]);
+  }, [begin, end, selectedEntryId, selectedPath, loaded, dirty, content, syncEntry, t]);
 
   const setAsDefault = useCallback(
     (id?: string) => {
       const target = id ?? selectedId;
-      if (!target) return;
+      if (!target || operationRef.current) return;
       updateCompilationSetting("defaultFilePreamble", target);
-      setNotice("Default preamble updated.");
+      setNotice(t("preambles.defaultUpdated", { defaultValue: "Default preamble updated." }));
     },
-    [selectedId, updateCompilationSetting],
+    [selectedId, updateCompilationSetting, t],
   );
 
   const testCompile = useCallback(async () => {
-    if (!content.trim()) return;
-    setBusy(true);
-    setError(null);
-    setSyncWarning(null);
+    if (!selectedEntryId || selectedKind === "auto" || firstPreambleError(content) || !begin("test")) return;
+    setTestResult(null);
+    const isCurrent = () => contentRef.current.key === selectedEntryId &&
+      contentRef.current.content === content && contentRef.current.engine === defaultEngine;
     try {
       const pdf = await invoke<string>("test_compile_preamble_cmd", {
-        content,
-        engine: defaultEngine,
+        content: selectedKind === "builtin" ? composePreamble(content, defaultEngine) : content,
+        engine: engineCommand,
       });
-      setTestPdf(pdf);
-      setNotice(`Preamble compiled with ${defaultEngine}.`);
+      if (isCurrent()) setTestResult({ key: selectedEntryId, engine: defaultEngine, content, pdf });
     } catch (err) {
-      setError(errorMessage(err));
+      if (isCurrent()) setError(errorMessage(err));
     } finally {
-      setBusy(false);
+      end();
     }
-  }, [content, defaultEngine]);
-
-  const findCreatedResource = useCallback(
-    async (targetPath: string): Promise<Resource | null> => {
-      const rows = await fetchAllResources();
-      if (rows) setFetchedResources(rows);
-      const pool = mergeResources(
-        useDatabaseStore.getState().allLoadedResources,
-        rows ?? [],
-      );
-      return pool.find((resource) => resource.path === targetPath) ?? null;
-    },
-    [fetchAllResources],
-  );
+  }, [begin, end, selectedEntryId, selectedKind, content, defaultEngine, engineCommand]);
 
   const createPreamble = useCallback(
     async (
+      sourceId: string,
       targetPath: string,
-      collection: string,
-      initialContent: string,
+      collectionName: string,
     ): Promise<string | null> => {
-      setBusy(true);
-      setError(null);
-      setNotice(null);
-      setSyncWarning(null);
+      if (!begin("create")) return null;
       try {
-        await useDatabaseStore
-          .getState()
-          .createResource(targetPath, collection, initialContent);
-        const created = await findCreatedResource(targetPath);
-        if (!created) {
-          throw new Error(
-            useDatabaseStore.getState().error ||
-              "The preamble file was not added to the library.",
-          );
-        }
-        await useDatabaseStore
-          .getState()
-          .updateResourceKind(created.id, "preamble");
-        const synced = await syncPreambleContent(created.id);
-        if (!synced) {
-          setSyncWarning(
-            "Created the file, but the library copy could not be refreshed.",
-          );
-        }
+        const content = await readEntryContent(sourceId);
+        const created = await invoke<Resource>("create_preamble_resource_cmd", {
+          path: targetPath, collectionName, content,
+        });
+        setFetchedResources((rows) => mergeResources(rows ?? resourcesRef.current, [created]));
+        await syncEntry(created.id);
+        window.dispatchEvent(new Event("datatex:preamble-catalog-changed"));
+        void useDatabaseStore.getState().fetchResourcesForLoadedCollections();
         await refresh();
+        setSnapshot(null);
+        setTestResult(null);
         setSelectedId(created.id);
-        setNotice("Preamble created.");
+        setNotice(t("preambles.created", { defaultValue: "Preamble created." }));
         return created.id;
       } catch (err) {
         setError(errorMessage(err));
         return null;
       } finally {
-        setBusy(false);
+        end();
       }
     },
-    [findCreatedResource, refresh],
-  );
-
-  const duplicateEntry = useCallback(
-    async (
-      sourceId: string,
-      targetPath: string,
-      collection: string,
-    ): Promise<string | null> => {
-      const initial = await readEntryContent(sourceId);
-      return createPreamble(targetPath, collection, initial);
-    },
-    [readEntryContent, createPreamble],
+    [begin, end, readEntryContent, refresh, syncEntry, t],
   );
 
   const renameSelected = useCallback(
@@ -513,120 +538,100 @@ export const usePreambleLibrary = (
       const entry = entries.find((candidate) => candidate.id === selectedId);
       if (!entry || entry.kind !== "user") return false;
       const clean = title.trim();
-      if (!clean || clean === entry.label) return false;
-      setBusy(true);
-      setError(null);
-      setNotice(null);
+      if (!clean) return false;
+      if (clean === entry.label) return true;
+      if (!begin("rename")) return false;
       try {
         await useDatabaseStore.getState().renameResource(entry.id, clean);
+        window.dispatchEvent(new Event("datatex:preamble-catalog-changed"));
         await refresh();
-        setNotice("Preamble renamed.");
+        setNotice(t("preambles.renamed", { defaultValue: "Preamble renamed." }));
         return true;
       } catch (err) {
         setError(errorMessage(err));
         return false;
       } finally {
-        setBusy(false);
+        end();
       }
     },
-    [entries, selectedId, refresh],
+    [entries, selectedId, refresh, begin, end, t],
   );
 
   const removeSelected = useCallback(async (): Promise<boolean> => {
     const entry = entries.find((candidate) => candidate.id === selectedId);
-    if (!entry || entry.kind !== "user") return false;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
+    if (!entry || entry.kind !== "user" || !begin("remove")) return false;
     try {
-      await useDatabaseStore.getState().deleteResource(entry.id);
-      const state = useDatabaseStore.getState();
-      const stillThere =
-        state.allLoadedResources.some((resource) => resource.id === entry.id) ||
-        state.resources.some((resource) => resource.id === entry.id);
-      if (stillThere) {
-        setError(
-          state.error ||
-            "The preamble could not be removed from the library.",
-        );
+      if (!await invoke<boolean>("remove_preamble_resource_cmd", { id: entry.id })) {
+        setError(t("preambles.removeBlocked", {
+          defaultValue: "This preamble is in use or is no longer in the library. Refresh and check its assignments.",
+        }));
         return false;
       }
+      useDatabaseStore.getState().removeResourceLocal(entry.id);
+      window.dispatchEvent(new Event("datatex:preamble-catalog-changed"));
+      setFetchedResources((rows) => rows?.filter((resource) => resource.id !== entry.id) ?? null);
       if (defaultPreambleId === entry.id) {
         updateCompilationSetting("defaultFilePreamble", AUTO_PREAMBLE_ID);
       }
       setSelectedId(null);
-      setContentState("");
-      setSavedContent("");
+      setSnapshot(null);
+      setTestResult(null);
       await refresh();
-      setNotice(
-        "Preamble removed from the library. The .tex file was left on disk.",
-      );
+      setNotice(t("preambles.removed", {
+        defaultValue: "Preamble removed from the library. The .tex file was left on disk.",
+      }));
       return true;
     } catch (err) {
       setError(errorMessage(err));
       return false;
     } finally {
-      setBusy(false);
+      end();
     }
-  }, [entries, selectedId, defaultPreambleId, updateCompilationSetting, refresh]);
+  }, [entries, selectedId, defaultPreambleId, updateCompilationSetting, refresh, begin, end, t]);
 
   const assignToFile = useCallback(
     async (
-      preambleId: string,
+      preambleId: string | null,
       filePath?: string | null,
     ): Promise<boolean> => {
-      const targetPath = filePath ?? activeFilePath ?? null;
-      if (!targetPath) {
-        setError("Open a document before assigning a preamble.");
-        return false;
-      }
-      const file = resourcesRef.current.find(
+      const file = filePath == null ? activeFileResource : resourcesRef.current.find(
         (resource) =>
-          resource.path === targetPath &&
+          resource.path === filePath &&
           (resource.kind === "file" || resource.kind === "document"),
-      );
+      ) ?? null;
       if (!file) {
-        setError(
-          "The open file is not a document in the library. Save it first.",
-        );
+        setError(t("preambles.targetUnavailable", { defaultValue: "Choose a LaTeX file in the library first." }));
         return false;
       }
-      setBusy(true);
-      setError(null);
-      setNotice(null);
+      if (!begin("assign")) return false;
       try {
-        const stored = await loadTypedMetadata(
-          file.id,
-          file.kind as ResourceType,
-        );
-        const snapshot =
-          stored ??
-          (file.metadata && typeof file.metadata === "object"
-            ? file.metadata
-            : {});
-        await saveTypedMetadata(file.id, file.kind as ResourceType, {
-          ...snapshot,
-          preambleId,
+        const saved = await invoke<NonNullable<Resource["metadata"]>>("assign_file_preamble_cmd", {
+          resourceId: file.id, preambleId,
         });
+        useDatabaseStore.getState().setResourceMetadataLocal(file.id, saved);
+        window.dispatchEvent(new CustomEvent("datatex:preamble-assigned", {
+          detail: { resourceId: file.id, preambleId },
+        }));
+        setFetchedResources((rows) => rows?.map((row) => row.id === file.id ? { ...row, metadata: saved } : row) ?? null);
         await refresh();
-        const label =
-          entries.find((candidate) => candidate.id === preambleId)?.label ??
-          preambleId;
-        setNotice(`Assigned “${label}” to the open file.`);
+        setNotice(t("preambles.assignmentUpdated", {
+          defaultValue: "Preamble selection updated for {{file}}.",
+          file: file.title || file.path.split(/[\\/]/).pop() || file.path,
+        }));
         return true;
       } catch (err) {
         setError(errorMessage(err));
         return false;
       } finally {
-        setBusy(false);
+        end();
       }
     },
     [
-      activeFilePath,
-      loadTypedMetadata,
-      saveTypedMetadata,
+      activeFileResource,
       refresh,
-      entries,
+      begin,
+      end,
+      t,
     ],
   );
 
@@ -636,37 +641,46 @@ export const usePreambleLibrary = (
     builtinEntries: entries.filter((entry) => entry.kind === "builtin"),
     userEntries: entries.filter((entry) => entry.kind === "user"),
     missingReferences,
+    catalogStatus,
     selectedId,
     selectedEntry,
     content,
     savedContent,
-    dirty: selectedKind === "user" && content !== savedContent,
-    readOnly: selectedKind !== "user",
+    dirty,
+    readOnly: selectedKind !== "user" || operation === "save",
     loadingContent,
-    issue: selectedKind === "user" ? firstPreambleError(content) : null,
+    contentError: loaded?.error,
+    issue: loaded && !loaded.error ? firstPreambleError(content) : null,
     autoContent,
     autoLoading,
     autoError,
     defaultPreambleId,
     defaultEngine,
-    busy,
+    operation,
+    busy: operation !== null,
     error,
     notice,
-    syncWarning,
-    testPdf,
+    syncWarning: selectedEntryId && unsynced.has(selectedEntryId)
+      ? t("preambles.syncWarning", { defaultValue: "Saved to disk. The library copy could not be refreshed." })
+      : null,
+    testPdf: testResult && testResult.key === selectedEntryId && testResult.content === content &&
+      testResult.engine === defaultEngine ? testResult.pdf : null,
     activeFilePath,
     activeFileResource,
+    targetHasDocumentClass,
+    targetSourceStatus,
     selectEntry,
     setContent,
+    discardDraft,
     clearFeedback,
-    clearTestPdf,
     refresh,
+    retryAuto,
+    retryRead,
+    retrySync,
     save,
     setAsDefault,
     testCompile,
-    readEntryContent,
     createPreamble,
-    duplicateEntry,
     renameSelected,
     removeSelected,
     assignToFile,

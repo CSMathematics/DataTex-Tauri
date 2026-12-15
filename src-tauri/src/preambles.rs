@@ -52,6 +52,22 @@ pub fn get(id: &str) -> Option<&'static str> {
         .map(|preamble| preamble.content)
 }
 
+pub fn external_selection(
+    assigned: Option<String>,
+    default: Option<String>,
+    kind: &str,
+    embedded: bool,
+) -> Option<String> {
+    if embedded {
+        return None;
+    }
+    let selected = if kind == "file" { assigned.or(default) } else { assigned };
+    // Explicit Auto suppresses the Settings default but is not a resource ID.
+    selected
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty() && id != "auto")
+}
+
 pub fn is_native_engine(engine: &str) -> bool {
     let engine = engine.to_ascii_lowercase();
     engine.contains("xelatex") || engine.contains("lualatex")
@@ -82,16 +98,52 @@ pub fn with_engine(content: &str, engine: &str) -> String {
     }
 }
 
+fn uncommented_line(line: &str) -> &str {
+    let mut escaped = false;
+    for (index, character) in line.char_indices() {
+        if character == '%' && !escaped {
+            return &line[..index];
+        }
+        escaped = character == '\\' && !escaped;
+    }
+    line
+}
+
+fn document_class_count(content: &str) -> usize {
+    content
+        .lines()
+        .flat_map(|line| uncommented_line(line).split("\\documentclass").skip(1))
+        .filter(|rest| !rest.starts_with(|character: char| character.is_ascii_alphabetic()))
+        .count()
+}
+
+pub fn has_document_class(content: &str) -> bool {
+    document_class_count(content) > 0
+}
+
+fn has_document_boundary(content: &str, command: &str) -> bool {
+    content.lines().any(|line| {
+        uncommented_line(line)
+            .split(command)
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with("{document}"))
+    })
+}
+
+pub fn has_document_start(content: &str) -> bool {
+    has_document_boundary(content, "\\begin")
+}
+
 /// Validates LaTeX that is meant to be used as a preamble. The Preambles
 /// Manager calls this before a test compile and before saving.
 pub fn validate_preamble(content: &str) -> Result<(), String> {
     if content.trim().is_empty() {
         return Err("The preamble is empty.".to_string());
     }
-    if content.contains("\\begin{document}") || content.contains("\\end{document}") {
+    if has_document_start(content) || has_document_boundary(content, "\\end") {
         return Err("A preamble must stop before \\begin{document}.".to_string());
     }
-    if !content.contains("\\documentclass") {
+    if document_class_count(content) != 1 {
         return Err("Add one \\documentclass line before testing the preamble.".to_string());
     }
     Ok(())
@@ -140,6 +192,17 @@ pub fn auto_fragment_preamble(engine: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_preamble_selection_respects_auto_default_and_embedded_source() {
+        let default = || Some("builtin:article".to_owned());
+        assert_eq!(external_selection(None, default(), "file", false), default());
+        assert_eq!(external_selection(Some("auto".into()), default(), "file", false), None);
+        assert_eq!(external_selection(None, default(), "document", false), None);
+        assert_eq!(external_selection(Some("gone".into()), default(), "file", true), None);
+        assert!(has_document_class("% \\documentclass{book}\n\\documentclass{article}"));
+        assert!(!has_document_class("% \\documentclass{book}\nHello"));
+    }
 
     #[test]
     fn engine_block_is_inserted_after_documentclass() {

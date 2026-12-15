@@ -11,8 +11,7 @@ import {
 } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { CompilationSettings as ICompilationSettings } from "../../hooks/useSettings";
-import { useDatabaseStore } from "../../stores/databaseStore";
-import { builtinPreambleOptions } from "../../data/preambles";
+import { usePreambleOptions } from "../preambles/usePreambleOptions";
 import { SettingGroup } from "./SettingGroup";
 
 interface CompilationSettingsProps {
@@ -31,23 +30,9 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  const allLoadedResources = useDatabaseStore(
-    (state) => state.allLoadedResources,
-  );
-  const currentResources = useDatabaseStore((state) => state.resources);
-  const customPreambles = Array.from(
-    new Map(
-      [...allLoadedResources, ...currentResources].map((resource) => [
-        resource.id,
-        resource,
-      ]),
-    ).values(),
-  )
-    .filter((resource) => resource.kind === "preamble")
-    .map((resource) => ({
-      value: resource.id,
-      label: resource.title || resource.path.split(/[\\/]/).pop() || resource.id,
-    }));
+  const { options, status } = usePreambleOptions();
+  const currentPreamble = settings.defaultFilePreamble || "auto";
+  const knownPreamble = options.some(({ value }) => value === currentPreamble);
 
   return (
     <Stack gap="md" maw={600}>
@@ -142,15 +127,9 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
         <Select
           label={t("settings.compilation.preamble.label")}
           description={t("settings.compilation.preamble.description")}
-          data={[
-            {
-              value: "auto",
-              label: t("settings.compilation.preamble.auto"),
-            },
-            ...builtinPreambleOptions(),
-            ...customPreambles,
-          ]}
-          value={settings.defaultFilePreamble || "auto"}
+          data={knownPreamble ? options : [{ value: currentPreamble, label: currentPreamble }, ...options]}
+          error={!knownPreamble && status === "ready" ? t("preambles.missingSelection", { defaultValue: "Preamble unavailable" }) : undefined}
+          value={currentPreamble}
           onChange={(val) => onUpdate("defaultFilePreamble", val || "auto")}
           searchable
         />
@@ -160,6 +139,7 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
             size="xs"
             w="fit-content"
             onClick={onManagePreambles}
+            data-preamble-entry="settings"
           >
             {t("settings.compilation.preamble.manage", {
               defaultValue: "Manage preambles…",

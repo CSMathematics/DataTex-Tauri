@@ -96,6 +96,7 @@ interface DatabaseState {
   fetchResourcesForLoadedCollections: () => Promise<void>;
   deleteCollection: (name: string) => Promise<void>;
   deleteResource: (id: string) => Promise<void>;
+  removeResourceLocal: (id: string) => void;
   createResource: (
     path: string,
     collection: string,
@@ -485,20 +486,22 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       await invoke("delete_resource_cmd", { id });
-
-      // Remove from local state to avoid full re-fetch
-      const { resources, allLoadedResources, activeResourceId } = get();
-
-      set({
-        resources: resources.filter((r) => r.id !== id),
-        allLoadedResources: allLoadedResources.filter((r) => r.id !== id),
-        // Deselect if the deleted resource was selected
-        activeResourceId: activeResourceId === id ? null : activeResourceId,
-        isLoading: false,
-      });
+      get().removeResourceLocal(id);
+      set({ isLoading: false });
     } catch (err: any) {
       set({ error: err.toString(), isLoading: false });
     }
+  },
+
+  removeResourceLocal: (id) => {
+    invalidateResourcesCache();
+    ++loadedResourcesRequest;
+    set(({ resources, allLoadedResources, activeResourceId }) => ({
+      resources: resources.filter((row) => row.id !== id),
+      allLoadedResources: allLoadedResources.filter((row) => row.id !== id),
+      activeResourceId: activeResourceId === id ? null : activeResourceId,
+      isLoading: false,
+    }));
   },
 
   createResource: async (

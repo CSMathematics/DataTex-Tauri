@@ -5,7 +5,7 @@ use image::ExtendedColorType;
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::fs::File;
 use std::io::BufWriter;
@@ -26,6 +26,8 @@ const PDF_HEADER_SCAN_BYTES: usize = 1_024;
 const PDF_EOF_SCAN_BYTES: usize = 16 * 1_024;
 const MAX_OUTLINE_ITEMS: usize = 5_000;
 const MAX_OUTLINE_DEPTH: usize = 64;
+const PDF_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+const PDF_CACHE_KEEP_BYTES: u64 = 64 * 1024 * 1024;
 const PDFIUM_RESOURCE_BUNDLE_DIR: &str = "pdfium";
 
 static PDFIUM_RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -49,6 +51,9 @@ struct CachedPdfDocument {
     cache_dir: PathBuf,
     page_sizes: Vec<PdfiumPageSize>,
     document: PdfDocument<'static>,
+    /// Number of viewers that opened this document. Two panels can show the
+    /// same PDF at once; closing one must not invalidate the other.
+    refs: usize,
 }
 
 struct StablePdfSnapshot {
@@ -118,6 +123,18 @@ pub struct PdfiumPageTextResponse {
     pub doc_id: String,
     pub page_number: usize,
     pub text: String,
+    /// Character boxes in PDF points, origin at the top-left of the page.
+    pub chars: Vec<PdfiumPageTextChar>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfiumPageTextChar {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -179,15 +196,17 @@ impl PdfRenderer {
             )),
         );
 
-        if let Some(document) = self.documents.get(&doc_id) {
+        if let Some(document) = self.documents.get_mut(&doc_id) {
+            document.refs += 1;
             diagnostics::debug_log(
                 "PDFIUM",
                 "open:memory-cache-hit",
                 Some(&format!(
-                    "path={} doc_id={} pages={}",
+                    "path={} doc_id={} pages={} refs={}",
                     canonical_path,
                     doc_id,
-                    document.page_sizes.len()
+                    document.page_sizes.len(),
+                    document.refs
                 )),
             );
             return Ok(PdfiumOpenDocumentResponse {
@@ -202,8 +221,9 @@ impl PdfRenderer {
             });
         }
 
+        // Drop stale versions of this path only when no viewer still uses them.
         self.documents
-            .retain(|_, document| document.path != canonical_path);
+            .retain(|_, document| document.path != canonical_path || document.refs > 0);
 
         let pdfium = pdfium_instance()?;
         diagnostics::debug_log(
@@ -280,8 +300,12 @@ impl PdfRenderer {
                 cache_dir,
                 page_sizes,
                 document,
+                refs: 1,
             },
         );
+
+        let active_doc_ids: HashSet<String> = self.documents.keys().cloned().collect();
+        prune_pdf_cache(&active_doc_ids);
 
         diagnostics::debug_log(
             "PDFIUM",
@@ -516,15 +540,41 @@ impl PdfRenderer {
             .pages()
             .get(page_index)
             .map_err(|error| format!("Pdfium failed to load page text: {}", error))?;
-        let text = page
+        let page_height = page.height().value;
+        let text_page = page
             .text()
-            .map_err(|error| format!("Pdfium failed to extract page text: {}", error))?
-            .all();
+            .map_err(|error| format!("Pdfium failed to extract page text: {}", error))?;
+        let text = text_page.all();
+        let mut chars = Vec::new();
+        for character in text_page.chars().iter() {
+            let Some(value) = character.unicode_char() else {
+                continue;
+            };
+            if value.is_control() {
+                continue;
+            }
+            let Ok(bounds) = character.loose_bounds() else {
+                continue;
+            };
+            let width = bounds.width().value;
+            let height = bounds.height().value;
+            if width <= 0.0 || height <= 0.0 {
+                continue;
+            }
+            chars.push(PdfiumPageTextChar {
+                text: value.to_string(),
+                x: bounds.left().value,
+                y: page_height - bounds.top().value,
+                width,
+                height,
+            });
+        }
 
         Ok(PdfiumPageTextResponse {
             doc_id,
             page_number,
             text,
+            chars,
         })
     }
 
@@ -566,12 +616,33 @@ impl PdfRenderer {
     }
 
     fn close_document(&mut self, doc_id: &str) {
+        let Some(document) = self.documents.get_mut(doc_id) else {
+            diagnostics::debug_log(
+                "PDFIUM",
+                "document:close-missing",
+                Some(&format!("doc_id={}", doc_id)),
+            );
+            return;
+        };
+        if document.refs > 1 {
+            document.refs -= 1;
+            diagnostics::debug_log(
+                "PDFIUM",
+                "document:close-release",
+                Some(&format!("doc_id={} refs={}", doc_id, document.refs)),
+            );
+            return;
+        }
+        let path = document.path.clone();
         diagnostics::debug_log(
             "PDFIUM",
             "document:close",
             Some(&format!("doc_id={}", doc_id)),
         );
         self.documents.remove(doc_id);
+        // Remove stale versions of this path that no viewer holds anymore.
+        self.documents
+            .retain(|_, document| document.path != path || document.refs > 0);
     }
 
     fn clear_documents(&mut self) {
@@ -917,6 +988,79 @@ fn pdf_cache_root() -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not determine DataTeX cache directory".to_string())
 }
 
+fn prune_pdf_cache(active_doc_ids: &HashSet<String>) {
+    let Ok(root) = pdf_cache_root() else {
+        return;
+    };
+    prune_cache_root(
+        &root,
+        active_doc_ids,
+        PDF_CACHE_MAX_BYTES,
+        PDF_CACHE_KEEP_BYTES,
+    );
+}
+
+/// Removes least recently used document cache folders that no viewer holds
+/// open when the inactive cache grows over the limit.
+fn prune_cache_root(
+    root: &Path,
+    active_doc_ids: &HashSet<String>,
+    max_bytes: u64,
+    keep_bytes: u64,
+) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let mut inactive: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if active_doc_ids.contains(name) {
+            continue;
+        }
+        let size = directory_size(&path);
+        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        inactive.push((path, modified, size));
+    }
+
+    let mut total: u64 = inactive.iter().map(|(_, _, size)| *size).sum();
+    if total <= max_bytes {
+        return;
+    }
+
+    inactive.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    for (path, _, size) in inactive {
+        if total <= keep_bytes {
+            break;
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.metadata() {
+            Ok(metadata) if metadata.is_dir() => directory_size(&entry.path()),
+            Ok(metadata) => metadata.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
 fn read_stable_pdf_snapshot(path: &str) -> Result<StablePdfSnapshot, String> {
     let mut last_error = String::new();
 
@@ -1135,6 +1279,39 @@ mod tests {
 
         assert_eq!(snapshot.bytes, bytes);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn prune_cache_keeps_active_documents_and_bounds_inactive_bytes() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "datatex-pdf-cache-{}-{}",
+            std::process::id(),
+            unique
+        ));
+        let active = root.join("active-doc");
+        let stale_a = root.join("stale-a");
+        let stale_b = root.join("stale-b");
+        for dir in [&active, &stale_a, &stale_b] {
+            fs::create_dir_all(dir).expect("cache dir should be created");
+            fs::write(dir.join("page.jpg"), vec![7_u8; 200])
+                .expect("cache page should be written");
+        }
+        let active_ids: HashSet<String> = ["active-doc".to_string()].into_iter().collect();
+
+        prune_cache_root(&root, &active_ids, 250, 100);
+
+        assert!(active.exists(), "active document cache must be kept");
+        let remaining_inactive: u64 = [&stale_a, &stale_b]
+            .iter()
+            .filter(|dir| dir.exists())
+            .map(|dir| directory_size(dir))
+            .sum();
+        assert!(remaining_inactive <= 100);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

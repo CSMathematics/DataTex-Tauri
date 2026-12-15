@@ -1,66 +1,16 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { debugLog } from "../utils/debugLogger";
 
 const PDF_SOURCE_EXTENSION = /\.(?:tex|sty|cls|bib|dtx|ins)$/i;
-const PDF_MIN_STABLE_AGE_MS = 120;
-const PDF_HEADER_SCAN_BYTES = 1_024;
-const PDF_EOF_SCAN_BYTES = 16 * 1_024;
-const PDF_HEADER = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
-const PDF_EOF = new Uint8Array([0x25, 0x25, 0x45, 0x4f, 0x46]);
 
 const toPdfPath = (path: string) =>
   PDF_SOURCE_EXTENSION.test(path)
     ? path.replace(PDF_SOURCE_EXTENSION, ".pdf")
     : null;
 
-const containsBytes = (
-  data: Uint8Array,
-  pattern: Uint8Array,
-  start: number,
-  end: number,
-) => {
-  const lastStart = Math.min(end, data.byteLength) - pattern.byteLength;
-  for (let offset = Math.max(0, start); offset <= lastStart; offset += 1) {
-    let matches = true;
-    for (let index = 0; index < pattern.byteLength; index += 1) {
-      if (data[offset + index] !== pattern[index]) {
-        matches = false;
-        break;
-      }
-    }
-    if (matches) return true;
-  }
-  return false;
-};
-
-const validatePdfSnapshot = (data: Uint8Array) => {
-  if (data.byteLength === 0) {
-    throw new Error("The generated PDF is empty.");
-  }
-  if (
-    !containsBytes(
-      data,
-      PDF_HEADER,
-      0,
-      Math.min(data.byteLength, PDF_HEADER_SCAN_BYTES),
-    )
-  ) {
-    throw new Error("The generated PDF header is incomplete.");
-  }
-  if (
-    !containsBytes(
-      data,
-      PDF_EOF,
-      Math.max(0, data.byteLength - PDF_EOF_SCAN_BYTES),
-      data.byteLength,
-    )
-  ) {
-    throw new Error("The generated PDF is not complete yet.");
-  }
-};
-
-const fileTime = (value: Date | null) =>
-  value ? new Date(value).getTime() : null;
+/** Local marker URL: the viewer renders through pdfium with the file path. */
+export const localPdfUrl = (path: string) => `datatex-local-pdf:${path}`;
 
 interface UsePdfStateOptions {
   activeTab: any;
@@ -140,7 +90,7 @@ export function usePdfState({
   // This keeps the current document visible while a freshly compiled PDF is
   // being read, without leaking the previous Blob URL.
   useEffect(() => {
-    if (!loadedPdf) return;
+    if (!loadedPdf || !loadedPdf.url.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(loadedPdf.url);
   }, [loadedPdf]);
 
@@ -168,10 +118,12 @@ export function usePdfState({
       );
 
       try {
-        // Use Tauri to read the file as binary
-        const { readFile, stat } = await import("@tauri-apps/plugin-fs");
+        // Only check that the file exists and is non-empty. The viewer opens
+        // the path directly in pdfium, so reading the whole PDF into a Blob
+        // here would duplicate the native read.
+        const { stat } = await import("@tauri-apps/plugin-fs");
         const retryDelays = [0, 40, 80, 160, 240];
-        let pdfData: Uint8Array | null = null;
+        let ready = false;
         let readError: unknown;
 
         for (const delay of retryDelays) {
@@ -181,52 +133,36 @@ export function usePdfState({
           if (cancelled) return;
 
           try {
-            const before = await stat(pdfPath);
-            if (!before.isFile) {
+            const info = await stat(pdfPath);
+            if (!info.isFile) {
               throw new Error("The generated PDF path is not a file.");
             }
-
-            const modifiedAt = fileTime(before.mtime);
-            if (
-              modifiedAt !== null &&
-              Date.now() - modifiedAt < PDF_MIN_STABLE_AGE_MS
-            ) {
-              throw new Error("The generated PDF is still being written.");
+            if (info.size <= 0) {
+              throw new Error("The generated PDF is empty.");
             }
-
-            const candidate = await readFile(pdfPath);
-            const after = await stat(pdfPath);
-            if (
-              before.size !== after.size ||
-              fileTime(before.mtime) !== fileTime(after.mtime) ||
-              after.size !== candidate.byteLength
-            ) {
-              throw new Error("The generated PDF changed while being read.");
-            }
-
-            validatePdfSnapshot(candidate);
-            pdfData = candidate;
+            ready = true;
             break;
           } catch (error) {
             readError = error;
           }
         }
 
-        if (!pdfData) throw readError;
-        const blob = new Blob([pdfData], { type: "application/pdf" });
-        const nextBlobUrl = URL.createObjectURL(blob);
+        if (!ready) throw readError;
+        if (cancelled) return;
 
-        if (cancelled) {
-          URL.revokeObjectURL(nextBlobUrl);
-          return;
-        }
-
-        setLoadedPdf({ path: pdfPath, url: nextBlobUrl });
+        setLoadedPdf({ path: pdfPath, url: localPdfUrl(pdfPath) });
       } catch (e) {
         // Missing PDFs are expected before the first compilation. Reading
         // directly avoids a separate `exists` IPC round-trip on every load.
         // A transient post-compile read failure must not destroy a still valid
         // canvas. New paths have no stale document to preserve.
+        if (!cancelled) {
+          debugLog("warn", "PDF_STATE", "pdf-load-failed", {
+            path: pdfPath,
+            refresh: isSamePathRefresh,
+            error: e,
+          });
+        }
         if (!cancelled && !isSamePathRefresh) setLoadedPdf(null);
       } finally {
         if (!cancelled) {
@@ -351,16 +287,21 @@ export function usePdfState({
           cwd,
         });
 
-        // Output format:
+        // Output format (synctex prints `Input:`, some builds `File:`):
         // Line:10
-        // File:/path/to/file.tex
+        // Input:/path/to/file.tex
         const lineMatch = result.match(/Line:(\d+)/);
-        const fileMatch = result.match(/File:(.+)/);
+        const fileMatch = result.match(/^\s*(?:Input|File):(.+)$/m);
 
         if (lineMatch && fileMatch) {
+          // synctex emits paths with `/./` segments (e.g. `dir/./main.tex`).
+          // Collapse them so the path matches the open tab id.
+          const file = fileMatch[1]
+            .trim()
+            .replace(/(^|\/)\.\//g, "$1");
           return {
             line: parseInt(lineMatch[1], 10),
-            file: fileMatch[1].trim(),
+            file,
           };
         }
         return null;

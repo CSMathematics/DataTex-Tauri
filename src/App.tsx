@@ -110,6 +110,7 @@ import { useTypedMetadataStore } from "./stores/typedMetadataStore";
 import { useAppPanelResize } from "./hooks/useAppPanelResize";
 import { useProjectFiles } from "./hooks/useProjectFiles";
 import { useCompilation } from "./hooks/useCompilation";
+import { resolveLatexEngine } from "./data/preambles";
 import { usePdfState } from "./hooks/usePdfState";
 import { useCursorStore } from "./stores/cursorStore";
 import { usePendingWriteListener } from "./hooks/usePendingWriteListener";
@@ -357,8 +358,18 @@ export default function App() {
   } | null>(null);
   const fileSaveQueueRef = useRef(new Map<string, Promise<boolean>>());
   const editorRef = useRef<any>(null);
-  const [activeView, setActiveView] = useState<ViewType>("editor");
+  const [activeView, applyActiveView] = useState<ViewType>("editor");
   const activeViewRef = useRef<ViewType>(activeView);
+  const preambleNavigationGuard = useRef<((next: () => void) => void) | null>(null);
+  const setActiveView = useCallback((next: React.SetStateAction<ViewType>) => {
+    const current = activeViewRef.current;
+    const target = typeof next === "function" ? next(current) : next;
+    if (target !== current && current === "preambles" && preambleNavigationGuard.current) {
+      preambleNavigationGuard.current(() => applyActiveView(target));
+      return;
+    }
+    applyActiveView(next);
+  }, []);
   const editorSurfaceActiveRef = useRef(viewKeepsEditorMounted(activeView));
   activeViewRef.current = activeView;
   editorSurfaceActiveRef.current = viewKeepsEditorMounted(activeView);
@@ -367,9 +378,13 @@ export default function App() {
     editorRef.current = null;
   }
   const [preambleRequest, setPreambleRequest] = useState<{
-    id: string;
+    id?: string;
+    resourceId?: string;
     key: number;
   } | null>(null);
+  const preambleOrigin = useRef<{ view: ViewType; activity: SidebarSection; sidebarOpen: boolean; focus?: HTMLElement; focusKey?: string } | null>(null);
+  const returningPreambleFocus = useRef<{ element?: HTMLElement; key?: string } | null>(null);
+  const [returnToCompilation, setReturnToCompilation] = useState(false);
   const [activePackageStudioBuilderId, setActivePackageStudioBuilderId] =
     useState<string | null>(null);
   const [pendingPackageStudioEditReview, setPendingPackageStudioEditReview] =
@@ -385,9 +400,25 @@ export default function App() {
   const {
     startResizeSidebar,
     startResizeRightPanel,
+    startResizeRightPanelVertical,
     startResizeDatabase,
     startResizeDatabaseHeight,
   } = useAppPanelResize();
+
+  // PDF split view: side by side (horizontal) or editor above PDF (vertical).
+  // "auto" falls back to vertical on narrow windows.
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window === "undefined" ? 1440 : window.innerWidth,
+  );
+  useEffect(() => {
+    const handleWindowResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", handleWindowResize);
+    return () => window.removeEventListener("resize", handleWindowResize);
+  }, []);
+  const splitViewSetting = settings.pdfViewer.splitViewMode;
+  const splitViewVertical =
+    splitViewSetting === "vertical" ||
+    (splitViewSetting === "auto" && viewportWidth < 1200);
 
   // --- Editor State (from Zustand) ---
   const tabs = useTabsStore((state) => state.tabs);
@@ -521,6 +552,12 @@ export default function App() {
 
   // --- Derived State (UI) ---from Zustand selectors) ---
   const activeTab = useActiveTab();
+  const [compileEngineOverride, setCompileEngineOverride] = useState<string>();
+  const activeFileBuildCommand = useDatabaseStore((state) => (
+    state.resources.find(({ path }) => path === activeTab?.id) ??
+    state.allLoadedResources.find(({ path }) => path === activeTab?.id)
+  )?.metadata?.buildCommand);
+  const editorCompileEngine = compileEngineOverride ?? resolveLatexEngine(settings.texEngine, activeFileBuildCommand).name;
   const isTexFile = useIsTexFile();
 
   const runQueuedFileSave = useCallback(
@@ -1258,6 +1295,11 @@ export default function App() {
     },
   });
 
+  const compileActiveFile = useCallback(
+    () => handleCompile(compileEngineOverride),
+    [compileEngineOverride, handleCompile],
+  );
+
   // --- PDF Hook ---
   const handleTogglePdf = useCallback(() => {
     setShowRightSidebar((prev) => !prev);
@@ -1346,6 +1388,9 @@ export default function App() {
       (isWizardActive || activeView === "editor" || activeView === "database"),
     [showRightSidebar, isWizardActive, activeView],
   );
+  const parkedPreambleInspector =
+    activeView === "preambles" && Boolean(preambleRequest?.resourceId) && showRightSidebar &&
+    (preambleOrigin.current?.view === "editor" || preambleOrigin.current?.view === "database");
 
   // --- Sync projectData to projectStore for DatabaseSidebar ---
   const setProjectDataToStore = useProjectStore(
@@ -1498,73 +1543,89 @@ export default function App() {
 
   const handleToggleSidebar = useCallback(
     (section: SidebarSection) => {
-      if (section === "settings") {
-        setActiveActivity("settings");
-        setActiveView("settings");
-        setIsSidebarOpen(false);
-      } else {
-        if (section === "database") {
-          setActiveView("database");
-          setShowDatabasePanel(true);
-        } else if (section === "bibliography") {
-          setActiveView("bibliography-workspace");
-        } else if (section === "packages") {
+      const navigate = () => {
+        if (section === "preambles" && activeViewRef.current !== "preambles") {
           syncActiveEditorContent();
-          setActiveView("package-studio");
-        } else if (section === "preambles") {
-          setActiveView("preambles");
-        } else {
-          setActiveView((currentView) =>
-            currentView === "settings" ||
-            currentView === "database" ||
-            currentView === "bibliography-workspace" ||
-            currentView === "package-studio" ||
-            currentView === "preambles"
-              ? "editor"
-              : currentView,
-          );
+          preambleOrigin.current = {
+            view: activeViewRef.current, activity: activeActivity, sidebarOpen: isSidebarOpen,
+            focus: document.activeElement instanceof HTMLElement ? document.activeElement : undefined,
+          };
+          setPreambleRequest((previous) => ({ key: (previous?.key ?? 0) + 1 }));
+        }
+        if (section === "settings") {
+          setReturnToCompilation(false);
+          setActiveActivity("settings");
+          applyActiveView("settings");
+          setIsSidebarOpen(false);
+          return;
         }
 
-        // Toggle sidebar if clicking same section; otherwise open new section.
+        switch (section) {
+          case "database":
+            applyActiveView("database");
+            setShowDatabasePanel(true);
+            break;
+          case "bibliography":
+            applyActiveView("bibliography-workspace");
+            break;
+          case "packages":
+            syncActiveEditorContent();
+            applyActiveView("package-studio");
+            break;
+          case "preambles":
+            applyActiveView("preambles");
+            if (activeActivity !== "preambles") {
+              setActiveActivity("preambles");
+              setIsSidebarOpen(false);
+              return;
+            }
+            break;
+          default:
+            applyActiveView((view) =>
+              view === "settings" || view === "database" || view === "bibliography-workspace" ||
+              view === "package-studio" || view === "preambles" ? "editor" : view,
+            );
+        }
+
         if (activeActivity === section) {
-          setIsSidebarOpen((prev) => !prev);
+          setIsSidebarOpen((previous) => !previous);
         } else {
           setActiveActivity(section);
           setIsSidebarOpen(true);
         }
+      };
+      if (section !== "preambles" && activeViewRef.current === "preambles" && preambleNavigationGuard.current) {
+        preambleNavigationGuard.current(navigate);
+      } else {
+        navigate();
       }
     },
-    [activeActivity, syncActiveEditorContent],
+    [activeActivity, isSidebarOpen, syncActiveEditorContent],
   );
 
   const handleNavigateView = useCallback(
     (view: ViewType) => {
-      if (view === "package-studio") {
-        syncActiveEditorContent();
-      }
-
-      setActiveView(view);
-
-      if (view === "database") {
-        setActiveActivity("database");
-        setShowDatabasePanel(true);
-        return;
-      }
-
-      if (view === "bibliography-workspace") {
-        setActiveActivity("bibliography");
-        setIsSidebarOpen(true);
-        return;
-      }
-
-      if (view === "package-studio") {
-        setActiveActivity("packages");
-        setIsSidebarOpen(true);
-      }
-
-      if (view === "preambles") {
-        setActiveActivity("preambles");
-        setIsSidebarOpen(true);
+      const navigate = () => {
+        if (view === "package-studio") syncActiveEditorContent();
+        applyActiveView(view);
+        if (view === "database") {
+          setActiveActivity("database");
+          setShowDatabasePanel(true);
+        } else if (view === "bibliography-workspace") {
+          setActiveActivity("bibliography");
+          setIsSidebarOpen(true);
+        } else if (view === "package-studio") {
+          setActiveActivity("packages");
+          setIsSidebarOpen(true);
+        } else if (view === "preambles") {
+          setActiveActivity("preambles");
+          if (activeViewRef.current !== "preambles") setIsSidebarOpen(false);
+        }
+      };
+      if (view !== "preambles" && activeViewRef.current === "preambles" && preambleNavigationGuard.current) {
+        preambleNavigationGuard.current(navigate);
+      } else {
+        navigate();
       }
     },
     [syncActiveEditorContent],
@@ -1717,21 +1778,33 @@ export default function App() {
   }, [selectedTemplateId, handleCreateFromTemplate]);
 
   const handleOpenPreambleLibrary = useCallback(
-    (preambleId?: string) => {
+    (preambleId?: string, resourceId?: string) => {
+      if (activeViewRef.current !== "preambles") {
+        syncActiveEditorContent();
+        const focus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+        preambleOrigin.current = {
+          view: activeViewRef.current,
+          activity: activeActivity,
+          sidebarOpen: isSidebarOpen,
+          focus,
+          focusKey: focus?.dataset.preambleEntry,
+        };
+      }
       setPreambleRequest((previous) => ({
-        id: preambleId ?? "",
+        id: preambleId,
+        resourceId,
         key: (previous?.key ?? 0) + 1,
       }));
       handleNavigateView("preambles");
     },
-    [handleNavigateView],
+    [activeActivity, handleNavigateView, isSidebarOpen, syncActiveEditorContent],
   );
 
   // Metadata forms can ask for the preamble library without a callback chain.
   useEffect(() => {
     const handleOpenPreambles = (event: Event) => {
-      const detail = (event as CustomEvent<{ preambleId?: string }>).detail;
-      handleOpenPreambleLibrary(detail?.preambleId);
+      const detail = (event as CustomEvent<import("./components/preambles/FilePreambleField").OpenPreamblesDetail>).detail;
+      handleOpenPreambleLibrary(detail?.preambleId, detail?.resourceId);
     };
     window.addEventListener("datatex:open-preambles", handleOpenPreambles);
     return () =>
@@ -1740,6 +1813,30 @@ export default function App() {
         handleOpenPreambles,
       );
   }, [handleOpenPreambleLibrary]);
+
+  const handleBackFromPreambles = useCallback(() => {
+    const origin = preambleOrigin.current;
+    preambleOrigin.current = null;
+    setReturnToCompilation(origin?.view === "settings");
+    if (origin) {
+      setActiveActivity(origin.activity);
+      setIsSidebarOpen(origin.sidebarOpen);
+      returningPreambleFocus.current = { element: origin.focus, key: origin.focusKey };
+    }
+    applyActiveView(origin?.view ?? "editor");
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "preambles" || !returningPreambleFocus.current) return;
+    const { element, key } = returningPreambleFocus.current;
+    returningPreambleFocus.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (element?.isConnected) element.focus();
+      else if (key) Array.from(document.querySelectorAll<HTMLElement>("[data-preamble-entry]"))
+        .find((control) => control.dataset.preambleEntry === key)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeView]);
 
   // --- File Handlers (Moved to useProjectFiles) ---
 
@@ -1972,14 +2069,40 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // Auto SyncTeX forward when "scroll sync" is enabled. Cursor moves are
+  // throttled, then debounced so typing does not spam synctex commands.
+  const scrollSyncRef = useRef(false);
+  scrollSyncRef.current = Boolean(settings.pdfViewer.scrollSync);
+  const syncTexForwardRef = useRef<
+    ((line: number, column: number) => Promise<void>) | null
+  >(null);
+  const syncTexTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (syncTexTimerRef.current !== null) {
+        window.clearTimeout(syncTexTimerRef.current);
+      }
+    },
+    [],
+  );
+
   // Throttled cursor position update - uses store directly, no App re-render
   const handleCursorChange = useCallback(
     throttle((line: number, column: number) => {
       // Use store directly - does not trigger App.tsx re-render
       useCursorStore.getState().setCursor(line, column);
+      if (!scrollSyncRef.current) return;
+      if (syncTexTimerRef.current !== null) {
+        window.clearTimeout(syncTexTimerRef.current);
+      }
+      syncTexTimerRef.current = window.setTimeout(() => {
+        syncTexTimerRef.current = null;
+        void syncTexForwardRef.current?.(line, column);
+      }, 450);
     }, 100),
     [],
   );
+  syncTexForwardRef.current = handleSyncTexForward;
 
   const handleRevealLine = useCallback((line: number) => {
     if (editorRef.current) {
@@ -2986,11 +3109,7 @@ export default function App() {
               onOpenWizard={(wizard) =>
                 setActiveView(`wizard-${wizard}` as ViewType)
               }
-              onOpenSettings={() => {
-                setActiveActivity("settings");
-                setActiveView("settings");
-                setIsSidebarOpen(false);
-              }}
+               onOpenSettings={() => handleToggleSidebar("settings")}
               // Database Menu Actions
               onOpenDatabase={handleOpenFolder}
               onAddCollection={handleAddFolder}
@@ -2998,7 +3117,7 @@ export default function App() {
                 reloadProjectFiles(projectData.map((node) => node.path))
               }
               // Build Actions
-              onCompile={handleCompile}
+               onCompile={compileActiveFile}
               onStopCompile={handleStopCompile}
               // Preambles
               onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
@@ -3159,12 +3278,17 @@ export default function App() {
                 onExportToTex={handleExportToTex}
               />
 
+              <Box
+                className="app-split-area"
+                data-split={splitViewVertical ? "vertical" : "horizontal"}
+              >
               {/* 2. CENTER: EDITOR / VIEWS */}
               <Box className="app-center-panel">
                 <Box className="app-center-panel__content">
                 {activeView === "settings" ? (
                   <Suspense fallback={<ViewLoadingFallback />}>
                     <SettingsPanel
+                      initialCategory={returnToCompilation ? "compilation" : undefined}
                       settings={settings}
                       onUpdateEditor={updateEditorSetting}
                       onUpdateEditorBehavior={updateEditorBehaviorSetting}
@@ -3263,14 +3387,20 @@ export default function App() {
                   <Suspense fallback={<ViewLoadingFallback />}>
                     <PreambleLibraryWorkspace
                       activeFilePath={
-                        activeTab?.type === "editor" ? activeTab.id : undefined
+                        preambleOrigin.current?.view !== "settings" && activeTab?.type === "editor"
+                          ? activeTab.id : undefined
                       }
+                      activeFileSource={activeTab?.type === "editor" ? activeTab.content : undefined}
+                      activeFileEngine={compileEngineOverride}
+                      targetResourceId={preambleRequest?.resourceId}
                       initialPreambleId={preambleRequest?.id || null}
                       requestKey={preambleRequest?.key ?? 0}
-                      onBackToEditor={() => setActiveView("editor")}
-                      onOpenResource={(resource) =>
-                        handleOpenFileFromTable(resource.path)
-                      }
+                      navigationGuard={preambleNavigationGuard}
+                      onBack={handleBackFromPreambles}
+                      onOpenResource={(resource) => {
+                        applyActiveView("editor");
+                        handleOpenFileFromTable(resource.path);
+                      }}
                     />
                   </Suspense>
                 ) : /* Default: EDITOR AREA with optional Database Panel */
@@ -3342,7 +3472,9 @@ export default function App() {
                           showPdf={showRightPanel && activeView === "editor"}
                           onTogglePdf={handleTogglePdf}
                           isTexFile={isTexFile}
-                          onCompile={handleCompile}
+                          onCompile={compileActiveFile}
+                          compileEngine={editorCompileEngine}
+                          onSelectCompileEngine={setCompileEngineOverride}
                           isCompiling={isCompiling}
                           onStopCompile={handleStopCompile}
                           onSave={handleSave}
@@ -3392,7 +3524,9 @@ export default function App() {
                           showPdf={showRightPanel && activeView === "editor"}
                           onTogglePdf={handleTogglePdf}
                           isTexFile={isTexFile}
-                          onCompile={handleCompile}
+                          onCompile={compileActiveFile}
+                          compileEngine={editorCompileEngine}
+                          onSelectCompileEngine={setCompileEngineOverride}
                           isCompiling={isCompiling}
                           onStopCompile={handleStopCompile}
                           onSave={handleSave}
@@ -3479,19 +3613,32 @@ export default function App() {
               </Box>
 
               {/* 3. RIGHT PANEL (PDF / Inspectors / Gallery) */}
-              {showRightPanel && activeView !== "bibliography-workspace" && (
+              {(showRightPanel || parkedPreambleInspector) && activeView !== "bibliography-workspace" && (
                 <>
-                  <ResizerHandle
-                    onPointerDown={startResizeRightPanel}
-                  />
+                  {!parkedPreambleInspector && (
+                    <ResizerHandle
+                      orientation={splitViewVertical ? "horizontal" : "vertical"}
+                      onPointerDown={
+                        splitViewVertical
+                          ? startResizeRightPanelVertical
+                          : startResizeRightPanel
+                      }
+                    />
+                  )}
                   <Box
                     className="right-panel"
                     style={{
-                      height: "100%",
-                      borderLeft:
-                        "1px solid var(--mantine-color-default-border)",
+                      height: splitViewVertical
+                        ? "var(--right-panel-height)"
+                        : "100%",
+                      borderLeft: splitViewVertical
+                        ? undefined
+                        : "1px solid var(--mantine-color-default-border)",
+                      borderTop: splitViewVertical
+                        ? "1px solid var(--mantine-color-default-border)"
+                        : undefined,
                       backgroundColor: "var(--app-panel-bg)",
-                      display: "flex",
+                      display: parkedPreambleInspector ? "none" : "flex",
                       flexDirection: "column",
                       overflow: "hidden",
                     }}
@@ -3593,6 +3740,7 @@ export default function App() {
                   </Box>
                 </>
               )}
+              </Box>
             </Group>
           </AppShell.Main>
 

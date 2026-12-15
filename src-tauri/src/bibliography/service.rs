@@ -1548,6 +1548,32 @@ pub async fn list_bibliography_pdf_annotations(
         .collect())
 }
 
+pub async fn list_bibliography_pdf_annotations_for_path(
+    pool: &Pool<Sqlite>,
+    path: &str,
+) -> Result<Vec<BibliographyPdfAnnotationSummary>, String> {
+    let resolved_path = canonical_attachment_path(path)?.to_string_lossy().to_string();
+    let rows = sqlx::query(
+        "SELECT pa.id, pa.entry_id, pa.attachment_id, a.path AS attachment_path,
+                a.title AS attachment_title, pa.page, pa.annotation_kind,
+                pa.selected_text, pa.comment, pa.color, pa.rects_json,
+                pa.external_annotation_id, pa.created_at, pa.updated_at
+         FROM bib_entry_pdf_annotations pa
+         INNER JOIN bib_entry_attachments a ON a.id = pa.attachment_id
+         WHERE a.path = ?
+         ORDER BY pa.page ASC, datetime(pa.updated_at) DESC, datetime(pa.created_at) DESC",
+    )
+    .bind(resolved_path)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("Failed to list PDF annotations for path: {error}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(pdf_annotation_summary_from_row)
+        .collect())
+}
+
 pub async fn save_bibliography_pdf_annotation(
     pool: &Pool<Sqlite>,
     request: BibliographyPdfAnnotationUpsertRequest,

@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "この PDF にはローカルパスがありません。",
+      "rendererUnavailable": "PDF レンダラーを利用できません。{{message}}",
+      "openFailed": "PDF を開けませんでした。{{message}}",
+      "pageRenderFailed": "このページを描画できませんでした。{{message}}",
+      "downloadFailed": "ダウンロード用に PDF を開けませんでした。{{message}}",
+      "printFailed": "印刷用に PDF を開けませんでした。{{message}}",
+      "retry": "再試行"
+    },
+    "notifications": {
+      "copyFailed": "クリップボードにコピーできませんでした。",
+      "noTextOnPage": "ページ {{page}} に選択可能なテキストはありません。",
+      "pageLinkCopied": "ページ {{page}} へのリンクをコピーしました。",
+      "pageTextCopied": "ページ {{page}} のテキストをコピーしました。",
+      "pageImageSaved": "ページ {{page}} の画像を保存しました。",
+      "exportFailed": "ページ画像を書き出せませんでした。"
+    },
+    "pageAlt": "ページ {{page}}",
+    "thumbnailAlt": "ページ {{page}} のサムネイル",
+    "panel": {
+      "close": "パネルを閉じる",
+      "loadingOutline": "アウトラインを読み込み中…",
+      "loadingPages": "ページを読み込み中…",
+      "noOutline": "この PDF にはアウトラインがありません。",
+      "outline": "アウトライン",
+      "pages": "ページ"
+    },
+    "performance": {
+      "tooltip": "ページ {{page}} を {{milliseconds}} ms で描画（ネイティブ {{native}} ms：読み込み {{pageLoad}} ms、ラスタ {{raster}} ms、エンコード {{encode}} ms）",
+      "tooltipCached": "ページ {{page}} をキャッシュから {{milliseconds}} ms（ネイティブ {{native}} ms：読み込み {{pageLoad}} ms、ラスタ {{raster}} ms、エンコード {{encode}} ms）",
+      "chip": "p{{page}} {{milliseconds}} ms",
+      "chipCached": "p{{page}} {{milliseconds}} ms（キャッシュ）"
+    },
+    "search": {
+      "close": "検索を閉じる",
+      "indexing": "ページ {{current}} / {{total}} を検索中…",
+      "minChars": "2 文字以上入力してください。",
+      "next": "次の一致",
+      "noHits": "一致が見つかりません。",
+      "placeholder": "PDF 内を検索",
+      "previous": "前の一致",
+      "summary": "{{pages}} ページ中の一致 {{current}}（{{hits}} 件）"
+    },
+    "toolbar": {
+      "actualSize": "実際のサイズ",
+      "copyPageLink": "ページリンクをコピー",
+      "copyPageText": "ページテキストをコピー",
+      "exitFullscreen": "全画面を終了",
+      "fitPage": "ページに合わせる",
+      "fitWidth": "幅に合わせる",
+      "fullscreen": "全画面",
+      "label": "PDF ビューアー",
+      "nextPage": "次のページ",
+      "outline": "アウトライン",
+      "pageOf": "ページ {{current}} / {{total}}",
+      "previousPage": "前のページ",
+      "rotateClockwise": "時計回りに回転",
+      "search": "検索",
+      "thumbnails": "サムネイル",
+      "toggleSyncTex": "SyncTeX：PDF をクリックしてソースへ移動",
+      "zoomIn": "拡大",
+      "zoomLevel": "ズームレベル",
+      "zoomOut": "縮小",
+      "splitHorizontal": "エディターの横に PDF を表示",
+      "splitVertical": "エディターの下に PDF を表示",
+      "exportPageImage": "ページを画像として書き出す"
+    }
+  },
   "common": {
     "cancel": "キャンセル",
     "clear": "クリア",

@@ -1,4 +1,73 @@
 {
+  "pdfViewer": {
+    "errors": {
+      "missingLocalPath": "У этого PDF нет локального пути.",
+      "rendererUnavailable": "PDF-рендерер недоступен. {{message}}",
+      "openFailed": "Не удалось открыть PDF. {{message}}",
+      "pageRenderFailed": "Не удалось отобразить эту страницу. {{message}}",
+      "downloadFailed": "Не удалось открыть PDF для скачивания. {{message}}",
+      "printFailed": "Не удалось открыть PDF для печати. {{message}}",
+      "retry": "Повторить"
+    },
+    "notifications": {
+      "copyFailed": "Не удалось скопировать в буфер обмена.",
+      "noTextOnPage": "На странице {{page}} нет выделяемого текста.",
+      "pageLinkCopied": "Ссылка на страницу {{page}} скопирована.",
+      "pageTextCopied": "Текст страницы {{page}} скопирован.",
+      "pageImageSaved": "Изображение страницы {{page}} сохранено.",
+      "exportFailed": "Не удалось экспортировать изображение страницы."
+    },
+    "pageAlt": "Страница {{page}}",
+    "thumbnailAlt": "Миниатюра страницы {{page}}",
+    "panel": {
+      "close": "Закрыть панель",
+      "loadingOutline": "Загрузка оглавления…",
+      "loadingPages": "Загрузка страниц…",
+      "noOutline": "У этого PDF нет оглавления.",
+      "outline": "Оглавление",
+      "pages": "Страницы"
+    },
+    "performance": {
+      "tooltip": "Страница {{page}} отрисована за {{milliseconds}} мс (нативно {{native}} мс: загрузка {{pageLoad}} мс, растр {{raster}} мс, кодирование {{encode}} мс)",
+      "tooltipCached": "Страница {{page}} из кэша за {{milliseconds}} мс (нативно {{native}} мс: загрузка {{pageLoad}} мс, растр {{raster}} мс, кодирование {{encode}} мс)",
+      "chip": "с{{page}} {{milliseconds}} мс",
+      "chipCached": "с{{page}} {{milliseconds}} мс (кэш)"
+    },
+    "search": {
+      "close": "Закрыть поиск",
+      "indexing": "Поиск на странице {{current}} из {{total}}…",
+      "minChars": "Введите не менее 2 символов.",
+      "next": "Следующее совпадение",
+      "noHits": "Совпадений не найдено.",
+      "placeholder": "Поиск в PDF",
+      "previous": "Предыдущее совпадение",
+      "summary": "Совпадение {{current}} из {{pages}} страниц ({{hits}} результатов)"
+    },
+    "toolbar": {
+      "actualSize": "Реальный размер",
+      "copyPageLink": "Копировать ссылку на страницу",
+      "copyPageText": "Копировать текст страницы",
+      "exitFullscreen": "Выйти из полноэкранного режима",
+      "fitPage": "По размеру страницы",
+      "fitWidth": "По ширине",
+      "fullscreen": "Полный экран",
+      "label": "Просмотр PDF",
+      "nextPage": "Следующая страница",
+      "outline": "Оглавление",
+      "pageOf": "Страница {{current}} из {{total}}",
+      "previousPage": "Предыдущая страница",
+      "rotateClockwise": "Повернуть по часовой стрелке",
+      "search": "Поиск",
+      "thumbnails": "Миниатюры",
+      "toggleSyncTex": "SyncTeX: нажмите на PDF, чтобы перейти к исходнику",
+      "zoomIn": "Увеличить",
+      "zoomLevel": "Уровень масштаба",
+      "zoomOut": "Уменьшить",
+      "splitHorizontal": "Показать PDF рядом с редактором",
+      "splitVertical": "Показать PDF под редактором",
+      "exportPageImage": "Экспортировать страницу как изображение"
+    }
+  },
   "common": {
     "cancel": "Отмена",
     "clear": "Очистить",

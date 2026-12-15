@@ -1,3 +1,5 @@
+import { uncommentLatex } from "../../data/preambles";
+
 /**
  * Lightweight, synchronous checks for preamble text.
  *
@@ -21,7 +23,7 @@ export interface PreambleIssue {
 }
 
 export const documentClassCount = (content: string): number =>
-  content.match(/\\documentclass\b/g)?.length ?? 0;
+  uncommentLatex(content).match(/\\documentclass(?![A-Za-z])/g)?.length ?? 0;
 
 export const validatePreamble = (content: string): PreambleIssue[] => {
   const issues: PreambleIssue[] = [];
@@ -33,7 +35,8 @@ export const validatePreamble = (content: string): PreambleIssue[] => {
       message: "This preamble is empty.",
     });
   }
-  if (/\\begin\s*\{document\}/.test(content)) {
+  const source = uncommentLatex(content);
+  if (/\\begin[ \t]*\{document\}/.test(source)) {
     issues.push({
       code: "document-begin",
       severity: "error",
@@ -41,7 +44,7 @@ export const validatePreamble = (content: string): PreambleIssue[] => {
         "Remove \\begin{document} and the document body. A preamble stops before it.",
     });
   }
-  if (/\\end\s*\{document\}/.test(content)) {
+  if (/\\end[ \t]*\{document\}/.test(source)) {
     issues.push({
       code: "document-end",
       severity: "error",

@@ -33,6 +33,18 @@
   display: none;
 }
 
+.pdf-viewer-synctex-marker {
+  position: absolute;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 2px solid var(--app-accent-color, #228be6);
+  background: color-mix(in srgb, var(--app-accent-color, #228be6), transparent 70%);
+  pointer-events: none;
+  animation: syncPulse 0.9s ease-out forwards;
+}
+
 .pdf-viewer-rust-page-image {
   object-fit: fill;
   background: #fff;
@@ -194,4 +206,52 @@
   .pdf-viewer-toolbar .pdf-toolbar-compact-hidden {
     display: none;
   }
+}
+
+/* Text layer and search highlights sit above the rendered page image. */
+.pdf-viewer-page-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pdf-viewer-search-highlight {
+  position: absolute;
+  z-index: 0;
+  border-radius: 1px;
+  background: rgba(255, 213, 0, 0.45);
+  pointer-events: none;
+}
+
+.pdf-viewer-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: auto;
+  user-select: text;
+}
+
+.pdf-viewer-text-line {
+  position: absolute;
+  overflow: hidden;
+  color: transparent;
+  font-family: sans-serif;
+  white-space: pre;
+  cursor: text;
+  user-select: text;
+  transform-origin: top left;
+}
+
+.pdf-viewer-text-line::selection {
+  background: color-mix(in srgb, var(--app-accent-color, #228be6), transparent 55%);
+  color: transparent;
+}
+
+.pdf-viewer-annotation-highlight {
+  position: absolute;
+  z-index: 2;
+  border-radius: 2px;
+  opacity: 0.35;
+  pointer-events: auto;
+  mix-blend-mode: multiply;
 }

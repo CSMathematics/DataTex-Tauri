@@ -1,0 +1,28 @@
+/* Custom titlebar window controls (Tauri uses frameless windows).
+   The close button stays neutral at rest so it does not read as an alert;
+   the destructive red is revealed only on hover/focus. */
+
+.closeButton {
+  margin-right: -4px;
+  color: var(--mantine-color-dimmed);
+  background-color: transparent;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.closeButton:hover {
+  color: var(--mantine-color-white);
+}
+
+.closeButton:active {
+  background-color: var(--mantine-color-red-7);
+}
+
+/* Keyboard users get the same affordance as mouse users. */
+.closeButton:focus-visible {
+  color: var(--mantine-color-white);
+  background-color: var(--mantine-color-red-6);
+  outline: 2px solid var(--mantine-color-red-4);
+  outline-offset: -2px;
+}

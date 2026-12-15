@@ -1,216 +1,63 @@
-import {
-  ActionIcon,
-  Badge,
-  Box,
-  Button,
-  Center,
-  Group,
-  Loader,
-  Stack,
-  Text,
-  Tooltip,
-} from "@mantine/core";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import {
-  faCopy,
-  faFileCode,
-  faFloppyDisk,
-  faLock,
-  faPlay,
-  faWandMagicSparkles,
-} from "@fortawesome/free-solid-svg-icons";
+import { Alert, Box, Button, Center, Loader, Stack, Text } from "@mantine/core";
 import Editor from "@monaco-editor/react";
-import type { OnMount } from "@monaco-editor/react";
-import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-
 import { configureLatexMonaco } from "../../services/latexMonaco";
 import { useSettingsStore } from "../../stores/settingsStore";
-import type { PreambleEntry } from "./usePreambleLibrary";
 
-export interface PreambleEditorProps {
-  entry: PreambleEntry | null;
+export function PreambleEditor({ name, content, readOnly, loading, readError, onRetry, onChange }: {
+  name: string;
   content: string;
   readOnly: boolean;
   loading: boolean;
-  dirty: boolean;
-  busy: boolean;
+  readError?: string;
+  onRetry: () => void;
   onChange: (value: string) => void;
-  onSave: () => void;
-  onTestCompile: () => void;
-  onDuplicate: () => void;
-  onCopy: () => void;
-}
-
-export const PreambleEditor = ({
-  entry,
-  content,
-  readOnly,
-  loading,
-  dirty,
-  busy,
-  onChange,
-  onSave,
-  onTestCompile,
-  onDuplicate,
-  onCopy,
-}: PreambleEditorProps) => {
+}) {
   const { t } = useTranslation();
-  const editorTheme = useSettingsStore((state) => state.settings.editor.theme);
+  const theme = useSettingsStore((state) => state.settings.editor.theme);
+  const fontSize = useSettingsStore((state) => state.settings.editor.fontSize);
 
-  // Ctrl/Cmd+S saves the selected preamble. The ref keeps the Monaco command
-  // bound to the latest handler without re-registering it on every render.
-  const onSaveRef = useRef(onSave);
-  useEffect(() => {
-    onSaveRef.current = onSave;
-  }, [onSave]);
-
-  const handleMount = useCallback<OnMount>((editor, monaco) => {
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      onSaveRef.current();
-    });
-  }, []);
-
-  if (!entry) {
+  if (loading) {
     return (
-      <Center h="100%" style={{ flex: 1 }}>
-        <Stack align="center" gap="xs" maw={320}>
-          <FontAwesomeIcon icon={faFileCode} size="2x" opacity={0.4} />
-          <Text size="sm" c="dimmed" ta="center">
-            {t("preambles.selectPrompt", {
-              defaultValue:
-                "Select a preamble on the left to read or edit it.",
-            })}
-          </Text>
+      <Center style={{ flex: 1 }}>
+        <Stack align="center" gap="xs" role="status">
+          <Loader size="sm" />
+          <Text size="sm">{t("preambles.loadingContent", { defaultValue: "Loading preamble…" })}</Text>
         </Stack>
       </Center>
     );
   }
-
-  return (
-    <Box
-      style={{
-        flex: 1,
-        minWidth: 0,
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--app-bg)",
-      }}
-    >
-      <Group
-        h={44}
-        px="sm"
-        gap="xs"
-        justify="space-between"
-        wrap="nowrap"
-        style={{
-          flexShrink: 0,
-          borderBottom: "1px solid var(--app-border-color)",
-        }}
-      >
-        <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-          <Box c="dimmed" style={{ display: "flex" }}>
-            <FontAwesomeIcon
-              icon={
-                entry.kind === "auto"
-                  ? faWandMagicSparkles
-                  : entry.kind === "builtin"
-                    ? faLock
-                    : faFileCode
-              }
-            />
-          </Box>
-          <Text size="sm" fw={600} truncate>
-            {entry.label}
-          </Text>
-          {readOnly && (
-            <Badge size="xs" variant="light" color="gray">
-              {entry.kind === "builtin"
-                ? t("preambles.readOnly", { defaultValue: "Read-only" })
-                : t("preambles.generated", { defaultValue: "Generated" })}
-            </Badge>
-          )}
-          {dirty && (
-            <Badge size="xs" variant="light" color="orange">
-              {t("preambles.unsaved", { defaultValue: "Unsaved" })}
-            </Badge>
-          )}
-        </Group>
-        <Group gap={4} wrap="nowrap">
-          <Tooltip label={t("preambles.copy", { defaultValue: "Copy content" })}>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              aria-label={t("preambles.copy", { defaultValue: "Copy content" })}
-              onClick={onCopy}
-            >
-              <FontAwesomeIcon icon={faCopy} size="sm" />
-            </ActionIcon>
-          </Tooltip>
-          {readOnly && entry.kind === "builtin" && (
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<FontAwesomeIcon icon={faCopy} />}
-              onClick={onDuplicate}
-            >
-              {t("preambles.duplicate", { defaultValue: "Duplicate" })}
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant="default"
-            leftSection={<FontAwesomeIcon icon={faPlay} />}
-            onClick={onTestCompile}
-            disabled={!content.trim() || busy || entry.kind === "auto"}
-          >
-            {t("preambles.testCompile", { defaultValue: "Test compile" })}
-          </Button>
-          {!readOnly && (
-            <Button
-              size="xs"
-              leftSection={<FontAwesomeIcon icon={faFloppyDisk} />}
-              onClick={onSave}
-              loading={busy}
-              disabled={!dirty}
-            >
-              {t("common.save", { defaultValue: "Save" })}
-            </Button>
-          )}
-        </Group>
-      </Group>
-
-      <Box style={{ flex: 1, minHeight: 0, position: "relative" }}>
-        {loading ? (
-          <Center h="100%">
-            <Loader size="sm" />
-          </Center>
-        ) : (
-          <Editor
-            height="100%"
-            defaultLanguage="my-latex"
-            beforeMount={configureLatexMonaco}
-            onMount={handleMount}
-            value={content}
-            theme={editorTheme}
-            onChange={(value) => onChange(value ?? "")}
-            options={{
-              readOnly,
-              minimap: { enabled: false },
-              lineNumbers: "on",
-              scrollBeyondLastLine: false,
-              contextmenu: false,
-              wordWrap: "on",
-              fontFamily: "monospace",
-              fontSize: 12,
-              tabSize: 2,
-              automaticLayout: true,
-              renderWhitespace: "selection",
-            }}
-          />
-        )}
+  if (readError) {
+    return (
+      <Box p="md" style={{ flex: 1, overflow: "auto" }}>
+        <Stack align="flex-start" gap="sm">
+          <Alert color="red" role="alert" title={t("preambles.readError", { defaultValue: "Could not read the preamble" })}>
+            {readError}
+          </Alert>
+          <Button variant="light" onClick={onRetry}>{t("preambles.retry", { defaultValue: "Retry" })}</Button>
+        </Stack>
       </Box>
+    );
+  }
+  return (
+    <Box style={{ flex: 1, minHeight: 0 }}>
+      <Editor
+        height="100%"
+        defaultLanguage="my-latex"
+        beforeMount={configureLatexMonaco}
+        value={content}
+        theme={theme}
+        onChange={(value) => onChange(value ?? "")}
+        options={{
+          ariaLabel: t("preambles.editorLabel", { defaultValue: "LaTeX source of {{name}}", name }),
+          readOnly,
+          minimap: { enabled: false },
+          scrollBeyondLastLine: false,
+          wordWrap: "on",
+          fontSize,
+          automaticLayout: true,
+        }}
+      />
     </Box>
   );
-};
+}

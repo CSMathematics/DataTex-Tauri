@@ -134,8 +134,7 @@ export const PreambleSidebarPanel = ({
           </Group>
           <Text size="xs" c="dimmed">
             {t("preambles.sidebarDescription", {
-              defaultValue:
-                "Read and edit built-in and saved preambles in one place.",
+              defaultValue: "Preview Auto and built-in templates, or edit your saved preambles.",
             })}
           </Text>
         </Stack>
@@ -161,7 +160,7 @@ export const PreambleSidebarPanel = ({
             <Row
               key={template.id}
               id={template.id}
-              label={template.label}
+            label={t(`preambles.templates.${template.id.slice("builtin:".length)}.label`, { defaultValue: template.label })}
               isDefault={defaultPreambleId === template.id}
               icon={faLock}
               count={counts.get(template.id) ?? 0}

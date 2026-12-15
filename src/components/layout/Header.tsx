@@ -33,6 +33,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IconSparkles2 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { DataTeXLogo } from "../icons/DataTeXLogo";
+import classes from "./Header.module.css";
 
 interface HeaderProps {
   onNewFile: () => void;
@@ -813,10 +814,17 @@ export const HeaderContent: React.FC<HeaderProps> = ({
           </ActionIcon>
           <ActionIcon
             variant="subtle"
-            color="white"
+            color="gray"
+            aria-label={t("common.close", { defaultValue: "Close" })}
             onClick={() => getCurrentWindow().close()}
             size="md"
-            style={{ marginRight: -4, backgroundColor: "var(--mantine-color-red-6)" }}
+            className={classes.closeButton}
+            vars={() => ({
+              root: {
+                "--ai-hover": "var(--mantine-color-red-6)",
+                "--ai-hover-color": "var(--mantine-color-white)",
+              },
+            })}
           >
             <IconX size={18} />
           </ActionIcon>

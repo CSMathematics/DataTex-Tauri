@@ -3,6 +3,42 @@ import bookPreamble from "../../templates/preambles/book.tex?raw";
 import standalonePreamble from "../../templates/preambles/standalone.tex?raw";
 import beamerPreamble from "../../templates/preambles/beamer.tex?raw";
 import localFfExercisesPreamble from "../../templates/preambles/local-ffexercises.tex?raw";
+import type { TexEngineSettings } from "../stores/settingsStore";
+
+export const AUTO_PREAMBLE_ID = "auto";
+
+export const readPreambleReference = (metadata?: Record<string, unknown> | null) => {
+  for (const value of [metadata?.preambleId, metadata?.preamble]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+};
+
+/** Match what the resource compiler does for registered LaTeX fragments. */
+export const inheritedPreamble = (kind: string, defaultId?: string) =>
+  kind === "file" ? defaultId || AUTO_PREAMBLE_ID : AUTO_PREAMBLE_ID;
+
+export const uncommentLatex = (content: string) =>
+  content.replace(/(^|[^\\])((?:\\\\)*)%[^\r\n]*/gm, "$1$2");
+
+export const hasDocumentClass = (source: string) =>
+  /\\documentclass(?![A-Za-z])/.test(uncommentLatex(source));
+
+export const latexEngineName = (command: unknown): string | undefined =>
+  typeof command === "string"
+    ? command.trim().match(/(?:^|[\\/])((?:pdf|xe|lua)latex|latexmk)(?:\.exe)?$/i)?.[1]?.toLowerCase()
+    : undefined;
+
+export function resolveLatexEngine(settings: TexEngineSettings, buildCommand?: unknown, override?: string) {
+  const command = latexEngineName(override) ? override
+    : latexEngineName(buildCommand) ? String(buildCommand).trim()
+      : settings.defaultEngine;
+  const name = latexEngineName(command) ?? settings.defaultEngine;
+  const configuredPath = name === "xelatex" ? settings.xelatexPath
+    : name === "lualatex" ? settings.lualatexPath
+      : name === "pdflatex" ? settings.pdflatexPath : "";
+  return { name, command: command === name ? configuredPath || name : command ?? name };
+}
 
 export interface PreambleTemplate {
   id: string;
@@ -114,13 +150,14 @@ export const savedPreambleOptions = (
 
 /**
  * True when a selected preamble points at a saved resource that is gone, so
- * the form can warn before the compile fails. Built-in ids never go missing.
+ * the form can warn before the compile fails.
  */
 export const isMissingPreamble = (
-  selectedId: string | undefined,
+  selectedId: string | null | undefined,
   resources: PreambleResourceLike[],
 ): boolean => {
-  if (!selectedId || selectedId.startsWith("builtin:")) return false;
+  if (!selectedId || selectedId === AUTO_PREAMBLE_ID) return false;
+  if (BUILTIN_PREAMBLES.some(({ id }) => id === selectedId)) return false;
   return !resources.some(
     (resource) => resource.kind === "preamble" && resource.id === selectedId,
   );

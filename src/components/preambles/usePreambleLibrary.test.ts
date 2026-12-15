@@ -1,8 +1,11 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { MantineProvider } from "@mantine/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Resource } from "../../stores/databaseStore";
 import { BUILTIN_PREAMBLES, composePreamble } from "../../data/preambles";
+import "../../i18n";
 
 /**
  * The hook talks to Tauri and to three stores. Everything below the UI is
@@ -17,10 +20,10 @@ const mocks = vi.hoisted(() => {
     allLoadedResources: [] as unknown[],
     resources: [] as unknown[],
     error: null as string | null,
-    createResource: vi.fn(),
-    updateResourceKind: vi.fn(),
+    fetchResourcesForLoadedCollections: vi.fn(),
+    setResourceMetadataLocal: vi.fn(),
+    removeResourceLocal: vi.fn(),
     renameResource: vi.fn(),
-    deleteResource: vi.fn(),
   };
 
   type Selector = (value: typeof state) => unknown;
@@ -29,25 +32,17 @@ const mocks = vi.hoisted(() => {
 
   const updateCompilationSetting = vi.fn();
   const settingsState = {
-    settings: { compilation: { defaultFilePreamble: "builtin:article" } },
+    settings: { compilation: { defaultFilePreamble: "builtin:article" }, texEngine: { defaultEngine: "pdflatex" } },
     updateCompilationSetting,
   };
   type SettingsSelector = (value: typeof settingsState) => unknown;
   const useSettingsStore = (selector: SettingsSelector) => selector(settingsState);
-
-  const saveTypedMetadata = vi.fn();
-  const loadTypedMetadata = vi.fn();
-  const typedState = { saveTypedMetadata, loadTypedMetadata };
-  type TypedSelector = (value: typeof typedState) => unknown;
-  const useTypedMetadataStore = (selector: TypedSelector) => selector(typedState);
 
   return {
     state,
     useDatabaseStore,
     settingsState,
     useSettingsStore,
-    typedState,
-    useTypedMetadataStore,
   };
 });
 
@@ -57,18 +52,20 @@ vi.mock("../../stores/databaseStore", () => ({
 vi.mock("../../stores/settingsStore", () => ({
   useSettingsStore: mocks.useSettingsStore,
 }));
-vi.mock("../../stores/typedMetadataStore", () => ({
-  useTypedMetadataStore: mocks.useTypedMetadataStore,
-}));
-
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
-const readTextFileMock = vi.hoisted(() => vi.fn());
-const writeTextFileMock = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/plugin-fs", () => ({
-  readTextFile: readTextFileMock,
-  writeTextFile: writeTextFileMock,
+const readPreambleMock = vi.fn();
+const writePreambleMock = vi.fn();
+vi.mock("./PreambleEditor", () => ({
+  PreambleEditor: ({ content, readOnly, loading, onChange }: {
+    content: string; readOnly: boolean; loading: boolean; onChange: (value: string) => void;
+  }) => loading ? null : createElement("textarea", {
+    "aria-label": "LaTeX source",
+    value: content,
+    readOnly,
+    onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onChange(event.currentTarget.value),
+  }),
 }));
 
 import {
@@ -77,6 +74,7 @@ import {
   mergeResources,
   usePreambleLibrary,
 } from "./usePreambleLibrary";
+import { PreambleLibraryWorkspace } from "./PreambleLibraryWorkspace";
 
 const USER_PREAMBLE: Resource = {
   id: "pre-1",
@@ -97,7 +95,7 @@ const FILE_RESOURCE: Resource = {
 
 const SAVED_TEXT = "\\documentclass{article}\n% saved\n";
 
-let fetchedRows: Resource[] = [];
+let fetchedRows: Resource[] | null = null;
 
 const resetState = () => {
   localStorage.clear();
@@ -105,11 +103,11 @@ const resetState = () => {
   mocks.state.allLoadedResources = [];
   mocks.state.resources = [];
   mocks.state.error = null;
-  mocks.state.createResource.mockReset();
-  mocks.state.updateResourceKind.mockReset();
+  mocks.state.fetchResourcesForLoadedCollections.mockReset();
+  mocks.state.setResourceMetadataLocal.mockReset();
   mocks.state.renameResource.mockReset();
-  mocks.state.deleteResource.mockReset();
-  mocks.state.deleteResource.mockImplementation(async (id: string) => {
+  mocks.state.removeResourceLocal.mockReset();
+  mocks.state.removeResourceLocal.mockImplementation((id: string) => {
     const drop = (list: unknown[]) =>
       list.filter((row) => (row as Resource).id !== id);
     mocks.state.allLoadedResources = drop(mocks.state.allLoadedResources);
@@ -118,26 +116,44 @@ const resetState = () => {
   mocks.settingsState.settings.compilation.defaultFilePreamble =
     "builtin:article";
   mocks.settingsState.updateCompilationSetting.mockReset();
-  mocks.typedState.saveTypedMetadata.mockReset();
-  mocks.typedState.loadTypedMetadata.mockReset();
-  fetchedRows = [];
+  fetchedRows = null;
   invokeMock.mockReset();
-  invokeMock.mockImplementation(async (command: string) => {
+  invokeMock.mockImplementation(async (command: string, args: {
+    id?: string; path?: string; collectionName?: string; preambleId?: string | null;
+    resourceId?: string; content?: string; expectedContent?: string;
+  }) => {
     switch (command) {
       case "get_resources_by_collections_cmd":
-        return fetchedRows;
+        return fetchedRows ?? [...mocks.state.allLoadedResources, ...mocks.state.resources];
       case "fragment_preamble_cmd":
         return "% auto fragment";
       case "sync_preamble_content_cmd":
         return undefined;
+      case "remove_preamble_resource_cmd":
+        return true;
+      case "create_preamble_resource_cmd": {
+        const created = { id: "pre-2", kind: "preamble", path: args.path!, collection: args.collectionName! };
+        fetchedRows = [...(fetchedRows ?? []), created];
+        return created;
+      }
+      case "test_compile_preamble_cmd":
+        return "/test.pdf";
+      case "get_tex_file_preamble_state_cmd":
+        return false;
+      case "read_preamble_resource_cmd":
+        return readPreambleMock(args.resourceId);
+      case "write_preamble_resource_cmd":
+        return writePreambleMock(args.resourceId, args.content, args.expectedContent);
+      case "assign_file_preamble_cmd":
+        return { difficulty: 4, preambleId: args.preambleId };
       default:
         throw new Error(`unexpected command ${command}`);
     }
   });
-  readTextFileMock.mockReset();
-  readTextFileMock.mockResolvedValue(SAVED_TEXT);
-  writeTextFileMock.mockReset();
-  writeTextFileMock.mockResolvedValue(undefined);
+  readPreambleMock.mockReset();
+  readPreambleMock.mockResolvedValue(SAVED_TEXT);
+  writePreambleMock.mockReset();
+  writePreambleMock.mockResolvedValue(undefined);
 };
 
 beforeEach(resetState);
@@ -221,6 +237,7 @@ describe("usePreambleLibrary", () => {
     await waitFor(() => expect(result.current.userEntries).toHaveLength(1));
     expect(invokeMock).toHaveBeenCalledWith("get_resources_by_collections_cmd", {
       collections: ["Preambles"],
+      includePreambleAssignments: true,
     });
   });
 
@@ -258,7 +275,7 @@ describe("usePreambleLibrary", () => {
     act(() => result.current.selectEntry("pre-1"));
 
     await waitFor(() => expect(result.current.content).toBe(SAVED_TEXT));
-    expect(readTextFileMock).toHaveBeenCalledWith(USER_PREAMBLE.path);
+    expect(readPreambleMock).toHaveBeenCalledWith(USER_PREAMBLE.id);
     expect(result.current.readOnly).toBe(false);
     expect(result.current.dirty).toBe(false);
 
@@ -273,7 +290,7 @@ describe("usePreambleLibrary", () => {
 
     await waitFor(() => expect(result.current.userEntries).toHaveLength(1));
     act(() => result.current.selectEntry("pre-1"));
-    await waitFor(() => expect(result.current.readOnly).toBe(false));
+    await waitFor(() => expect(result.current.content).toBe(SAVED_TEXT));
     act(() => result.current.setContent("\\usepackage{amsmath}"));
 
     let saved = false;
@@ -283,7 +300,7 @@ describe("usePreambleLibrary", () => {
 
     expect(saved).toBe(false);
     expect(result.current.error).toBe("Add one \\documentclass line.");
-    expect(writeTextFileMock).not.toHaveBeenCalled();
+    expect(writePreambleMock).not.toHaveBeenCalled();
   });
 
   it("writes the .tex file, refreshes the library copy and clears dirty", async () => {
@@ -300,7 +317,7 @@ describe("usePreambleLibrary", () => {
       expect(await result.current.save()).toBe(true);
     });
 
-    expect(writeTextFileMock).toHaveBeenCalledWith(USER_PREAMBLE.path, next);
+    expect(writePreambleMock).toHaveBeenCalledWith(USER_PREAMBLE.id, next, SAVED_TEXT);
     expect(invokeMock).toHaveBeenCalledWith("sync_preamble_content_cmd", {
       resourceId: "pre-1",
     });
@@ -312,8 +329,10 @@ describe("usePreambleLibrary", () => {
   it("warns when the library copy cannot be refreshed", async () => {
     mocks.state.allLoadedResources = [USER_PREAMBLE];
     invokeMock.mockImplementation(async (command: string) => {
-      if (command === "get_resources_by_collections_cmd") return [];
+      if (command === "get_resources_by_collections_cmd") return [USER_PREAMBLE];
       if (command === "fragment_preamble_cmd") return "% auto fragment";
+      if (command === "read_preamble_resource_cmd") return SAVED_TEXT;
+      if (command === "write_preamble_resource_cmd") return undefined;
       if (command === "sync_preamble_content_cmd") throw new Error("busy");
       throw new Error(`unexpected command ${command}`);
     });
@@ -322,13 +341,12 @@ describe("usePreambleLibrary", () => {
     await waitFor(() => expect(result.current.userEntries).toHaveLength(1));
     act(() => result.current.selectEntry("pre-1"));
     await waitFor(() => expect(result.current.content).toBe(SAVED_TEXT));
+    act(() => result.current.setContent(`${SAVED_TEXT}% edited\n`));
     await act(async () => {
       expect(await result.current.save()).toBe(true);
     });
 
-    expect(result.current.syncWarning).toBe(
-      "Saved to the file, but the library copy could not be refreshed.",
-    );
+    expect(result.current.syncWarning).toBe("Saved to disk. The library copy could not be refreshed.");
   });
 
   it("sets the default preamble through the settings store", async () => {
@@ -369,13 +387,8 @@ describe("usePreambleLibrary", () => {
     );
   });
 
-  it("assigns a preamble without dropping the file's other metadata", async () => {
+  it("assigns a preamble and publishes the canonical snapshot for the target file", async () => {
     mocks.state.resources = [FILE_RESOURCE];
-    mocks.typedState.loadTypedMetadata.mockResolvedValue({
-      chapters: ["ch-1"],
-      difficulty: "Easy",
-    });
-    mocks.typedState.saveTypedMetadata.mockResolvedValue(undefined);
     const { result } = renderLibrary();
 
     let assigned = false;
@@ -387,31 +400,30 @@ describe("usePreambleLibrary", () => {
     });
 
     expect(assigned).toBe(true);
-    expect(mocks.typedState.loadTypedMetadata).toHaveBeenCalledWith(
-      "file-1",
-      "file",
-    );
-    expect(mocks.typedState.saveTypedMetadata).toHaveBeenCalledWith("file-1", "file", {
-      chapters: ["ch-1"],
-      difficulty: "Easy",
+    expect(invokeMock).toHaveBeenCalledWith("assign_file_preamble_cmd", {
+      resourceId: FILE_RESOURCE.id,
       preambleId: "builtin:book",
     });
-    expect(result.current.notice).toBe(
-      "Assigned “Book” to the open file.",
+    expect(mocks.state.setResourceMetadataLocal).toHaveBeenCalledWith(
+      FILE_RESOURCE.id, { difficulty: 4, preambleId: "builtin:book" },
     );
+    expect(result.current.notice).toBe("Preamble selection updated for Chapter.");
   });
 
-  it("assigns to a file that has no typed row yet", async () => {
-    mocks.state.resources = [FILE_RESOURCE];
-    mocks.typedState.loadTypedMetadata.mockResolvedValue(null);
-    const { result } = renderLibrary();
+  it("keeps the explicit metadata target separate from the open tab, including on clear", async () => {
+    const target = { ...FILE_RESOURCE, id: "document-id", kind: "document", path: "/documents/selected.tex" };
+    mocks.state.resources = [FILE_RESOURCE, target];
+    const { result } = renderHook(() => usePreambleLibrary({
+      activeFilePath: FILE_RESOURCE.path,
+      targetResourceId: target.id,
+    }));
 
     await act(async () => {
-      await result.current.assignToFile("builtin:article", FILE_RESOURCE.path);
+      expect(await result.current.assignToFile(null)).toBe(true);
     });
-
-    expect(mocks.typedState.saveTypedMetadata).toHaveBeenCalledWith("file-1", "file", {
-      preambleId: "builtin:article",
+    expect(invokeMock).toHaveBeenCalledWith("assign_file_preamble_cmd", {
+      resourceId: target.id,
+      preambleId: null,
     });
   });
 
@@ -425,7 +437,7 @@ describe("usePreambleLibrary", () => {
 
     expect(assigned).toBe(false);
     expect(result.current.error).toBe(
-      "The open file is not a document in the library. Save it first.",
+      "Choose a LaTeX file in the library first.",
     );
   });
 
@@ -442,7 +454,8 @@ describe("usePreambleLibrary", () => {
       expect(await result.current.removeSelected()).toBe(true);
     });
 
-    expect(mocks.state.deleteResource).toHaveBeenCalledWith("pre-1");
+    expect(invokeMock).toHaveBeenCalledWith("remove_preamble_resource_cmd", { id: "pre-1" });
+    expect(mocks.state.removeResourceLocal).toHaveBeenCalledWith("pre-1");
     expect(mocks.settingsState.updateCompilationSetting).toHaveBeenCalledWith(
       "defaultFilePreamble",
       AUTO_PREAMBLE_ID,
@@ -454,26 +467,14 @@ describe("usePreambleLibrary", () => {
   });
 
   it("duplicates a built-in with the engine lines the compiler adds", async () => {
-    mocks.state.createResource.mockImplementation(async () => undefined);
-    mocks.state.updateResourceKind.mockResolvedValue(undefined);
     const { result } = renderLibrary();
 
-    // The created row is what the refresh returns.
-    const created: Resource = {
-      id: "pre-2",
-      path: "/library/preambles/article-copy.tex",
-      kind: "file",
-      collection: "Preambles",
-    };
-    mocks.state.createResource.mockImplementation(async () => {
-      fetchedRows = [created];
-    });
-
+    const path = "/library/preambles/article-copy.tex";
     let id: string | null = null;
     await act(async () => {
-      id = await result.current.duplicateEntry(
+      id = await result.current.createPreamble(
         "builtin:article",
-        created.path,
+        path,
         "Preambles",
       );
     });
@@ -482,12 +483,10 @@ describe("usePreambleLibrary", () => {
       (candidate) => candidate.id === "builtin:article",
     );
     expect(id).toBe("pre-2");
-    expect(mocks.state.createResource).toHaveBeenCalledWith(
-      created.path,
-      "Preambles",
-      composePreamble(template?.content ?? "", "pdflatex"),
-    );
-    expect(mocks.state.updateResourceKind).toHaveBeenCalledWith("pre-2", "preamble");
+    expect(invokeMock).toHaveBeenCalledWith("create_preamble_resource_cmd", {
+      path, collectionName: "Preambles",
+      content: composePreamble(template?.content ?? "", "pdflatex"),
+    });
     expect(invokeMock).toHaveBeenCalledWith("sync_preamble_content_cmd", {
       resourceId: "pre-2",
     });
@@ -521,5 +520,86 @@ describe("usePreambleLibrary", () => {
       expect(await result.current.renameSelected("   ")).toBe(false);
     });
     expect(mocks.state.renameResource).not.toHaveBeenCalled();
+  });
+
+  it("does not display stale content when a different entry is selected during a read", async () => {
+    let finishRead!: (value: string) => void;
+    readPreambleMock.mockReturnValue(new Promise<string>((resolve) => { finishRead = resolve; }));
+    fetchedRows = [USER_PREAMBLE];
+    const { result } = renderLibrary();
+    await waitFor(() => expect(result.current.userEntries).toHaveLength(1));
+    act(() => result.current.selectEntry(USER_PREAMBLE.id));
+    expect(result.current.loadingContent).toBe(true);
+    act(() => result.current.selectEntry("builtin:article"));
+    await act(async () => finishRead(SAVED_TEXT));
+    expect(result.current.loadingContent).toBe(false);
+    expect(result.current.content).toBe(BUILTIN_PREAMBLES[0].content);
+  });
+
+  it("keeps the draft after write failure and prevents simultaneous saves", async () => {
+    let failWrite!: (reason: Error) => void;
+    writePreambleMock.mockReturnValue(new Promise<void>((_resolve, reject) => { failWrite = reject; }));
+    fetchedRows = [USER_PREAMBLE];
+    const { result } = renderLibrary();
+    await waitFor(() => expect(result.current.userEntries).toHaveLength(1));
+    act(() => result.current.selectEntry(USER_PREAMBLE.id));
+    await waitFor(() => expect(result.current.content).toBe(SAVED_TEXT));
+    const draft = `${SAVED_TEXT}% unsaved`;
+    act(() => result.current.setContent(draft));
+    await act(async () => {
+      const save = result.current.save();
+      expect(await result.current.save()).toBe(false);
+      failWrite(new Error("Disk full"));
+      expect(await save).toBe(false);
+    });
+    expect(writePreambleMock).toHaveBeenCalledTimes(1);
+    expect(result.current.content).toBe(draft);
+    expect(result.current.dirty).toBe(true);
+    expect(result.current.error).toBe("Disk full");
+  });
+
+  it("tests the composed built-in for the selected file engine and clears the PDF on switch", async () => {
+    mocks.state.resources = [FILE_RESOURCE];
+    const { result } = renderHook(() => usePreambleLibrary({
+      activeFilePath: FILE_RESOURCE.path,
+      activeFileEngine: "xelatex",
+      activeFileSource: "% fragment",
+    }));
+    act(() => result.current.selectEntry("builtin:article"));
+    await act(async () => result.current.testCompile());
+    expect(invokeMock).toHaveBeenCalledWith("test_compile_preamble_cmd", {
+      content: composePreamble(BUILTIN_PREAMBLES[0].content, "xelatex"),
+      engine: "xelatex",
+    });
+    expect(result.current.testPdf).toBe("/test.pdf");
+    act(() => result.current.selectEntry("builtin:book"));
+    expect(result.current.testPdf).toBeNull();
+  });
+});
+
+describe("Preamble Library navigation", () => {
+  const withMantine = (child: ReactNode) => createElement(MantineProvider, { env: "test", children: child });
+
+  it("protects the draft through Back and keeps the dialog open on failed save", async () => {
+    fetchedRows = [USER_PREAMBLE];
+    const onBack = vi.fn();
+    const navigationGuard = { current: null };
+    render(withMantine(createElement(PreambleLibraryWorkspace, {
+      initialPreambleId: USER_PREAMBLE.id, onBack, onOpenResource: vi.fn(), navigationGuard,
+    })));
+    const editor = await screen.findByRole("textbox", { name: "LaTeX source" });
+    const draft = `${SAVED_TEXT}% from UI`;
+    fireEvent.change(editor, { target: { value: draft } });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+    expect(onBack).not.toHaveBeenCalled();
+    writePreambleMock.mockRejectedValueOnce(new Error("Disk full"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save and continue" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Disk full");
+    expect(editor).toHaveValue(draft);
+    expect(onBack).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save and continue" }));
+    await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+    expect(writePreambleMock).toHaveBeenLastCalledWith(USER_PREAMBLE.id, draft, SAVED_TEXT);
   });
 });
