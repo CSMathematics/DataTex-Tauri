@@ -133,6 +133,7 @@ interface SettingsPanelProps {
   ) => void;
   onResetLatexSyntaxTheme: (themeId: LatexEditorThemeId) => void;
   onResetAllLatexSyntaxColors: () => void;
+  onOpenPreambleLibrary?: () => void;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -157,6 +158,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onResetLatexSyntaxColorGroup,
   onResetLatexSyntaxTheme,
   onResetAllLatexSyntaxColors,
+  onOpenPreambleLibrary,
 }) => {
   const { t } = useTranslation();
   const [activeCategory, setActiveCategory] =
@@ -271,6 +273,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <CompilationSettings
             settings={settings.compilation}
             onUpdate={onUpdateCompilation}
+            onManagePreambles={onOpenPreambleLibrary}
           />
         );
       case "editor":

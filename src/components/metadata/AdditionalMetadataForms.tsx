@@ -1,6 +1,7 @@
 // Additional Typed Metadata Forms
 import React, { useEffect, useState } from "react";
 import {
+  Alert,
   Stack,
   Select,
   TextInput,
@@ -31,9 +32,13 @@ import { CreatableSelect, CreatableMultiSelect } from "./TypedMetadataForms";
 import { HierarchyEditor } from "./HierarchyEditor";
 import { ManageableSelect } from "./ManageableSelect";
 
-import { IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useDatabaseStore } from "../../stores/databaseStore";
-import { builtinPreambleOptions } from "../../data/preambles";
+import {
+  builtinPreambleOptions,
+  isMissingPreamble,
+  savedPreambleOptions,
+} from "../../data/preambles";
 
 const EMPTY_METADATA = {};
 
@@ -426,27 +431,24 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
   );
   const preambleOptions = [
     ...builtinPreambleOptions(),
-    ...availableResources
-      .filter((r) => r.kind === "preamble")
-      .map((r) => ({
-        value: r.id,
-        label: r.title || r.path.split(/[\/\\]/).pop() || r.id,
-      })),
+    ...savedPreambleOptions(availableResources),
   ];
+  // The selected preamble resource may have been deleted. Warn before the
+  // compile fails with "Preamble resource not found".
+  const missingPreamble = isMissingPreamble(
+    metadata.preambleId,
+    availableResources,
+  );
   const documentOptions = availableResources
     .filter((r) => r.kind === "document")
     .map((r) => ({
       value: r.id,
       label: r.title || r.path.split(/[\/\\]/).pop() || r.id,
     }));
-  if (
-    metadata.preambleId &&
-    !metadata.preambleId.startsWith("builtin:") &&
-    !preambleOptions.some((option) => option.value === metadata.preambleId)
-  ) {
+  if (missingPreamble) {
     preambleOptions.unshift({
-      value: metadata.preambleId,
-      label: metadata.preambleId,
+      value: metadata.preambleId!,
+      label: metadata.preambleId!,
     });
   }
   if (
@@ -541,6 +543,28 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
         searchable
         clearable
       />
+      {missingPreamble && (
+        <Alert
+          color="yellow"
+          variant="light"
+          icon={<IconAlertTriangle size={16} />}
+          title="Preamble resource not found"
+        >
+          <Stack gap="xs">
+            <Text size="sm">
+              This document points to a preamble that is not in the database, so
+              a compile will stop. Choose another preamble, or reset it to Auto.
+            </Text>
+            <Button
+              size="compact-sm"
+              variant="light"
+              onClick={() => handleChange("preambleId", undefined)}
+            >
+              Use Auto
+            </Button>
+          </Stack>
+        </Alert>
+      )}
 
       {/* Build Command */}
       <Select
@@ -1909,8 +1933,7 @@ export const InsMetadataForm: React.FC<InsMetadataFormProps> = ({
   );
   const dtxOptions = Array.from(dtxResources.values()).map((resource) => ({
     value: resource.id,
-    label:
-      resource.title || resource.path.split(/[\/\\]/).pop() || resource.id,
+    label: resource.title || resource.path.split(/[\/\\]/).pop() || resource.id,
   }));
   if (
     metadata.targetDtxId &&

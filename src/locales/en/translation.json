@@ -1,49 +1,32 @@
 {
   "common": {
-    "save": "Save",
     "cancel": "Cancel",
-    "delete": "Delete",
-    "edit": "Edit",
-    "create": "Create",
-    "open": "Open",
+    "clear": "Clear",
     "close": "Close",
-    "search": "Search",
-    "settings": "Settings",
-    "loading": "Loading...",
+    "create": "Create",
+    "delete": "Delete",
+    "download": "Download",
+    "edit": "Edit",
+    "empty": "Empty",
     "error": "Error",
-    "success": "Success",
-    "refresh": "Refresh",
     "filterFiles": "Filter files...",
+    "loading": "Loading...",
     "newFile": "New File",
     "newFolder": "New Folder",
-    "empty": "Empty",
-    "or": "OR",
     "noResults": "No results found",
-    "download": "Download",
+    "open": "Open",
+    "or": "OR",
     "print": "Print",
-    "rename": "Rename"
+    "refresh": "Refresh",
+    "rename": "Rename",
+    "save": "Save",
+    "search": "Search",
+    "settings": "Settings",
+    "success": "Success"
   },
   "file": {
     "expandAll": "Expand All",
     "collapseAll": "Collapse All"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "CTAN Packages",
-      "searchPlaceholder": "Search packages...",
-      "filterTopic": "Filter by topic",
-      "loadMore": "Load More... ({{remaining}} remaining)",
-      "noPackages": "No packages found matching \"{{query}}\"",
-      "visitHome": "Visit Home Page",
-      "visitCtan": "Visit CTAN Page",
-      "pkgInfo": "{{id}} Information",
-      "description": "Description",
-      "version": "Version",
-      "insertPkg": "Insert \\usepackage{{{id}}}",
-      "insertCount": "Insert {{count}}",
-      "wizardAvailable": "Wizard Available",
-      "selectPackage": "Select a package to view details"
-    }
   },
   "wizards": {
     "insertCode": "Insert Code",
@@ -111,10 +94,19 @@
         "label": "Default Engine",
         "description": "The engine used when no specific magic comment is found."
       },
-      "pdflatexPath": { "label": "pdfLaTeX Path" },
-      "xelatexPath": { "label": "XeLaTeX Path" },
-      "lualatexPath": { "label": "LuaLaTeX Path" },
-      "dvisvgmPath": { "label": "dvisvgm Path", "description": "Used by Graphics Studio for exact SVG previews. Enter an executable name or an absolute path." },
+      "pdflatexPath": {
+        "label": "pdfLaTeX Path"
+      },
+      "xelatexPath": {
+        "label": "XeLaTeX Path"
+      },
+      "lualatexPath": {
+        "label": "LuaLaTeX Path"
+      },
+      "dvisvgmPath": {
+        "label": "dvisvgm Path",
+        "description": "Used by Graphics Studio for exact SVG previews. Enter an executable name or an absolute path."
+      },
       "outputDirectory": {
         "label": "Output Directory",
         "description": "Directory for auxiliary files (relative to document)."
@@ -169,7 +161,8 @@
         "title": "Default Preamble",
         "description": "Used when a file has no preamble of its own.",
         "label": "Preamble for files",
-        "auto": "Auto (fragment)"
+        "auto": "Auto (fragment)",
+        "manage": "Manage preambles…"
       },
       "errorHandling": {
         "title": "Error Handling",
@@ -372,10 +365,6 @@
       "advanced": {
         "title": "Advanced Options",
         "description": "Additional database features",
-        "autoDetectPreambles": {
-          "label": "Auto-detect Preambles",
-          "description": "Automatically identify and categorize preamble files"
-        },
         "showFilePreview": {
           "label": "Show File Preview on Hover",
           "description": "Display file preview tooltip when hovering over items"
@@ -504,14 +493,38 @@
       "advanced": {
         "title": "Advanced Theme Editor",
         "description": "Override specific colors of the current theme. Changes are applied immediately.",
-        "appBg": { "label": "App Background", "description": "Main background behind the editor" },
-        "sidebarBg": { "label": "Sidebar Background", "description": "Left sidebar (activity bar)" },
-        "headerBg": { "label": "Header Background", "description": "Top navigation bar" },
-        "panelBg": { "label": "Panel Background", "description": "Side panels (files, database)" },
-        "statusBarBg": { "label": "Status Bar Background", "description": "Bottom status bar" },
-        "primaryColor": { "label": "Primary Color", "description": "Main accent color (buttons, highlights)" },
-        "accentColor": { "label": "Accent Color", "description": "Secondary accent (icons, active states)" },
-        "borderColor": { "label": "Border Color", "description": "Global border color" },
+        "appBg": {
+          "label": "App Background",
+          "description": "Main background behind the editor"
+        },
+        "sidebarBg": {
+          "label": "Sidebar Background",
+          "description": "Left sidebar (activity bar)"
+        },
+        "headerBg": {
+          "label": "Header Background",
+          "description": "Top navigation bar"
+        },
+        "panelBg": {
+          "label": "Panel Background",
+          "description": "Side panels (files, database)"
+        },
+        "statusBarBg": {
+          "label": "Status Bar Background",
+          "description": "Bottom status bar"
+        },
+        "primaryColor": {
+          "label": "Primary Color",
+          "description": "Main accent color (buttons, highlights)"
+        },
+        "accentColor": {
+          "label": "Accent Color",
+          "description": "Secondary accent (icons, active states)"
+        },
+        "borderColor": {
+          "label": "Border Color",
+          "description": "Global border color"
+        },
         "actions": "Actions",
         "resetOverrides": "Reset Overrides",
         "newThemeName": "New Theme Name",
@@ -529,16 +542,36 @@
         "navigation": "Navigation"
       },
       "actions": {
-        "file.save": { "description": "Save current file" },
-        "file.saveAll": { "description": "Save all files" },
-        "file.closeTab": { "description": "Close current tab" },
-        "file.newTemplate": { "description": "New file from template" },
-        "view.openSettings": { "description": "Open Settings" },
-        "editor.find": { "description": "Find in file" },
-        "editor.replace": { "description": "Find and replace" },
-        "compilation.build": { "description": "Compile current document" },
-        "view.toggleSidebar": { "description": "Toggle sidebar" },
-        "tools.packageBrowser": { "description": "Open Package Browser" }
+        "file.save": {
+          "description": "Save current file"
+        },
+        "file.saveAll": {
+          "description": "Save all files"
+        },
+        "file.closeTab": {
+          "description": "Close current tab"
+        },
+        "file.newTemplate": {
+          "description": "New file from template"
+        },
+        "view.openSettings": {
+          "description": "Open Settings"
+        },
+        "editor.find": {
+          "description": "Find in file"
+        },
+        "editor.replace": {
+          "description": "Find and replace"
+        },
+        "compilation.build": {
+          "description": "Compile current document"
+        },
+        "view.toggleSidebar": {
+          "description": "Toggle sidebar"
+        },
+        "tools.packageBrowser": {
+          "description": "Open Package Browser"
+        }
       },
       "modified": "Modified",
       "edit": "Edit Shortcut",
@@ -607,14 +640,12 @@
       "label": "Tools",
       "website": "Website",
       "wizards": "Wizards",
-      "preambleWizard": "Preamble Wizard",
       "tableWizard": "Table Wizard",
       "tikzWizard": "TikZ Wizard",
       "fancyhdrWizard": "FancyHDR Wizard",
       "pstricksWizard": "PSTricks Wizard",
-      "packageBrowser": "Package Browser",
       "settings": "Settings",
-      "packageGallery": "Package Gallery"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "Build",
@@ -658,7 +689,6 @@
     },
     "structure": "Structure",
     "symbols": "AMS Symbols",
-    "gallery": "Package Gallery",
     "search": "Search",
     "git": "Source Control",
     "settings": "Settings",
@@ -680,7 +710,6 @@
       "fontAwesome": "Font Awesome",
       "special": "Special"
     },
-    "openPackageDatabase": "Open Package Database",
     "selectCategory": "Select a category",
     "noStructure": "No structure found.",
     "projectFiles": "Project Folders",
@@ -689,7 +718,8 @@
     "openFolder": "Open Folder",
     "labelPrefix": "Label: ",
     "history": "History",
-    "outline": "Outline"
+    "outline": "Outline",
+    "preambles": "Preambles"
   },
   "packageStudio": {
     "title": "Package Studio",
@@ -830,8 +860,7 @@
     "sidebar": {
       "title": "Package Studio",
       "subtitle": "Native package builders",
-      "openStudio": "Open Studio",
-      "openCtan": "CTAN browser"
+      "openStudio": "Open Studio"
     }
   },
   "header": {
@@ -947,7 +976,6 @@
     "actions": {
       "emptyFile": "Empty File",
       "fromTemplate": "From Template",
-      "preambleWizard": "Preamble Wizard",
       "addExistingFile": "Add Existing File",
       "openInEditor": "Open in Editor",
       "revealInExplorer": "Reveal in Explorer",
@@ -983,13 +1011,109 @@
         "ins": "INS (Installer)"
       }
     },
+    "columns": {
+      "title": "Title",
+      "collection": "Database",
+      "kind": "Type",
+      "fieldId": "Field",
+      "chapters": "Chapters",
+      "sections": "Sections",
+      "subsections": "Subsections",
+      "difficulty": "Difficulty",
+      "fileTypeId": "File Type",
+      "exerciseTypes": "Exercise Type",
+      "solvedProoved": "Solved",
+      "preamble": "Preamble",
+      "requiredPackages": "Packages",
+      "bibliography": "Bibliography",
+      "documentTypeId": "Document Type",
+      "basicFolder": "Folder",
+      "subFolder": "Subfolder",
+      "date": "Date",
+      "preambleId": "Preamble",
+      "needsUpdate": "Needs Update",
+      "customTags": "Tags",
+      "tableTypeId": "Table Type",
+      "caption": "Caption",
+      "figureTypeId": "Figure Type",
+      "environment": "Environment",
+      "description": "Description",
+      "name": "Name",
+      "macroCommandTypeId": "Macro Type",
+      "builtIn": "Built-in",
+      "commandTypes": "Command Types",
+      "baseName": "Base Name",
+      "version": "Version",
+      "providesClasses": "Classes",
+      "providesPackages": "Packages",
+      "targetDtxId": "Target DTX",
+      "generatedFiles": "Generated Files"
+    },
+    "basket": {
+      "selectAll": "Select all visible .tex files",
+      "selectRow": "Select: {{title}}",
+      "notTex": "Only .tex files can be added.",
+      "selectedCount": "{{count}} selected",
+      "clear": "Clear",
+      "addToDocument": "Add to document",
+      "target": "Add to: {{title}}",
+      "noTarget": "Open a .tex document to add files.",
+      "preview": "Preview",
+      "newDoc": {
+        "menu": "New document from selection…",
+        "title": "New document from selection",
+        "note": "{{count}} files will be added in basket order.",
+        "name": "File name",
+        "mode": "Insertion method",
+        "modeInline": "Copy content",
+        "modeInput": "Link with \\input",
+        "preamble": "Preamble",
+        "preambleAuto": "Automatic (installed packages only)",
+        "create": "Create",
+        "cancel": "Cancel",
+        "failed": "Creation failed"
+      },
+      "tab": "Basket ({{count}})",
+      "order": "Insert order",
+      "empty": "The basket is empty.",
+      "code": "Code",
+      "pdf": "PDF",
+      "merged": "Combined",
+      "missingFiles": "Missing packages: {{list}}",
+      "pdfMissing": "There is no PDF for this file.",
+      "pdfStale": "The PDF is old and does not match the .tex file. Build it again.",
+      "pdfBuiltAt": "PDF: {{date}}",
+      "rebuild": "New PDF",
+      "compile": "Build PDF",
+      "buildFailed": "Compile failed:",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "remove": "Remove",
+      "sets": {
+        "open": "Saved selections",
+        "title": "Saved selections",
+        "saveLabel": "Save current selection",
+        "namePlaceholder": "e.g. Chapter 3 exercises",
+        "save": "Save",
+        "current": "The current selection has {{count}} files.",
+        "empty": "There are no saved selections.",
+        "count": "{{count}} files",
+        "load": "Load",
+        "delete": "Delete"
+      }
+    },
+    "dialogs": {
+      "texDocument": "TeX Document",
+      "texBibImages": "TeX/Bib/Images"
+    },
     "graph": {
       "title": "Graph View",
       "controls": {
         "zoomIn": "Zoom In",
         "zoomOut": "Zoom Out",
         "fitToView": "Fit to View",
-        "hide": "Hide"
+        "hide": "Hide",
+        "show": "Show"
       },
       "filters": "Filters",
       "packages": "Packages",
@@ -1010,7 +1134,7 @@
       "linkDistance": "Link Distance",
       "repulsion": "Repulsion",
       "nodesSummary": "{{nodes}} nodes · {{links}} links",
-      "nodeTooltip": "Name: {{name}}\nType: {{kind}}\nCollection: {{collection}}\nPath: {{path}}\nConnections: {{connections}}",
+      "nodeTooltip": "Name: {{name}}\\nType: {{kind}}\\nCollection: {{collection}}\\nPath: {{path}}\\nConnections: {{connections}}",
       "openFile": "Open File",
       "compileAction": "Compile",
       "revealInFolder": "Reveal in Folder",
@@ -1030,7 +1154,20 @@
     },
     "newFile": "New File",
     "newFolder": "New Folder",
-    "addFolder": "Add Folder"
+    "addFolder": "Add Folder",
+    "stats": {
+      "files": "Files",
+      "chapters": "Chapters",
+      "sections": "Sections",
+      "subsections": "Subsections",
+      "images": "Images",
+      "tags": "Tags",
+      "fileTypes": "File Types",
+      "updated": "Updated",
+      "noDatabasesLoaded": "No databases loaded."
+    },
+    "selectFileToImport": "Select File to Import",
+    "selectFolderToAdd": "Select Folder to Add"
   },
   "startPage": {
     "documentation": "Documentation",
@@ -1039,15 +1176,11 @@
     "emptyFileDesc": "Start from scratch with a blank document.",
     "openExisting": "Open Existing File",
     "openExistingDesc": "Browse and open a TeX file.",
-    "preambleWizard": "Preamble Wizard",
-    "preambleWizardDesc": "Configure page settings, packages, and fonts.",
     "databaseTools": "Database Tools",
     "examGenerator": "Exam Generator",
     "examGeneratorDesc": "Create exams automatically from valid exercises.",
     "browseDatabase": "Browse Database",
     "browseDatabaseDesc": "Manage files, tags, and metadata.",
-    "packageBrowser": "Package Browser",
-    "packageBrowserDesc": "Search and explore CTAN packages.",
     "recentProjects": "RECENT PROJECTS",
     "noRecentProjects": "No recent projects found.",
     "quickResources": "Quick Resources",
@@ -1058,7 +1191,9 @@
     "templates": "Templates",
     "viewAllTemplates": "View all templates",
     "title": "Start page",
-    "comingSoon": "Coming soon."
+    "comingSoon": "Coming soon.",
+    "preambles": "Preambles",
+    "preamblesDesc": "Browse and edit every preamble, including built-in templates."
   },
   "statusBar": {
     "ready": "Ready",
@@ -1200,5 +1335,67 @@
     "fetchModelsTooltip": "Fetch available models from API",
     "fetch": "Fetch",
     "model": "Model"
+  },
+  "preambles": {
+    "title": "Preambles",
+    "workspaceSubtitle": "{{engine}} · {{count}} preambles · edits are saved to the .tex file",
+    "selectPrompt": "Select a preamble on the left to read or edit it.",
+    "search": "Search preambles",
+    "noMatches": "No preamble matches.",
+    "generatedGroup": "Generated",
+    "builtinGroup": "Built-in",
+    "userGroup": "My preambles",
+    "generated": "Generated",
+    "readOnly": "Read-only",
+    "unsaved": "Unsaved",
+    "copy": "Copy content",
+    "duplicate": "Duplicate",
+    "testCompile": "Test compile",
+    "new": "New preamble",
+    "openLibrary": "Open the preamble library",
+    "backToEditor": "Back to editor",
+    "autoLabel": "Auto (fragment)",
+    "autoDescription": "Generated from the packages DataTeX detects for {{engine}}. It changes with the compilation engine.",
+    "autoError": "Could not generate the Auto preamble: {{error}}",
+    "builtinDescription": "A built-in template with engine lines added at compile time. Duplicate it to customize.",
+    "engineNotice": "TeX engine lines are added automatically when a file compiles. The editor shows the template as written.",
+    "sidebarDescription": "Read and edit built-in and saved preambles in one place.",
+    "emptyUserList": "No saved preambles yet. Create one from a built-in template.",
+    "details": "Details",
+    "detailsPlaceholder": "Details about the selected preamble appear here.",
+    "actions": "Actions",
+    "default": "Default",
+    "isDefault": "Default for new files",
+    "setDefault": "Set as default",
+    "assign": "Assign to open file",
+    "assignHint": "Open a document in the library to assign this preamble to it.",
+    "rename": "Rename",
+    "delete": "Remove from library",
+    "openTestPdf": "Open test PDF",
+    "path": "File",
+    "name": "Name",
+    "collection": "Collection",
+    "collectionPlaceholder": "Choose a collection",
+    "collectionRequired": "Choose a collection for the new preamble.",
+    "usedByCount": "Used by {{count}} file(s)",
+    "moreFiles": "+{{count}} more",
+    "createTitle": "New preamble",
+    "createHint": "You will pick where the .tex file is stored. Engine lines are added automatically for built-in copies.",
+    "duplicateTitle": "Duplicate preamble",
+    "renameTitle": "Rename preamble",
+    "deleteTitle": "Remove preamble",
+    "deleteConfirm": "Remove “{{name}}” from the library?",
+    "deleteWarning": "The preamble is removed from the library. The .tex file stays on disk, and any file still using it falls back to its stored copy.",
+    "fileName": "File name",
+    "nameRequired": "Give the preamble a file name.",
+    "startFrom": "Start from",
+    "blankTemplate": "Blank template",
+    "create": "Create",
+    "remove": "Remove",
+    "saveAndSwitch": "Save and switch",
+    "discardChanges": "Discard changes",
+    "unsavedChanges": "Unsaved changes",
+    "unsavedWarning": "The selected preamble has changes that have not been saved to the .tex file.",
+    "missingReferences": "Some files reference preambles that no longer exist: {{list}}"
   }
 }

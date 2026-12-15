@@ -19,7 +19,8 @@ export const BUILTIN_PREAMBLES: PreambleTemplate[] = [
   {
     id: "builtin:article",
     label: "Article (Standard)",
-    description: "Portable article class with common math and graphics packages",
+    description:
+      "Portable article class with common math and graphics packages",
     content: articlePreamble,
   },
   {
@@ -81,6 +82,49 @@ export const builtinPreambleOptions = () =>
     value: preamble.id,
     label: `${preamble.label} (built-in)`,
   }));
+
+/** The parts of a database resource that preamble selectors need. */
+export interface PreambleResourceLike {
+  id: string;
+  path: string;
+  kind: string;
+  title?: string | null;
+}
+
+/** Title, then file name, then id: the label shown in preamble selectors. */
+export const preambleResourceLabel = (resource: PreambleResourceLike): string =>
+  resource.title || resource.path.split(/[\\/]/).pop() || resource.id;
+
+/**
+ * Options for the saved preamble resources. Duplicate ids (the same resource
+ * loaded from more than one collection) are collapsed, last one winning.
+ */
+export const savedPreambleOptions = (
+  resources: PreambleResourceLike[],
+): { value: string; label: string }[] => {
+  const byId = new Map<string, PreambleResourceLike>();
+  for (const resource of resources) {
+    if (resource.kind === "preamble") byId.set(resource.id, resource);
+  }
+  return Array.from(byId.values()).map((resource) => ({
+    value: resource.id,
+    label: preambleResourceLabel(resource),
+  }));
+};
+
+/**
+ * True when a selected preamble points at a saved resource that is gone, so
+ * the form can warn before the compile fails. Built-in ids never go missing.
+ */
+export const isMissingPreamble = (
+  selectedId: string | undefined,
+  resources: PreambleResourceLike[],
+): boolean => {
+  if (!selectedId || selectedId.startsWith("builtin:")) return false;
+  return !resources.some(
+    (resource) => resource.kind === "preamble" && resource.id === selectedId,
+  );
+};
 
 export const getPreambleContent = (
   id: string,

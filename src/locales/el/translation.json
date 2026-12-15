@@ -1,49 +1,32 @@
 {
   "common": {
-    "save": "Αποθήκευση",
     "cancel": "Ακύρωση",
-    "delete": "Διαγραφή",
-    "edit": "Επεξεργασία",
-    "create": "Δημιουργία",
-    "open": "Άνοιγμα",
+    "clear": "Καθαρισμός",
     "close": "Κλείσιμο",
-    "search": "Αναζήτηση",
-    "settings": "Ρυθμίσεις",
-    "loading": "Φόρτωση...",
+    "create": "Δημιουργία",
+    "delete": "Διαγραφή",
+    "download": "Λήψη",
+    "edit": "Επεξεργασία",
+    "empty": "Κενό",
     "error": "Σφάλμα",
-    "success": "Επιτυχία",
-    "refresh": "Ανανέωση",
     "filterFiles": "Φιλτράρισμα αρχείων...",
+    "loading": "Φόρτωση...",
     "newFile": "Νέο Αρχείο",
     "newFolder": "Νέος Φάκελος",
-    "empty": "Κενό",
-    "or": "Ή",
     "noResults": "Δεν βρέθηκαν αποτελέσματα",
-    "download": "Λήψη",
+    "open": "Άνοιγμα",
+    "or": "Ή",
     "print": "Εκτύπωση",
-    "rename": "Μετονομασία"
+    "refresh": "Ανανέωση",
+    "rename": "Μετονομασία",
+    "save": "Αποθήκευση",
+    "search": "Αναζήτηση",
+    "settings": "Ρυθμίσεις",
+    "success": "Επιτυχία"
   },
   "file": {
     "expandAll": "Ανάπτυξη Όλων",
     "collapseAll": "Σύμπτυξη Όλων"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "Πακέτα CTAN",
-      "searchPlaceholder": "Αναζήτηση πακέτων...",
-      "filterTopic": "Φιλτράρισμα ανά θέμα",
-      "loadMore": "Φόρτωση Περισσότερων... (απομένουν {{remaining}})",
-      "noPackages": "Δεν βρέθηκαν πακέτα για \"{{query}}\"",
-      "visitHome": "Επίσκεψη στην Αρχική Σελίδα",
-      "visitCtan": "Επίσκεψη στη σελίδα CTAN",
-      "pkgInfo": "Πληροφορίες {{id}}",
-      "description": "Περιγραφή",
-      "version": "Έκδοση",
-      "insertPkg": "Εισαγωγή \\usepackage{{{id}}}",
-      "insertCount": "Εισαγωγή {{count}}",
-      "wizardAvailable": "Διαθέσιμος Οδηγός",
-      "selectPackage": "Επιλέξτε ένα πακέτο για προβολή λεπτομερειών"
-    }
   },
   "wizards": {
     "insertCode": "Εισαγωγή Κώδικα",
@@ -111,10 +94,19 @@
         "label": "Προεπιλεγμένη Μηχανή",
         "description": "Η μηχανή που χρησιμοποιείται όταν δεν βρίσκεται συγκεκριμένο magic comment."
       },
-      "pdflatexPath": { "label": "Διαδρομή pdfLaTeX" },
-      "xelatexPath": { "label": "Διαδρομή XeLaTeX" },
-      "lualatexPath": { "label": "Διαδρομή LuaLaTeX" },
-      "dvisvgmPath": { "label": "Διαδρομή dvisvgm", "description": "Χρησιμοποιείται από το Graphics Studio για ακριβή προεπισκόπηση SVG. Δώστε όνομα εκτελέσιμου ή απόλυτη διαδρομή." },
+      "pdflatexPath": {
+        "label": "Διαδρομή pdfLaTeX"
+      },
+      "xelatexPath": {
+        "label": "Διαδρομή XeLaTeX"
+      },
+      "lualatexPath": {
+        "label": "Διαδρομή LuaLaTeX"
+      },
+      "dvisvgmPath": {
+        "label": "Διαδρομή dvisvgm",
+        "description": "Χρησιμοποιείται από το Graphics Studio για ακριβή προεπισκόπηση SVG. Δώστε όνομα εκτελέσιμου ή απόλυτη διαδρομή."
+      },
       "outputDirectory": {
         "label": "Φάκελος Εξόδου",
         "description": "Φάκελος για βοηθητικά αρχεία (σχετικά με το έγγραφο)."
@@ -169,7 +161,8 @@
         "title": "Προεπιλεγμένο Preamble",
         "description": "Χρησιμοποιείται όταν ένα αρχείο δεν έχει δικό του preamble.",
         "label": "Preamble για αρχεία",
-        "auto": "Αυτόματο (fragment)"
+        "auto": "Αυτόματο (fragment)",
+        "manage": "Διαχείριση preambles…"
       },
       "errorHandling": {
         "title": "Χειρισμός Σφαλμάτων",
@@ -372,10 +365,6 @@
       "advanced": {
         "title": "Για Προχωρημένους",
         "description": "Πρόσθετα χαρακτηριστικά βάσης",
-        "autoDetectPreambles": {
-          "label": "Αυτόματη Ανίχνευση Προοιμίων",
-          "description": "Αυτόματη αναγνώριση και κατηγοριοποίηση αρχείων προοιμίου"
-        },
         "showFilePreview": {
           "label": "Εμφάνιση Προεπισκόπησης Αρχείου",
           "description": "Εμφάνιση tooltip προεπισκόπησης αρχείου κατά την αιώρηση πάνω από στοιχεία"
@@ -504,14 +493,38 @@
       "advanced": {
         "title": "Προηγμένος Επεξεργαστής Θέματος",
         "description": "Παράκαμψη συγκεκριμένων χρωμάτων του τρέχοντος θέματος. Οι αλλαγές εφαρμόζονται άμεσα.",
-        "appBg": { "label": "Φόντο Εφαρμογής", "description": "Κύριο φόντο πίσω από τον editor" },
-        "sidebarBg": { "label": "Φόντο Sidebar", "description": "Αριστερή πλευρική στήλη" },
-        "headerBg": { "label": "Φόντο Header", "description": "Πάνω μπάρα πλοήγησης" },
-        "panelBg": { "label": "Φόντο Panel", "description": "Πλευρικά panels (αρχεία, βάση)" },
-        "statusBarBg": { "label": "Φόντο Status Bar", "description": "Κάτω μπάρα κατάστασης" },
-        "primaryColor": { "label": "Κύριο Χρώμα", "description": "Κύριο χρώμα έμφασης (κουμπιά, highlights)" },
-        "accentColor": { "label": "Χρώμα Έμφασης", "description": "Δευτερεύουσα έμφαση (εικονίδια, ενεργές καταστάσεις)" },
-        "borderColor": { "label": "Χρώμα Περιγράμματος", "description": "Καολικό χρώμα περιγράμματος" },
+        "appBg": {
+          "label": "Φόντο Εφαρμογής",
+          "description": "Κύριο φόντο πίσω από τον editor"
+        },
+        "sidebarBg": {
+          "label": "Φόντο Sidebar",
+          "description": "Αριστερή πλευρική στήλη"
+        },
+        "headerBg": {
+          "label": "Φόντο Header",
+          "description": "Πάνω μπάρα πλοήγησης"
+        },
+        "panelBg": {
+          "label": "Φόντο Panel",
+          "description": "Πλευρικά panels (αρχεία, βάση)"
+        },
+        "statusBarBg": {
+          "label": "Φόντο Status Bar",
+          "description": "Κάτω μπάρα κατάστασης"
+        },
+        "primaryColor": {
+          "label": "Κύριο Χρώμα",
+          "description": "Κύριο χρώμα έμφασης (κουμπιά, highlights)"
+        },
+        "accentColor": {
+          "label": "Χρώμα Έμφασης",
+          "description": "Δευτερεύουσα έμφαση (εικονίδια, ενεργές καταστάσεις)"
+        },
+        "borderColor": {
+          "label": "Χρώμα Περιγράμματος",
+          "description": "Καολικό χρώμα περιγράμματος"
+        },
         "actions": "Ενέργειες",
         "resetOverrides": "Επαναφορά Παρακάμψεων",
         "newThemeName": "Όνομα Νέου Θέματος",
@@ -529,16 +542,36 @@
         "navigation": "Πλοήγηση"
       },
       "actions": {
-        "file.save": { "description": "Αποθήκευση τρέχοντος αρχείου" },
-        "file.saveAll": { "description": "Αποθήκευση όλων" },
-        "file.closeTab": { "description": "Κλείσιμο καρτέλας" },
-        "file.newTemplate": { "description": "Νέο αρχείο από πρότυπο" },
-        "view.openSettings": { "description": "Άνοιγμα Ρυθμίσεων" },
-        "editor.find": { "description": "Εύρεση στο αρχείο" },
-        "editor.replace": { "description": "Εύρεση και αντικατάσταση" },
-        "compilation.build": { "description": "Μεταγλώττιση εγγράφου" },
-        "view.toggleSidebar": { "description": "Εναλλαγή sidebar" },
-        "tools.packageBrowser": { "description": "Άνοιγμα Browser Πακέτων" }
+        "file.save": {
+          "description": "Αποθήκευση τρέχοντος αρχείου"
+        },
+        "file.saveAll": {
+          "description": "Αποθήκευση όλων"
+        },
+        "file.closeTab": {
+          "description": "Κλείσιμο καρτέλας"
+        },
+        "file.newTemplate": {
+          "description": "Νέο αρχείο από πρότυπο"
+        },
+        "view.openSettings": {
+          "description": "Άνοιγμα Ρυθμίσεων"
+        },
+        "editor.find": {
+          "description": "Εύρεση στο αρχείο"
+        },
+        "editor.replace": {
+          "description": "Εύρεση και αντικατάσταση"
+        },
+        "compilation.build": {
+          "description": "Μεταγλώττιση εγγράφου"
+        },
+        "view.toggleSidebar": {
+          "description": "Εναλλαγή sidebar"
+        },
+        "tools.packageBrowser": {
+          "description": "Άνοιγμα Browser Πακέτων"
+        }
       },
       "modified": "Τροποπο.",
       "edit": "Επεξεργασία",
@@ -606,14 +639,12 @@
       "label": "Εργαλεία",
       "website": "Ιστοσελίδα",
       "wizards": "Οδηγοί",
-      "preambleWizard": "Οδηγός Προοιμίου",
       "tableWizard": "Οδηγός Πίνακα",
       "tikzWizard": "Οδηγός TikZ",
       "fancyhdrWizard": "Οδηγός FancyHDR",
       "pstricksWizard": "Οδηγός PSTricks",
-      "packageBrowser": "Περιηγητής Πακέτων",
       "settings": "Ρυθμίσεις",
-      "packageGallery": "Συλλογή Πακέτων"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "Build",
@@ -657,7 +688,6 @@
     },
     "structure": "Δομή",
     "symbols": "Σύμβολα AMS",
-    "gallery": "Συλλογή Πακέτων",
     "search": "Αναζήτηση",
     "git": "Έλεγχος Πηγαίου Κώδικα",
     "settings": "Ρυθμίσεις",
@@ -679,7 +709,6 @@
       "fontAwesome": "Font Awesome",
       "special": "Ειδικά σύμβολα"
     },
-    "openPackageDatabase": "Άνοιγμα Βάσης Πακέτων",
     "selectCategory": "Επιλέξτε μια κατηγορία",
     "noStructure": "Δεν βρέθηκε δομή.",
     "projectFiles": "Φάκελοι Έργου",
@@ -688,7 +717,8 @@
     "openFolder": "Άνοιγμα Φακέλου",
     "labelPrefix": "Ετικέτα: ",
     "history": "Ιστορικό",
-    "outline": "Περίγραμμα"
+    "outline": "Περίγραμμα",
+    "preambles": "Preambles"
   },
   "packageStudio": {
     "title": "Package Studio",
@@ -829,8 +859,7 @@
     "sidebar": {
       "title": "Package Studio",
       "subtitle": "Native package builders",
-      "openStudio": "Άνοιγμα Studio",
-      "openCtan": "CTAN browser"
+      "openStudio": "Άνοιγμα Studio"
     }
   },
   "header": {
@@ -896,37 +925,37 @@
       "created": "Δημιουργήθηκε",
       "bibMessage": "Επιλέξτε μια εγγραφή βιβλιογραφίας για προβολή.",
       "bibliography": {
-        "entries": "Βιβλιογραφικές εγγραφές",
-        "citations": "Παραπομπές",
+        "entries": "Καταχωρήσεις βιβλιογραφίας",
+        "citations": "Αναφορές",
         "refresh": "Ανανέωση",
         "loading": "Φόρτωση βιβλιογραφίας...",
-        "scanning": "Σάρωση παραπομπών...",
-        "empty": "Δεν βρέθηκαν βιβλιογραφικές εγγραφές.",
-        "noCitations": "Δεν βρέθηκαν παραπομπές σε αυτό το resource.",
+        "scanning": "Σάρωση αναφορών...",
+        "empty": "Δεν βρέθηκαν καταχωρήσεις βιβλιογραφίας.",
+        "noCitations": "Δεν βρέθηκαν αναφορές σε αυτόν τον πόρο.",
         "linkSource": "Πηγή βιβλιογραφίας",
-        "sourcePlaceholder": "Επιλέξτε parsed .bib πηγή",
+        "sourcePlaceholder": "Επιλέξτε μια αναλυμένη πηγή .bib",
         "linkedSources": "Συνδεδεμένες πηγές",
         "link": "Σύνδεση",
         "autoLink": "Αυτόματη σύνδεση",
-        "autoLinkResult": "Συνδέθηκαν αυτόματα {{linked}} πηγή/ές. Δεν βρέθηκαν: {{unresolved}}, διφορούμενες: {{ambiguous}}.",
+        "autoLinkResult": "Αυτόματη σύνδεση {{linked}} πηγών. Άλυτα: {{unresolved}}, αμφίσημα: {{ambiguous}}.",
         "unlink": "Αποσύνδεση",
-        "globalFallback": "Όλες οι parsed πηγές",
-        "search": "Φίλτρο με κλειδί, τίτλο, συγγραφέα, DOI, tag...",
-        "filteredEntries": "{{shown}} / {{total}} εγγραφές",
-        "noFilteredEntries": "Καμία βιβλιογραφική εγγραφή δεν ταιριάζει στα φίλτρα.",
-        "noFilteredCitations": "Καμία παραπομπή δεν ταιριάζει στα φίλτρα.",
-        "declarations": "Εντοπισμένες δηλώσεις",
+        "globalFallback": "Όλες οι αναλυμένες πηγές",
+        "search": "Φιλτράρισμα κατά κλειδί, τίτλο, συγγραφέα, DOI, ετικέτα...",
+        "filteredEntries": "{{shown}} / {{total}} καταχωρήσεις",
+        "noFilteredEntries": "Καμία καταχώρηση βιβλιογραφίας δεν ταιριάζει με τα τρέχοντα φίλτρα.",
+        "noFilteredCitations": "Καμία αναφορά δεν ταιριάζει με τα τρέχοντα φίλτρα.",
+        "declarations": "Δηλώσεις που εντοπίστηκαν",
         "authors": "Συγγραφείς",
         "publisher": "Εκδότης",
         "statusFilters": {
-          "all": "Όλες",
-          "resolved": "Βρέθηκαν",
-          "missing": "Λείπουν",
-          "ambiguous": "Διφορούμενες"
+          "all": "Όλα",
+          "resolved": "Επιλύθηκε",
+          "missing": "Λείπει",
+          "ambiguous": "Αμφίσημο"
         },
-        "missing": "λείπουν",
-        "ambiguous": "διφορούμενες",
-        "resolved": "βρέθηκαν",
+        "missing": "λείπει",
+        "ambiguous": "αμφίσημο",
+        "resolved": "επιλύθηκε",
         "command": "Εντολή",
         "status": "Κατάσταση",
         "key": "Κλειδί",
@@ -946,7 +975,6 @@
     "actions": {
       "emptyFile": "Κενό Αρχείο",
       "fromTemplate": "Από Πρότυπο",
-      "preambleWizard": "Οδηγός Προοιμίου",
       "addExistingFile": "Προσθήκη Υπάρχοντος Αρχείου",
       "openInEditor": "Άνοιγμα στον Editor",
       "revealInExplorer": "Εμφάνιση στον Explorer",
@@ -982,13 +1010,109 @@
         "ins": "INS (Installer)"
       }
     },
+    "columns": {
+      "title": "Τίτλος",
+      "collection": "Βάση Δεδομένων",
+      "kind": "Τύπος",
+      "fieldId": "Πεδίο",
+      "chapters": "Κεφάλαια",
+      "sections": "Ενότητες",
+      "subsections": "Υποενότητες",
+      "difficulty": "Δυσκολία",
+      "fileTypeId": "Τύπος Αρχείου",
+      "exerciseTypes": "Τύπος Άσκησης",
+      "solvedProoved": "Λυμένο",
+      "preamble": "Preamble",
+      "requiredPackages": "Πακέτα",
+      "bibliography": "Βιβλιογραφία",
+      "documentTypeId": "Τύπος Εγγράφου",
+      "basicFolder": "Φάκελος",
+      "subFolder": "Υποφάκελος",
+      "date": "Ημερομηνία",
+      "preambleId": "Preamble",
+      "needsUpdate": "Χρειάζεται Ενημέρωση",
+      "customTags": "Ετικέτες",
+      "tableTypeId": "Τύπος Πίνακα",
+      "caption": "Λεζάντα",
+      "figureTypeId": "Τύπος Σχήματος",
+      "environment": "Περιβάλλον",
+      "description": "Περιγραφή",
+      "name": "Όνομα",
+      "macroCommandTypeId": "Τύπος Macro",
+      "builtIn": "Ενσωματωμένο",
+      "commandTypes": "Τύποι Εντολών",
+      "baseName": "Βασικό Όνομα",
+      "version": "Έκδοση",
+      "providesClasses": "Κλάσεις",
+      "providesPackages": "Πακέτα",
+      "targetDtxId": "Στόχος DTX",
+      "generatedFiles": "Παραγόμενα Αρχεία"
+    },
+    "basket": {
+      "selectAll": "Επιλογή όλων των ορατών αρχείων .tex",
+      "selectRow": "Επιλογή: {{title}}",
+      "notTex": "Μόνο αρχεία .tex μπορούν να προστεθούν.",
+      "selectedCount": "{{count}} επιλεγμένα",
+      "clear": "Καθαρισμός",
+      "addToDocument": "Προσθήκη στο έγγραφο",
+      "target": "Προσθήκη σε: {{title}}",
+      "noTarget": "Ανοίξτε ένα έγγραφο .tex για να προσθέσετε αρχεία.",
+      "preview": "Προεπισκόπηση",
+      "newDoc": {
+        "menu": "Νέο έγγραφο από την επιλογή…",
+        "title": "Νέο έγγραφο από την επιλογή",
+        "note": "{{count}} αρχεία θα προστεθούν με τη σειρά του καλαθιού.",
+        "name": "Όνομα αρχείου",
+        "mode": "Τρόπος εισαγωγής",
+        "modeInline": "Αντιγραφή περιεχομένου",
+        "modeInput": "Σύνδεση με \\input",
+        "preamble": "Preamble",
+        "preambleAuto": "Αυτόματο (μόνο εγκατεστημένα πακέτα)",
+        "create": "Δημιουργία",
+        "cancel": "Άκυρο",
+        "failed": "Η δημιουργία απέτυχε"
+      },
+      "tab": "Καλάθι ({{count}})",
+      "order": "Σειρά εισαγωγής",
+      "empty": "Το καλάθι είναι άδειο.",
+      "code": "Κώδικας",
+      "pdf": "PDF",
+      "merged": "Συνδυασμένο",
+      "missingFiles": "Πακέτα που λείπουν: {{list}}",
+      "pdfMissing": "Δεν υπάρχει PDF για αυτό το αρχείο.",
+      "pdfStale": "Το PDF είναι παλιό και δεν ταιριάζει με το αρχείο .tex. Δημιουργήστε το ξανά.",
+      "pdfBuiltAt": "PDF: {{date}}",
+      "rebuild": "Νέο PDF",
+      "compile": "Δημιουργία PDF",
+      "buildFailed": "Η μεταγλώττιση απέτυχε:",
+      "moveUp": "Μετακίνηση πάνω",
+      "moveDown": "Μετακίνηση κάτω",
+      "remove": "Αφαίρεση",
+      "sets": {
+        "open": "Αποθηκευμένες επιλογές",
+        "title": "Αποθηκευμένες επιλογές",
+        "saveLabel": "Αποθήκευση τρέχουσας επιλογής",
+        "namePlaceholder": "π.χ. Ασκήσεις κεφαλαίου 3",
+        "save": "Αποθήκευση",
+        "current": "Η τρέχουσα επιλογή έχει {{count}} αρχεία.",
+        "empty": "Δεν υπάρχουν αποθηκευμένες επιλογές.",
+        "count": "{{count}} αρχεία",
+        "load": "Φόρτωση",
+        "delete": "Διαγραφή"
+      }
+    },
+    "dialogs": {
+      "texDocument": "Έγγραφο TeX",
+      "texBibImages": "TeX/Bib/Εικόνες"
+    },
     "graph": {
       "title": "Προβολή Γράφου",
       "controls": {
         "zoomIn": "Μεγέθυνση",
         "zoomOut": "Σμίκρυνση",
         "fitToView": "Προσαρμογή",
-        "hide": "Απόκρυψη"
+        "hide": "Απόκρυψη",
+        "show": "Εμφάνιση"
       },
       "filters": "Φίλτρα",
       "packages": "Πακέτα",
@@ -1004,18 +1128,18 @@
       "radial": "Ακτινική",
       "view": "Προβολή",
       "focusMode": "Εστίαση",
-      "groupByCollection": "Ομαδοποίηση ανά συλλογή",
+      "groupByCollection": "Ομαδοποίηση κατά συλλογή",
       "physics": "Φυσική",
       "linkDistance": "Απόσταση",
       "repulsion": "Άπωση",
-      "nodesSummary": "{{nodes}} κόμβοι · {{links}} συνδέσεις",
-      "nodeTooltip": "Όνομα: {{name}}\nΤύπος: {{kind}}\nΣυλλογή: {{collection}}\nΔιαδρομή: {{path}}\nΣυνδέσεις: {{connections}}",
+      "nodesSummary": "{{nodes}} κόμβοι · {{links}} σύνδεσμοι",
+      "nodeTooltip": "Όνομα: {{name}}\\nΤύπος: {{kind}}\\nΣυλλογή: {{collection}}\\nΔιαδρομή: {{path}}\\nΣυνδέσεις: {{connections}}",
       "openFile": "Άνοιγμα αρχείου",
       "compileAction": "Μεταγλώττιση",
       "revealInFolder": "Εμφάνιση στον φάκελο",
       "legend": {
         "title": "Υπόμνημα",
-        "toggleHint": "Κλικ για απόκρυψη ή εμφάνιση αυτού του τύπου αρχείου",
+        "toggleHint": "Κάντε κλικ για απόκρυψη ή εμφάνιση αυτού του τύπου αρχείου",
         "document": "Έγγραφο",
         "preamble": "Προοίμιο",
         "dependency": "Εξάρτηση",
@@ -1029,22 +1153,31 @@
     },
     "newFile": "Νέο Αρχείο",
     "newFolder": "Νέος Φάκελος",
-    "addFolder": "Προσθήκη Φακέλου"
+    "addFolder": "Προσθήκη Φακέλου",
+    "stats": {
+      "files": "Αρχεία",
+      "chapters": "Κεφάλαια",
+      "sections": "Ενότητες",
+      "subsections": "Υποενότητες",
+      "images": "Εικόνες",
+      "tags": "Ετικέτες",
+      "fileTypes": "Τύποι αρχείων",
+      "updated": "Ενημερώθηκε",
+      "noDatabasesLoaded": "Δεν έχουν φορτωθεί βάσεις δεδομένων."
+    },
+    "selectFileToImport": "Επιλογή αρχείου για εισαγωγή",
+    "selectFolderToAdd": "Επιλογή φακέλου για προσθήκη"
   },
   "startPage": {
     "documentation": "Τεκμηρίωση",
     "getStarted": "Ξεκινηστε",
     "emptyFile": "Κενό Αρχείο",
     "emptyFileDesc": "Ξεκινήστε από την αρχή με ένα κενό έγγραφο.",
-    "preambleWizard": "Οδηγός Προοιμίου",
-    "preambleWizardDesc": "Ρυθμίστε τη σελίδα, τα πακέτα και τις γραμματοσειρές.",
     "databaseTools": "Εργαλεια Βασης",
     "examGenerator": "Εργαλείο Διαγωνισμάτων",
     "examGeneratorDesc": "Δημιουργήστε διαγωνίσματα αυτόματα από ασκήσεις.",
     "browseDatabase": "Βάσεις Δεδομένων",
     "browseDatabaseDesc": "Διαχειριστείτε αρχεία, ετικέτες και μεταδεδομένα.",
-    "packageBrowser": "Περιηγητής Πακέτων",
-    "packageBrowserDesc": "Αναζητήστε και εξερευνήστε πακέτα CTAN.",
     "recentProjects": "ΠΡΟΣΦΑΤΑ ΕΡΓΑ",
     "noRecentProjects": "Δεν βρέθηκαν πρόσφατα έργα.",
     "quickResources": "Χρησιμα links",
@@ -1055,7 +1188,9 @@
     "templates": "Προτυπα",
     "viewAllTemplates": "Προβολή όλων των προτύπων",
     "title": "Αρχική σελίδα",
-    "comingSoon": "Έρχεται σύντομα."
+    "comingSoon": "Έρχεται σύντομα.",
+    "preambles": "Preambles",
+    "preamblesDesc": "Δες και επεξεργάσου κάθε preamble, μαζί με τα ενσωματωμένα πρότυπα."
   },
   "statusBar": {
     "ready": "Έτοιμο",
@@ -1183,5 +1318,67 @@
     "fetchModelsTooltip": "Λήψη διαθέσιμων μοντέλων από το API",
     "fetch": "Λήψη",
     "model": "Μοντέλο"
+  },
+  "preambles": {
+    "title": "Preambles",
+    "workspaceSubtitle": "{{engine}} · {{count}} preambles · οι αλλαγές αποθηκεύονται στο αρχείο .tex",
+    "selectPrompt": "Διάλεξε ένα preamble από αριστερά για να το δεις ή να το επεξεργαστείς.",
+    "search": "Αναζήτηση preambles",
+    "noMatches": "Κανένα preamble δεν ταιριάζει.",
+    "generatedGroup": "Παραγόμενα",
+    "builtinGroup": "Ενσωματωμένα",
+    "userGroup": "Τα preambles μου",
+    "generated": "Παραγόμενο",
+    "readOnly": "Μόνο ανάγνωση",
+    "unsaved": "Μη αποθηκευμένο",
+    "copy": "Αντιγραφή περιεχομένου",
+    "duplicate": "Αντίγραφο",
+    "testCompile": "Δοκιμαστική μεταγλώττιση",
+    "new": "Νέο preamble",
+    "openLibrary": "Άνοιγμα της βιβλιοθήκης preambles",
+    "backToEditor": "Πίσω στον editor",
+    "autoLabel": "Αυτόματο (fragment)",
+    "autoDescription": "Παράγεται από τα πακέτα που ανιχνεύει το DataTeX για {{engine}}. Αλλάζει με τον μηχανή μεταγλώττισης.",
+    "autoError": "Δεν ήταν δυνατή η παραγωγή του αυτόματου preamble: {{error}}",
+    "builtinDescription": "Ενσωματωμένο πρότυπο· οι γραμμές μηχανής προστίθενται κατά τη μεταγλώττιση. Δημιούργησε αντίγραφο για να το προσαρμόσεις.",
+    "engineNotice": "Οι γραμμές του TeX engine προστίθενται αυτόματα όταν μεταγλωττίζεται ένα αρχείο. Ο editor δείχνει το πρότυπο όπως είναι γραμμένο.",
+    "sidebarDescription": "Δες και επεξεργάσου ενσωματωμένα και αποθηκευμένα preambles σε ένα σημείο.",
+    "emptyUserList": "Δεν υπάρχουν αποθηκευμένα preambles. Δημιούργησε ένα από ένα ενσωματωμένο πρότυπο.",
+    "details": "Λεπτομέρειες",
+    "detailsPlaceholder": "Οι λεπτομέρειες του επιλεγμένου preamble εμφανίζονται εδώ.",
+    "actions": "Ενέργειες",
+    "default": "Προεπιλεγμένο",
+    "isDefault": "Προεπιλογή για νέα αρχεία",
+    "setDefault": "Ορισμός ως προεπιλογή",
+    "assign": "Ανάθεση στο ανοιχτό αρχείο",
+    "assignHint": "Άνοιξε ένα έγγραφο στη βιβλιοθήκη για να του αναθέσεις αυτό το preamble.",
+    "rename": "Μετονομασία",
+    "delete": "Αφαίρεση από τη βιβλιοθήκη",
+    "openTestPdf": "Άνοιγμα δοκιμαστικού PDF",
+    "path": "Αρχείο",
+    "name": "Όνομα",
+    "collection": "Συλλογή",
+    "collectionPlaceholder": "Διάλεξε συλλογή",
+    "collectionRequired": "Διάλεξε συλλογή για το νέο preamble.",
+    "usedByCount": "Χρησιμοποιείται από {{count}} αρχείο(α)",
+    "moreFiles": "+{{count}} ακόμη",
+    "createTitle": "Νέο preamble",
+    "createHint": "Θα διαλέξεις πού θα αποθηκευτεί το αρχείο .tex. Οι γραμμές μηχανής προστίθενται αυτόματα για αντίγραφα ενσωματωμένων.",
+    "duplicateTitle": "Αντιγραφή preamble",
+    "renameTitle": "Μετονομασία preamble",
+    "deleteTitle": "Αφαίρεση preamble",
+    "deleteConfirm": "Αφαίρεση του «{{name}}» από τη βιβλιοθήκη;",
+    "deleteWarning": "Το preamble αφαιρείται από τη βιβλιοθήκη. Το αρχείο .tex μένει στον δίσκο, και όποιο αρχείο το χρησιμοποιεί πέφτει στο αποθηκευμένο αντίγραφό του.",
+    "fileName": "Όνομα αρχείου",
+    "nameRequired": "Δώσε ένα όνομα αρχείου στο preamble.",
+    "startFrom": "Αφετηρία",
+    "blankTemplate": "Κενό πρότυπο",
+    "create": "Δημιουργία",
+    "remove": "Αφαίρεση",
+    "saveAndSwitch": "Αποθήκευση και αλλαγή",
+    "discardChanges": "Απόρριψη αλλαγών",
+    "unsavedChanges": "Μη αποθηκευμένες αλλαγές",
+    "unsavedWarning": "Το επιλεγμένο preamble έχει αλλαγές που δεν έχουν αποθηκευτεί στο αρχείο .tex.",
+    "missingReferences": "Κάποια αρχεία δείχνουν σε preambles που δεν υπάρχουν πια: {{list}}"
   }
 }

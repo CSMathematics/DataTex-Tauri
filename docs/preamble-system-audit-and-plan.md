@@ -2,6 +2,11 @@
 
 Ημερομηνία: 2026-12-14
 
+> **Σημείωση (2026-12-15):** Το έγγραφο καταγράφει την κατάσταση *πριν* την
+> υλοποίηση της Preamble Library. Το Preamble Wizard και το Package
+> Gallery/Browser έχουν πλέον αφαιρεθεί· η προβολή και διαχείριση preambles
+> γίνεται από το Preambles workspace (βλ. `docs/preamble-library-plan.md`).
+
 ## 1. Σύνοψη
 
 Ένα μεμονωμένο `.tex` αρχείο (fragment) δεν περιέχει preamble. Για να μεταγλωττιστεί
@@ -245,7 +250,10 @@ Document με `preambleId` χρησιμοποιεί το preamble. Το log δε
 - [x] Default preamble για files στις ρυθμίσεις.
 - [x] Shell escape, μοναδικό temp file, ασφαλή πακέτα, έλεγχος διπλού class.
 - [x] Preambles Manager MVP (λίστα, edit, create, default, validation).
-- [x] Tests για σύνθεση και built-ins.
-- [ ] Test compile μέσα στον manager.
-- [ ] Χρήση/usage count και delete/duplicate.
-- [ ] Συγχρονισμός `resource_preambles.content` με το αρχείο.
+- [x] Tests για σύνθεση, built-ins, validation και επιλογές/έλλειψη preamble.
+- [x] Test compile μέσα στον manager, με το engine των ρυθμίσεων.
+- [x] Χρήση/usage count, rename, duplicate και delete (το `.tex` μένει στον δίσκο).
+- [x] Διαγνωστικά: το compile error αναφέρει το preamble που εφαρμόστηκε.
+- [x] Προειδοποίηση «Preamble resource not found» και «Use Auto» στα metadata.
+- [x] Καθαρισμός ρυθμίσεων: αφαιρέθηκε το νεκρό `autoDetectPreambles`.
+- [x] Συγχρονισμός `resource_preambles.content` με το αρχείο.

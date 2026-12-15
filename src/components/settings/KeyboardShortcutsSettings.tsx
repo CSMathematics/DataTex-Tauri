@@ -87,12 +87,6 @@ const SHORTCUT_DEFINITIONS: ShortcutDef[] = [
     description: "Toggle sidebar",
     defaultKeys: "Ctrl+B",
   },
-  {
-    id: "tools.packageBrowser",
-    category: "Navigation",
-    description: "Open Package Browser",
-    defaultKeys: "Ctrl+Shift+P",
-  },
 ];
 
 export const KeyboardShortcutsSettings: React.FC = () => {

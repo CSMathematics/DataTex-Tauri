@@ -44,6 +44,7 @@ import {
 import {
   IconLayoutBottombarCollapseFilled,
   IconLayoutSidebarLeftCollapseFilled,
+  IconMathFunction,
 } from "@tabler/icons-react";
 import { writeText, readText } from "@tauri-apps/plugin-clipboard-manager";
 import { AppTab } from "./Sidebar";
@@ -51,6 +52,8 @@ import { StartPage } from "./StartPage";
 import { EditorToolbar } from "./EditorToolbar";
 import { DocumentActions } from "./DocumentActions";
 import { LeftMathToolbar } from "./LeftMathToolbar";
+import { SymbolPanel } from "./SymbolPanel";
+import type { SymbolCategory } from "../wizards/preamble/SymbolDB";
 import { EditorSettings } from "../../hooks/useSettings";
 import { LogPanel } from "../ui/LogPanel";
 import { LogEntry } from "../../utils/logParser";
@@ -138,7 +141,7 @@ interface EditorAreaProps {
 
   // Start Page Props
   onCreateEmpty: () => void;
-  onOpenWizard: () => void;
+  onOpenPreambleLibrary?: () => void;
   onCreateFromTemplate: (code: string) => void;
 
   recentProjects?: string[];
@@ -153,12 +156,18 @@ interface EditorAreaProps {
   onCloseLogPanel?: () => void;
   onJumpToLine?: (line: number) => void;
 
+  /**
+   * Inserts text at the editor selection. The symbols panel lives here, next
+   * to the document it edits, so it takes the same callback as the other
+   * insert surfaces instead of reaching for a Monaco instance ref.
+   */
+  onInsertText?: (code: string) => void;
+
   // New Props
   onCursorChange?: (line: number, column: number) => void;
   onSyncTexForward?: (line: number, column: number) => void;
   spellCheckEnabled?: boolean;
   onOpenFileFromTable?: (path: string) => void;
-  onOpenPackageBrowser?: () => void;
   onOpenTemplateModal?: () => void;
   onOpenFile?: (path: string) => void;
   onOpenFileDialog?: () => void;
@@ -402,13 +411,12 @@ export const EditorArea = React.memo<EditorAreaProps>(
     onStopCompile,
     onSave,
     onCreateEmpty,
-    onOpenWizard,
+    onOpenPreambleLibrary,
     onCreateFromTemplate,
     recentProjects = [],
     onOpenRecent,
     onOpenDatabase,
     onOpenExamGenerator,
-    onOpenPackageBrowser,
     onOpenTemplateModal,
     editorSettings,
     logEntries,
@@ -423,6 +431,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
     onOpenFileDialog,
     lspClient,
     shortcuts,
+    onInsertText,
   }) => {
     const { t } = useTranslation();
     const activeFile = files.find((f) => f.id === activeFileId);
@@ -517,6 +526,11 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const [showLeftMathToolbar, setShowLeftMathToolbar] = React.useState(true);
     const [showTopEditorToolbar, setShowTopEditorToolbar] =
       React.useState(true);
+    // The palette starts closed: it takes horizontal room from the document.
+    // The category is remembered across open/close cycles.
+    const [showSymbolPanel, setShowSymbolPanel] = React.useState(false);
+    const [symbolCategory, setSymbolCategory] =
+      React.useState<SymbolCategory>("greek");
 
     // Local state for compile engine
     const [selectedEngine, setSelectedEngine] =
@@ -534,6 +548,22 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const handleToggleMathToolbar = useCallback(
       () => setShowLeftMathToolbar((prev) => !prev),
       [],
+    );
+    const handleToggleSymbolPanel = useCallback(
+      () => setShowSymbolPanel((prev) => !prev),
+      [],
+    );
+    const handleCloseSymbolPanel = useCallback(
+      () => setShowSymbolPanel(false),
+      [],
+    );
+    const handleSelectSymbolCategory = useCallback(
+      (category: SymbolCategory) => setSymbolCategory(category),
+      [],
+    );
+    const handleInsertSymbol = useCallback(
+      (code: string) => onInsertText?.(code),
+      [onInsertText],
     );
     const handleSaveClick = useCallback(() => onSave?.(), [onSave]);
 
@@ -1364,7 +1394,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                   <Menu.Target>
                     <Tooltip label={t("menu.file.newFile")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         aria-label={t("menu.file.newFile")}
@@ -1384,16 +1414,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     <Menu.Item onClick={onOpenTemplateModal}>
                       {t("database.actions.fromTemplate")}
                     </Menu.Item>
-                    <Menu.Item onClick={onOpenWizard}>
-                      {t("menu.tools.preambleWizard")}
-                    </Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
 
                 {/* Open File Button */}
                 <Tooltip label={t("menu.file.openFile")}>
                   <ActionIcon
-                    size="xs"
+                    size="sm"
                     variant="subtle"
                     color="gray.5"
                     onClick={handleOpenFile}
@@ -1413,7 +1440,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                   <>
                     <Tooltip label={t("editorActionBar.saveTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleSaveClick}
@@ -1432,7 +1459,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     ></Box>
                     <Tooltip label={t("editorActionBar.copyTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleCopy}
@@ -1446,7 +1473,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     </Tooltip>
                     <Tooltip label={t("editorActionBar.cutTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleCut}
@@ -1460,7 +1487,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     </Tooltip>
                     <Tooltip label={t("editorActionBar.pasteTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handlePaste}
@@ -1474,7 +1501,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     </Tooltip>
                     <Tooltip label={t("editorActionBar.undoTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleUndo}
@@ -1488,7 +1515,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     </Tooltip>
                     <Tooltip label={t("editorActionBar.redoTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleRedo}
@@ -1502,7 +1529,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     </Tooltip>
                     <Tooltip label={t("editorActionBar.findTooltip")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleFind}
@@ -1518,7 +1545,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                     {/* Insert Image Button */}
                     <Tooltip label={t("editorActionBar.insertImage")}>
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleInsertImage}
@@ -1539,7 +1566,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                       }
                     >
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleToggleTopToolbar}
@@ -1562,7 +1589,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
                       }
                     >
                       <ActionIcon
-                        size="xs"
+                        size="sm"
                         variant="subtle"
                         color="gray.5"
                         onClick={handleToggleMathToolbar}
@@ -1573,6 +1600,36 @@ export const EditorArea = React.memo<EditorAreaProps>(
                         }
                       >
                         <IconLayoutSidebarLeftCollapseFilled />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip
+                      label={
+                        showSymbolPanel
+                          ? t("editorActionBar.hideSymbols", {
+                              defaultValue: "Hide symbols",
+                            })
+                          : t("editorActionBar.showSymbols", {
+                              defaultValue: "Show symbols",
+                            })
+                      }
+                    >
+                      <ActionIcon
+                        size="sm"
+                        variant={showSymbolPanel ? "light" : "subtle"}
+                        color={showSymbolPanel ? "blue" : "gray.5"}
+                        onClick={handleToggleSymbolPanel}
+                        aria-label={
+                          showSymbolPanel
+                            ? t("editorActionBar.hideSymbols", {
+                                defaultValue: "Hide symbols",
+                              })
+                            : t("editorActionBar.showSymbols", {
+                                defaultValue: "Show symbols",
+                              })
+                        }
+                        aria-pressed={showSymbolPanel}
+                      >
+                        <IconMathFunction style={{ width: 16, height: 16 }} />
                       </ActionIcon>
                     </Tooltip>
                   </>
@@ -1646,6 +1703,14 @@ export const EditorArea = React.memo<EditorAreaProps>(
                 >
                   {!EDITOR_HOST_ENABLED && editorView}
                 </Box>
+                {isTexFile && showSymbolPanel && (
+                  <SymbolPanel
+                    activeCategory={symbolCategory}
+                    onSelectCategory={handleSelectSymbolCategory}
+                    onInsert={handleInsertSymbol}
+                    onClose={handleCloseSymbolPanel}
+                  />
+                )}
               </Box>
               {showLogPanel && (
                 <Box
@@ -1671,14 +1736,13 @@ export const EditorArea = React.memo<EditorAreaProps>(
           ) : activeFile?.type === "start-page" ? (
             <StartPage
               onCreateEmpty={onCreateEmpty}
-              onOpenWizard={onOpenWizard}
+              onOpenPreambleLibrary={onOpenPreambleLibrary ?? (() => {})}
               onCreateFromTemplate={onCreateFromTemplate}
               onOpenFile={onOpenFileDialog}
               recentProjects={recentProjects}
               onOpenRecent={onOpenRecent!}
               onOpenDatabase={onOpenDatabase!}
               onOpenExamGenerator={onOpenExamGenerator!}
-              onOpenPackageBrowser={onOpenPackageBrowser!}
               onOpenTemplateModal={onOpenTemplateModal!}
             />
           ) : activeFile?.type === "git-view" && activeFile.gitData ? (

@@ -20,7 +20,6 @@ import {
   faBookOpen,
   faBoxOpen,
   faCode,
-  faDatabase,
   faFileLines,
   faImage,
   faLayerGroup,
@@ -39,7 +38,6 @@ import {
 interface PackageStudioSidebarPanelProps {
   activeBuilderId?: string | null;
   onOpenWorkspace: (builderId?: string) => void;
-  onOpenLegacyBrowser: () => void;
 }
 
 type CategoryMeta = {
@@ -60,7 +58,7 @@ const CATEGORY_META: Record<BuilderCategory, CategoryMeta> = {
 
 export const PackageStudioSidebarPanel: React.FC<
 PackageStudioSidebarPanelProps
-> = ({ activeBuilderId, onOpenWorkspace, onOpenLegacyBrowser }) => {
+> = ({ activeBuilderId, onOpenWorkspace }) => {
   const { t } = useTranslation();
   const [builders, setBuilders] = useState<BuilderDescriptor[]>([]);
   const [query, setQuery] = useState("");
@@ -159,18 +157,6 @@ PackageStudioSidebarPanelProps
     >
     {t("packageStudio.sidebar.openStudio", {
       defaultValue: "Open Studio",
-    })}
-    </Button>
-    <Button
-    size="xs"
-    variant="subtle"
-    color="gray"
-    fullWidth
-    leftSection={<FontAwesomeIcon icon={faDatabase} />}
-    onClick={onOpenLegacyBrowser}
-    >
-    {t("packageStudio.sidebar.openCtan", {
-      defaultValue: "CTAN browser",
     })}
     </Button>
     </Stack>

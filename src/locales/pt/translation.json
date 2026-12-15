@@ -1,45 +1,28 @@
 {
   "common": {
-    "save": "Salvar",
     "cancel": "Cancelar",
-    "delete": "Excluir",
-    "edit": "Editar",
-    "create": "Criar",
-    "open": "Abrir",
+    "clear": "Limpar",
     "close": "Fechar",
-    "search": "Pesquisar",
-    "settings": "Configurações",
-    "loading": "Carregando...",
+    "create": "Criar",
+    "delete": "Excluir",
+    "download": "Baixar",
+    "edit": "Editar",
+    "empty": "Vazio",
     "error": "Erro",
-    "success": "Sucesso",
-    "refresh": "Atualizar",
     "filterFiles": "Filtrar arquivos...",
+    "loading": "Carregando...",
     "newFile": "Novo Arquivo",
     "newFolder": "Nova Pasta",
-    "empty": "Vazio",
-    "or": "OU",
     "noResults": "Nenhum resultado encontrado",
-    "download": "Baixar",
+    "open": "Abrir",
+    "or": "OU",
     "print": "Imprimir",
-    "rename": "Renomear"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "Pacotes CTAN",
-      "searchPlaceholder": "Pesquisar pacotes...",
-      "filterTopic": "Filtrar por tópico",
-      "loadMore": "Carregar Mais... ({{remaining}} restantes)",
-      "noPackages": "Nenhum pacote encontrado para \"{{query}}\"",
-      "visitHome": "Visitar Página Inicial",
-      "visitCtan": "Visitar Página CTAN",
-      "pkgInfo": "Informações de {{id}}",
-      "description": "Descrição",
-      "version": "Versão",
-      "insertPkg": "Inserir \\usepackage{{{id}}}",
-      "insertCount": "Inserir {{count}}",
-      "wizardAvailable": "Assistente Disponível",
-      "selectPackage": "Selecione um pacote para ver detalhes"
-    }
+    "refresh": "Atualizar",
+    "rename": "Renomear",
+    "save": "Salvar",
+    "search": "Pesquisar",
+    "settings": "Configurações",
+    "success": "Sucesso"
   },
   "wizards": {
     "insertCode": "Inserir Código",
@@ -106,10 +89,19 @@
         "label": "Motor Padrão",
         "description": "O motor usado quando nenhum comentário mágico específico é encontrado."
       },
-      "pdflatexPath": { "label": "Caminho pdfLaTeX" },
-      "xelatexPath": { "label": "Caminho XeLaTeX" },
-      "lualatexPath": { "label": "Caminho LuaLaTeX" },
-      "dvisvgmPath": { "label": "Caminho dvisvgm", "description": "Usado pelo Graphics Studio para pré-visualizações SVG exatas. Introduza o executável ou um caminho absoluto." },
+      "pdflatexPath": {
+        "label": "Caminho pdfLaTeX"
+      },
+      "xelatexPath": {
+        "label": "Caminho XeLaTeX"
+      },
+      "lualatexPath": {
+        "label": "Caminho LuaLaTeX"
+      },
+      "dvisvgmPath": {
+        "label": "Caminho dvisvgm",
+        "description": "Usado pelo Graphics Studio para pré-visualizações SVG exatas. Introduza o executável ou um caminho absoluto."
+      },
       "outputDirectory": {
         "label": "Diretório de Saída",
         "description": "Diretório para arquivos auxiliares (relativo ao documento)."
@@ -361,10 +353,6 @@
       "advanced": {
         "title": "Opções Avançadas",
         "description": "Recursos adicionais do banco de dados",
-        "autoDetectPreambles": {
-          "label": "Detectar Preâmbulos Automaticamente",
-          "description": "Identificar e categorizar arquivos de preâmbulo automaticamente"
-        },
         "showFilePreview": {
           "label": "Mostrar Pré-visualização de Arquivo ao Passar o Mouse",
           "description": "Mostrar dica de ferramenta de pré-visualização ao passar sobre elementos"
@@ -436,14 +424,38 @@
       "advanced": {
         "title": "Editor de Tema Avançado",
         "description": "Substituir cores específicas do tema atual. As alterações são aplicadas imediatamente.",
-        "appBg": { "label": "Fundo do App", "description": "Fundo principal atrás do editor" },
-        "sidebarBg": { "label": "Fundo da Barra Lateral", "description": "Barra lateral esquerda" },
-        "headerBg": { "label": "Fundo do Cabeçalho", "description": "Barra de navegação superior" },
-        "panelBg": { "label": "Fundo do Painel", "description": "Painéis laterais (arquivos, banco de dados)" },
-        "statusBarBg": { "label": "Fundo da Barra de Status", "description": "Barra de status inferior" },
-        "primaryColor": { "label": "Cor Primária", "description": "Cor de destaque principal (botões, destaques)" },
-        "accentColor": { "label": "Cor de Destaque", "description": "Destaque secundário (ícones, estados ativos)" },
-        "borderColor": { "label": "Cor da Borda", "description": "Cor da borda global" },
+        "appBg": {
+          "label": "Fundo do App",
+          "description": "Fundo principal atrás do editor"
+        },
+        "sidebarBg": {
+          "label": "Fundo da Barra Lateral",
+          "description": "Barra lateral esquerda"
+        },
+        "headerBg": {
+          "label": "Fundo do Cabeçalho",
+          "description": "Barra de navegação superior"
+        },
+        "panelBg": {
+          "label": "Fundo do Painel",
+          "description": "Painéis laterais (arquivos, banco de dados)"
+        },
+        "statusBarBg": {
+          "label": "Fundo da Barra de Status",
+          "description": "Barra de status inferior"
+        },
+        "primaryColor": {
+          "label": "Cor Primária",
+          "description": "Cor de destaque principal (botões, destaques)"
+        },
+        "accentColor": {
+          "label": "Cor de Destaque",
+          "description": "Destaque secundário (ícones, estados ativos)"
+        },
+        "borderColor": {
+          "label": "Cor da Borda",
+          "description": "Cor da borda global"
+        },
         "actions": "Ações",
         "resetOverrides": "Redefinir Substituições",
         "newThemeName": "Nome do Novo Tema",
@@ -461,16 +473,36 @@
         "navigation": "Navegação"
       },
       "actions": {
-        "file.save": { "description": "Salvar arquivo atual" },
-        "file.saveAll": { "description": "Salvar todos os arquivos" },
-        "file.closeTab": { "description": "Fechar aba atual" },
-        "file.newTemplate": { "description": "Novo arquivo a partir de modelo" },
-        "view.openSettings": { "description": "Abrir Configurações" },
-        "editor.find": { "description": "Localizar no arquivo" },
-        "editor.replace": { "description": "Localizar e substituir" },
-        "compilation.build": { "description": "Compilar documento atual" },
-        "view.toggleSidebar": { "description": "Alternar barra lateral" },
-        "tools.packageBrowser": { "description": "Abrir Navegador de Pacotes" }
+        "file.save": {
+          "description": "Salvar arquivo atual"
+        },
+        "file.saveAll": {
+          "description": "Salvar todos os arquivos"
+        },
+        "file.closeTab": {
+          "description": "Fechar aba atual"
+        },
+        "file.newTemplate": {
+          "description": "Novo arquivo a partir de modelo"
+        },
+        "view.openSettings": {
+          "description": "Abrir Configurações"
+        },
+        "editor.find": {
+          "description": "Localizar no arquivo"
+        },
+        "editor.replace": {
+          "description": "Localizar e substituir"
+        },
+        "compilation.build": {
+          "description": "Compilar documento atual"
+        },
+        "view.toggleSidebar": {
+          "description": "Alternar barra lateral"
+        },
+        "tools.packageBrowser": {
+          "description": "Abrir Navegador de Pacotes"
+        }
       },
       "modified": "Modificado",
       "edit": "Editar Atalho",
@@ -563,14 +595,12 @@
       "label": "Ferramentas",
       "website": "Site",
       "wizards": "Assistentes",
-      "preambleWizard": "Assistente de Preâmbulo",
       "tableWizard": "Assistente de Tabela",
       "tikzWizard": "Assistente TikZ",
       "fancyhdrWizard": "Assistente FancyHDR",
       "pstricksWizard": "Assistente PSTricks",
-      "packageBrowser": "Navegador de Pacotes",
       "settings": "Configurações",
-      "packageGallery": "Galeria de Pacotes"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "Construir",
@@ -586,7 +616,6 @@
     "database": "Banco de Dados",
     "structure": "Estrutura",
     "symbols": "Símbolos AMS",
-    "gallery": "Galeria de Pacotes",
     "search": "Pesquisar",
     "git": "Controle de Fonte",
     "settings": "Configurações",
@@ -608,7 +637,6 @@
       "fontAwesome": "Font Awesome",
       "special": "Especiais"
     },
-    "openPackageDatabase": "Abrir Banco de Dados de Pacotes",
     "selectCategory": "Selecione uma categoria",
     "noStructure": "Nenhuma estrutura encontrada.",
     "projectFiles": "Pastas do Projeto",
@@ -617,7 +645,8 @@
     "openFolder": "Abrir Pasta",
     "labelPrefix": "Rótulo: ",
     "history": "Histórico",
-    "outline": "Estrutura"
+    "outline": "Estrutura",
+    "preambles": "Preambles"
   },
   "header": {
     "searchPlaceholder": "Pesquisa DataTex (Ctrl+P)",
@@ -633,6 +662,34 @@
   },
   "database": {
     "title": "Bases de Dados",
+    "table": {
+      "collectionsCount": "{{count}} bancos de dados",
+      "filesCount": "{{shown}} / {{total}} arquivos",
+      "filesCountTitle": "Mostrando {{shown}} de {{total}} arquivos",
+      "insertMode": "INSERIR",
+      "enterInsertMode": "Ativar o modo de inserção",
+      "exitInsertMode": "Desativar o modo de inserção",
+      "kindFilter": "Tipo",
+      "toggleFilters": "Filtros de coluna",
+      "tableView": "Vista de tabela",
+      "graphView": "Vista de grafo",
+      "columns": "Colunas",
+      "visibleColumns": "Colunas visíveis",
+      "filterColumn": "Filtro: {{label}}",
+      "noResults": "Nenhum arquivo corresponde a estes filtros.",
+      "removeConfirm": "Remover do banco de dados? O arquivo não será excluído do disco.",
+      "selectCollectionFirst": "Selecione primeiro um banco de dados.",
+      "loadingGraph": "Carregando grafo…",
+      "kinds": {
+        "all": "Todos",
+        "file": "LaTeX (.tex)",
+        "bibliography": "Bibliografia (.bib)",
+        "package": "Pacotes (.sty)",
+        "class": "Classes (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "createCollection": "Criar Base de Dados",
     "importFolderAsCollection": "Importar Pasta como Base de Dados",
     "searchCollections": "Pesquisar bases de dados...",
@@ -688,12 +745,50 @@
         "id": "ID",
         "collection": "Base de Dados",
         "created": "Criado"
+      },
+      "bibliography": {
+        "entries": "Entradas bibliográficas",
+        "citations": "Citações",
+        "refresh": "Atualizar",
+        "loading": "Carregando bibliografia...",
+        "scanning": "Procurando citações...",
+        "empty": "Nenhuma entrada bibliográfica encontrada.",
+        "noCitations": "Nenhuma citação encontrada neste recurso.",
+        "linkSource": "Fonte bibliográfica",
+        "sourcePlaceholder": "Selecione uma fonte .bib analisada",
+        "linkedSources": "Fontes vinculadas",
+        "link": "Vincular",
+        "autoLink": "Vinculação automática",
+        "autoLinkResult": "{{linked}} fonte(s) vinculada(s). Não resolvidas: {{unresolved}}, ambíguas: {{ambiguous}}.",
+        "unlink": "Desvincular",
+        "globalFallback": "Todas as fontes analisadas",
+        "search": "Filtrar por chave, título, autor, DOI, etiqueta...",
+        "filteredEntries": "{{shown}} / {{total}} entradas",
+        "noFilteredEntries": "Nenhuma entrada bibliográfica corresponde aos filtros atuais.",
+        "noFilteredCitations": "Nenhuma citação corresponde aos filtros atuais.",
+        "declarations": "Declarações detectadas",
+        "authors": "Autores",
+        "publisher": "Editora",
+        "missing": "ausente",
+        "ambiguous": "ambígua",
+        "resolved": "resolvida",
+        "command": "Comando",
+        "status": "Estado",
+        "key": "Chave",
+        "type": "Tipo",
+        "title": "Título",
+        "year": "Ano",
+        "statusFilters": {
+          "all": "Todas",
+          "resolved": "Resolvidas",
+          "missing": "Ausentes",
+          "ambiguous": "Ambíguas"
+        }
       }
     },
     "actions": {
       "emptyFile": "Arquivo Vazio",
       "fromTemplate": "Do Modelo",
-      "preambleWizard": "Assistente de Preâmbulo",
       "addExistingFile": "Adicionar Arquivo Existente",
       "openInEditor": "Abrir no Editor",
       "revealInExplorer": "Mostrar no Explorador",
@@ -707,7 +802,8 @@
         "zoomIn": "Aumentar Zoom",
         "zoomOut": "Diminuir Zoom",
         "fitToView": "Ajustar à Vista",
-        "hide": "Ocultar"
+        "hide": "Ocultar",
+        "show": "Mostrar"
       },
       "filters": "Filtros",
       "packages": "Pacotes",
@@ -736,27 +832,138 @@
         "bibliography": "Bibliografia",
         "image": "Imagem",
         "dtx": "DTX",
-        "ins": "INS"
-      }
+        "ins": "INS",
+        "toggleHint": "Clique para ocultar ou mostrar este tipo de arquivo"
+      },
+      "groupByCollection": "Agrupar por coleção",
+      "nodeTooltip": "Nome: {{name}}\\nTipo: {{kind}}\\nColeção: {{collection}}\\nCaminho: {{path}}\\nConexões: {{connections}}",
+      "nodesSummary": "{{nodes}} nós · {{links}} ligações",
+      "openFile": "Abrir arquivo",
+      "revealInFolder": "Mostrar na pasta",
+      "compileAction": "Compilar"
     },
     "newFile": "Novo Arquivo",
     "newFolder": "Nova Pasta",
-    "addFolder": "Adicionar Pasta"
+    "addFolder": "Adicionar Pasta",
+    "columns": {
+      "title": "Título",
+      "collection": "Banco de Dados",
+      "kind": "Tipo",
+      "fieldId": "Área",
+      "chapters": "Capítulos",
+      "sections": "Seções",
+      "subsections": "Subseções",
+      "difficulty": "Dificuldade",
+      "fileTypeId": "Tipo de arquivo",
+      "exerciseTypes": "Tipo de exercício",
+      "solvedProoved": "Resolvido",
+      "preamble": "Preâmbulo",
+      "requiredPackages": "Pacotes",
+      "bibliography": "Bibliografia",
+      "documentTypeId": "Tipo de documento",
+      "basicFolder": "Pasta",
+      "subFolder": "Subpasta",
+      "date": "Data",
+      "preambleId": "Preâmbulo",
+      "needsUpdate": "Precisa de atualização",
+      "customTags": "Etiquetas",
+      "tableTypeId": "Tipo de tabela",
+      "caption": "Legenda",
+      "figureTypeId": "Tipo de figura",
+      "environment": "Ambiente",
+      "description": "Descrição",
+      "name": "Nome",
+      "macroCommandTypeId": "Tipo de macro",
+      "builtIn": "Integrado",
+      "commandTypes": "Tipos de comando",
+      "baseName": "Nome base",
+      "version": "Versão",
+      "providesClasses": "Classes",
+      "providesPackages": "Pacotes",
+      "targetDtxId": "DTX de destino",
+      "generatedFiles": "Arquivos gerados"
+    },
+    "basket": {
+      "selectAll": "Selecionar todos os arquivos .tex visíveis",
+      "selectRow": "Selecionar: {{title}}",
+      "notTex": "Só é possível adicionar arquivos .tex.",
+      "selectedCount": "{{count}} selecionados",
+      "clear": "Limpar",
+      "addToDocument": "Adicionar ao documento",
+      "target": "Adicionar a: {{title}}",
+      "noTarget": "Abra um documento .tex para adicionar arquivos.",
+      "preview": "Pré-visualizar",
+      "newDoc": {
+        "menu": "Novo documento a partir da seleção…",
+        "title": "Novo documento a partir da seleção",
+        "note": "{{count}} arquivos serão adicionados na ordem da cesta.",
+        "name": "Nome do arquivo",
+        "mode": "Método de inserção",
+        "modeInline": "Copiar conteúdo",
+        "modeInput": "Ligar com \\input",
+        "preamble": "Preâmbulo",
+        "preambleAuto": "Automático (apenas pacotes instalados)",
+        "create": "Criar",
+        "cancel": "Cancelar",
+        "failed": "Falha na criação"
+      },
+      "tab": "Cesta ({{count}})",
+      "order": "Ordem de inserção",
+      "empty": "A cesta está vazia.",
+      "code": "Código",
+      "pdf": "PDF",
+      "merged": "Combinado",
+      "missingFiles": "Pacotes ausentes: {{list}}",
+      "pdfMissing": "Não há PDF para este arquivo.",
+      "pdfStale": "O PDF está antigo e não corresponde ao arquivo .tex. Gere novamente.",
+      "pdfBuiltAt": "PDF: {{date}}",
+      "rebuild": "Novo PDF",
+      "compile": "Gerar PDF",
+      "buildFailed": "Falha na compilação:",
+      "moveUp": "Mover para cima",
+      "moveDown": "Mover para baixo",
+      "remove": "Remover",
+      "sets": {
+        "open": "Seleções salvas",
+        "title": "Seleções salvas",
+        "saveLabel": "Salvar a seleção atual",
+        "namePlaceholder": "ex.: Exercícios do capítulo 3",
+        "save": "Salvar",
+        "current": "A seleção atual tem {{count}} arquivos.",
+        "empty": "Não há seleções salvas.",
+        "count": "{{count}} arquivos",
+        "load": "Carregar",
+        "delete": "Excluir"
+      }
+    },
+    "dialogs": {
+      "texDocument": "Documento TeX",
+      "texBibImages": "TeX/Bib/Imagens"
+    },
+    "stats": {
+      "files": "Arquivos",
+      "chapters": "Capítulos",
+      "sections": "Seções",
+      "subsections": "Subseções",
+      "images": "Imagens",
+      "tags": "Etiquetas",
+      "fileTypes": "Tipos de arquivo",
+      "updated": "Atualizado",
+      "noDatabasesLoaded": "Nenhum banco de dados carregado."
+    },
+    "selectFileToImport": "Selecionar arquivo para importar",
+    "selectFolderToAdd": "Selecionar pasta para adicionar"
   },
   "startPage": {
     "documentation": "Documentação",
     "getStarted": "Começar",
     "emptyFile": "Arquivo Vazio",
     "emptyFileDesc": "Comece do zero com um documento vazio.",
-    "preambleWizard": "Assistente de Preâmbulo",
-    "preambleWizardDesc": "Configurar página, pacotes e fontes.",
     "databaseTools": "Ferramentas de Banco de Dados",
     "examGenerator": "Gerador de Exames",
     "examGeneratorDesc": "Criar exames automaticamente a partir de exercícios válidos.",
     "browseDatabase": "Navegar no Banco de Dados",
     "browseDatabaseDesc": "Gerenciar arquivos, tags e metadados.",
-    "packageBrowser": "Navegador de Pacotes",
-    "packageBrowserDesc": "Pesquisar e explorar pacotes CTAN.",
     "recentProjects": "PROJETOS RECENTES",
     "noRecentProjects": "Nenhum projeto recente encontrado.",
     "quickResources": "Recursos Rápidos",
@@ -767,7 +974,9 @@
     "templates": "Modelos",
     "viewAllTemplates": "Ver todos os modelos",
     "title": "Página inicial",
-    "comingSoon": "Brevemente."
+    "comingSoon": "Brevemente.",
+    "preambles": "Preambles",
+    "preamblesDesc": "Browse and edit every preamble, including built-in templates."
   },
   "editorToolbar": {
     "bold": "Negrito (\\textbf)",

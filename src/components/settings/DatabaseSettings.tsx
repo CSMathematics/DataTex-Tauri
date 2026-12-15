@@ -95,17 +95,6 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
         description={t("settings.database.advanced.description")}
       >
         <Switch
-          label={t("settings.database.advanced.autoDetectPreambles.label")}
-          description={t(
-            "settings.database.advanced.autoDetectPreambles.description"
-          )}
-          checked={settings.autoDetectPreambles}
-          onChange={(e) =>
-            onUpdate("autoDetectPreambles", e.currentTarget.checked)
-          }
-        />
-
-        <Switch
           label={t("settings.database.advanced.showFilePreview.label")}
           description={t(
             "settings.database.advanced.showFilePreview.description"

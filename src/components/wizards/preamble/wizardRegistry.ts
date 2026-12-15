@@ -22,7 +22,7 @@ export interface WizardConfig {
   wizardView?: ViewType;
   /** Category for grouping in UI */
   category: WizardCategory;
-  /** If true, this package is handled inline in PackageGallery */
+  /** If true, this package's settings are handled inline in the package studio */
   isEmbedded?: boolean;
   /** Custom display name override (if different from CTAN) */
   displayName?: string;
@@ -43,7 +43,6 @@ export const WIZARD_REGISTRY: Record<string, WizardConfig> = {
   // === LAYOUT ===
   geometry: {
     category: "layout",
-    wizardView: "wizard-preamble",
     displayName: "Geometry",
   },
   fancyhdr: {

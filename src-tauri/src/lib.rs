@@ -630,7 +630,15 @@ async fn compile_resource_cmd(
 ) -> Result<String, String> {
     let compilation_id = compilation_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     let permit = state.compilation_manager.begin(compilation_id)?;
-    let (resource, preamble_id, build_command, preamble_path, use_bibliography, bib_compile_engine) = {
+    let (
+        resource,
+        preamble_id,
+        build_command,
+        preamble_path,
+        preamble_source,
+        use_bibliography,
+        bib_compile_engine,
+    ) = {
         let db_guard = state.db_manager.lock().await;
         let db = db_guard.as_ref().ok_or("Database not initialized")?;
         let resource = db
@@ -701,20 +709,51 @@ async fn compile_resource_cmd(
             .and_then(|value| value.as_str())
             .unwrap_or("biber")
             .to_owned();
+        // A human-readable description of the preamble that will be applied,
+        // used to explain compile failures. Built-in templates keep their
+        // label; saved preambles use their title (or file name).
+        let mut preamble_source = preamble_id.as_deref().and_then(|id| {
+            preambles::BUILTIN_PREAMBLES
+                .iter()
+                .find(|template| template.id == id)
+                .map(|template| format!("{} ({})", template.label, template.id))
+        });
         let preamble_path = match (&preamble_override, &preamble_id) {
-            (None, Some(preamble_id)) if !preamble_id.starts_with("builtin:") => Some(
-                db.get_resource_by_id(preamble_id)
+            (None, Some(preamble_id)) if !preamble_id.starts_with("builtin:") => {
+                let preamble_resource = db
+                    .get_resource_by_id(preamble_id)
                     .await?
-                    .ok_or("Preamble resource not found")?
-                    .path,
-            ),
+                    .ok_or_else(|| {
+                        format!(
+                            "Preamble resource '{}' was not found. Choose another preamble for this file, or reset it to Auto.",
+                            preamble_id
+                        )
+                    })?;
+                let fallback_name = std::path::Path::new(&preamble_resource.path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| preamble_resource.path.clone());
+                let name = preamble_resource
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(&fallback_name)
+                    .to_string();
+                preamble_source = Some(format!("{} ({})", name, preamble_id));
+                Some(preamble_resource.path)
+            }
             _ => None,
         };
+        if preamble_override.is_some() && preamble_source.is_none() {
+            preamble_source = Some("the supplied preamble".to_string());
+        }
         (
             resource,
             preamble_id,
             build_command,
             preamble_path,
+            preamble_source,
             use_bibliography,
             bib_compile_engine,
         )
@@ -738,6 +777,18 @@ async fn compile_resource_cmd(
         let body_has_document = body_content.contains("\\begin{document}");
         let body_has_class = body_content.contains("\\documentclass");
 
+        // Which preamble actually shapes this compile; it is added to compiler
+        // errors so a failure can be traced to the preamble that caused it.
+        let effective_preamble = if body_has_class {
+            None
+        } else if preamble_source.is_some() {
+            preamble_source.clone()
+        } else if can_auto_wrap(&resource.kind, &resource.path) {
+            Some("the automatic fragment preamble (detected packages)".to_string())
+        } else {
+            None
+        };
+
         // Precedence: explicit override, `preamble` / `preambleId` metadata,
         // the typed extension table, then the automatic fragment preamble.
         // A body that already declares a class is a full document; adding a
@@ -749,11 +800,19 @@ async fn compile_resource_cmd(
         } else if let Some(preamble_id) = preamble_id {
             if let Some(template) = preambles::get(&preamble_id) {
                 Some(preambles::with_engine(template, &build_command))
+            } else if preamble_id.starts_with("builtin:") {
+                return Err(format!(
+                    "Unknown built-in preamble '{}'. Choose another preamble for this file, or reset it to Auto.",
+                    preamble_id
+                ));
             } else {
                 let path = preamble_path.ok_or("Preamble resource has no path")?;
+                let label = preamble_source.as_deref().unwrap_or(&path);
                 Some(
-                    fs::read_to_string(path)
-                        .map_err(|error| format!("Failed to read preamble file: {}", error))?,
+                    fs::read_to_string(&path)
+                        .map_err(|error| {
+                            format!("Failed to read the preamble {}:\n{}", label, error)
+                        })?,
                 )
             }
         } else if can_auto_wrap(&resource.kind, &resource.path) {
@@ -801,7 +860,13 @@ async fn compile_resource_cmd(
                 permit,
             );
             let _ = fs::remove_file(&temp_path);
-            result?;
+            result.map_err(|error| match &effective_preamble {
+                Some(source) => format!(
+                    "Compilation failed with preamble {}.\n\n{}",
+                    source, error
+                ),
+                None => error,
+            })?;
         } else {
             let mut compile_args = vec![
                 "-interaction=nonstopmode".to_string(),
@@ -853,6 +918,64 @@ fn missing_latex_files_cmd(files: Vec<String>) -> Vec<String> {
 #[tauri::command]
 fn fragment_preamble_cmd(engine: Option<String>) -> String {
     preambles::auto_fragment_preamble(engine.as_deref().unwrap_or("pdflatex"))
+}
+
+/// Compiles a preamble against a minimal document so the Preambles Manager can
+/// verify it before saving. Returns the PDF path for the caller to open.
+#[tauri::command]
+async fn test_compile_preamble_cmd(
+    content: String,
+    engine: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let engine = engine
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "pdflatex".to_string());
+    let content = content.trim_end().to_string();
+    preambles::validate_preamble(&content)?;
+
+    let permit = state
+        .compilation_manager
+        .begin(Uuid::new_v4().to_string())?;
+
+    tokio::task::spawn_blocking(move || {
+        let dir = std::env::temp_dir().join("datatex-preamble-test");
+        fs::create_dir_all(&dir)
+            .map_err(|error| format!("Failed to create the test folder: {}", error))?;
+        for extension in ["aux", "log", "pdf", "out", "toc"] {
+            let _ = fs::remove_file(dir.join(format!("preamble-test.{}", extension)));
+        }
+
+        let test_path = dir.join("preamble-test.tex");
+        let document = format!(
+            "{}\n\\begin{{document}}\n\\noindent Preamble test.\n\\end{{document}}\n",
+            content
+        );
+        fs::write(&test_path, document)
+            .map_err(|error| format!("Failed to write the test file: {}", error))?;
+
+        compiler::compile_with_bibliography(
+            &test_path.to_string_lossy(),
+            &engine,
+            vec![
+                "-interaction=nonstopmode".to_string(),
+                "-synctex=0".to_string(),
+                "-jobname=preamble-test".to_string(),
+            ],
+            &dir.to_string_lossy(),
+            None,
+            permit,
+        )?;
+
+        let pdf_path = dir.join("preamble-test.pdf");
+        if !pdf_path.exists() {
+            return Err("The compiler reported success but produced no PDF.".to_string());
+        }
+        Ok(pdf_path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|error| format!("Compilation task failed: {}", error))?
 }
 
 /// A file gets the automatic fragment preamble only when it is a TeX body
@@ -3648,15 +3771,28 @@ async fn save_typed_metadata_in_pool(
             metadata_object.remove(key);
         }
     }
-    if matches!(resource_type.as_str(), "file" | "document") {
+    // A typed save owns the preamble keys only when it supplies at least one of
+    // them. Omitting both means "leave the current selection alone"; sending an
+    // empty/null value means "clear it".
+    let preamble_supplied =
+        metadata_object.contains_key("preambleId") || metadata_object.contains_key("preamble");
+    if matches!(resource_type.as_str(), "file" | "document") && preamble_supplied {
         // `preambleId` is canonical; mirror it into the legacy JSON key so the
         // compiler resolver and older readers agree. Clearing it removes both.
-        let preamble_id = metadata_object
-            .get("preambleId")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned);
+        let preamble_id = if let Some(value) = metadata_object.get("preambleId") {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        } else {
+            metadata_object
+                .get("preamble")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
         match preamble_id {
             Some(id) => {
                 metadata_object.insert(
@@ -3755,7 +3891,7 @@ async fn save_typed_metadata_in_pool(
     // typed editor. Reading the resource in this transaction also guarantees
     // that typed rows cannot be written for an unknown resource even on a
     // connection where foreign-key enforcement was not enabled.
-    let resource_row = sqlx::query("SELECT type, metadata FROM resources WHERE id = ?")
+    let resource_row = sqlx::query("SELECT type, metadata, path FROM resources WHERE id = ?")
         .bind(&resource_id)
         .fetch_optional(&mut *transaction)
         .await
@@ -3769,6 +3905,24 @@ async fn save_typed_metadata_in_pool(
             "Resource type mismatch for {resource_id}: database has \
              '{stored_resource_type}', save requested '{resource_type}'"
         ));
+    }
+    if resource_type == "preamble" {
+        // A preamble's `.tex` file is the source of truth. Typed metadata forms
+        // have no content editor, so an incoming `content` is a snapshot from
+        // an earlier load that may be stale. Refresh the cached DB copy from
+        // the file whenever it is readable; fall back to the payload otherwise.
+        let resource_path: Option<String> = resource_row.try_get("path").ok();
+        if let Some(file_content) = resource_path
+            .as_deref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+        {
+            if let Some(object) = metadata.as_object_mut() {
+                object.insert(
+                    "content".to_string(),
+                    serde_json::Value::String(file_content),
+                );
+            }
+        }
     }
     let existing_metadata = resource_row
         .try_get::<Option<String>, _>("metadata")
@@ -3790,6 +3944,14 @@ async fn save_typed_metadata_in_pool(
         .clone();
     if let Some(serde_json::Value::Object(existing_object)) = existing_metadata {
         for (key, value) in existing_object {
+            // Preamble keys are filtered from snapshots, but a save that does
+            // not mention them must not silently drop the current selection.
+            if matches!(key.as_str(), "preamble" | "preambleId") {
+                if !preamble_supplied && !persisted_object.contains_key(&key) {
+                    persisted_object.insert(key, value);
+                }
+                continue;
+            }
             if !snapshot_keys.contains(&key.as_str()) && !persisted_object.contains_key(&key) {
                 persisted_object.insert(key, value);
             }
@@ -5222,6 +5384,89 @@ async fn save_typed_metadata_in_pool(
     Ok(persisted_metadata)
 }
 
+/// Reads a preamble resource's `.tex` file from disk. The file is the source
+/// of truth; `resource_preambles.content` is a cached copy for metadata views.
+async fn read_preamble_file_text(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    resource_id: &str,
+) -> Option<String> {
+    let path: Option<String> =
+        sqlx::query_scalar::<_, String>("SELECT path FROM resources WHERE id = ?")
+            .bind(resource_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    path.and_then(|path| std::fs::read_to_string(path).ok())
+}
+
+/// Refreshes `resource_preambles.content` from the preamble's `.tex` file. The
+/// Preambles Manager edits files directly, so it calls this after saving,
+/// creating, or duplicating a preamble to keep the cached DB copy in sync.
+#[tauri::command]
+async fn sync_preamble_content_cmd(
+    state: State<'_, AppState>,
+    resource_id: String,
+) -> Result<String, String> {
+    let pool = {
+        let db_guard = state.db_manager.lock().await;
+        db_guard
+            .as_ref()
+            .ok_or("Database not initialized")?
+            .pool
+            .clone()
+    };
+    sync_preamble_content_in_pool(&pool, &resource_id).await
+}
+
+async fn sync_preamble_content_in_pool(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    resource_id: &str,
+) -> Result<String, String> {
+    let row = sqlx::query("SELECT path, title, type FROM resources WHERE id = ?")
+        .bind(resource_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Resource not found: {resource_id}"))?;
+    let resource_type: String = row
+        .try_get("type")
+        .map_err(|error| format!("Failed to read resource type for {resource_id}: {error}"))?;
+    if resource_type != "preamble" {
+        return Err(format!(
+            "Resource {resource_id} has type '{resource_type}', not 'preamble'"
+        ));
+    }
+    let path: String = row
+        .try_get("path")
+        .map_err(|error| format!("Failed to read path for {resource_id}: {error}"))?;
+    let content = std::fs::read_to_string(&path)
+        .map_err(|error| format!("Failed to read preamble file {path}: {error}"))?;
+    let title: Option<String> = row.try_get("title").ok();
+    let fallback_name = std::path::Path::new(&path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("preamble")
+        .to_string();
+    let name = title
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(fallback_name);
+    sqlx::query(
+        "INSERT INTO resource_preambles (resource_id, name, content, built_in)
+         VALUES (?, ?, ?, FALSE)
+         ON CONFLICT(resource_id) DO UPDATE SET
+           content = excluded.content,
+           updated_at = CURRENT_TIMESTAMP",
+    )
+    .bind(resource_id)
+    .bind(name)
+    .bind(&content)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(content)
+}
+
 #[tauri::command]
 async fn load_typed_metadata_cmd(
     state: State<'_, AppState>,
@@ -5927,7 +6172,14 @@ async fn load_typed_metadata_with_manager(
             if let Some(r) = row {
                 let name: String = r.get("name");
                 let preamble_type_id: Option<String> = r.try_get("preamble_type_id").ok();
-                let content: Option<String> = r.try_get("content").ok();
+                let mut content: Option<String> = r.try_get("content").ok();
+                // Prefer the file: edits made outside the typed metadata form
+                // (including the Preambles Manager) only touch the `.tex` file.
+                if let Some(file_content) =
+                    read_preamble_file_text(&manager.pool, &resource_id).await
+                {
+                    content = Some(file_content);
+                }
                 let description: Option<String> = r.try_get("description").ok();
                 let built_in: Option<bool> = r.try_get("built_in").ok();
 
@@ -6808,6 +7060,55 @@ mod typed_metadata_round_trip_tests {
             .expect_err("missing resource must fail")
             .contains("Resource not found"));
     }
+
+    #[tokio::test]
+    async fn preamble_content_tracks_the_tex_file() {
+        let manager = test_manager().await;
+        let dir =
+            std::env::temp_dir().join(format!("datatex-preamble-sync-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create preamble test dir");
+        let path = dir.join("my-preamble.tex");
+        let first = "\\documentclass{article}\n% first\n";
+        let second = "\\documentclass{article}\n% edited in the file\n";
+        std::fs::write(&path, first).expect("write preamble");
+
+        sqlx::query(
+            "INSERT INTO resources (id, path, type, collection, metadata)
+             VALUES ('sync-preamble', ?, 'preamble', 'metadata-tests', '{}')",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .execute(&manager.pool)
+        .await
+        .expect("insert preamble resource");
+
+        let synced = sync_preamble_content_in_pool(&manager.pool, "sync-preamble")
+            .await
+            .expect("sync preamble content");
+        assert_eq!(synced, first);
+        let stored: String =
+            sqlx::query_scalar("SELECT content FROM resource_preambles WHERE resource_id = ?")
+                .bind("sync-preamble")
+                .fetch_one(&manager.pool)
+                .await
+                .expect("stored preamble content");
+        assert_eq!(stored, first);
+
+        // A typed metadata save must not overwrite fresh file content with a
+        // stale snapshot from an earlier load.
+        std::fs::write(&path, second).expect("edit preamble");
+        save(
+            &manager,
+            "sync-preamble",
+            "preamble",
+            json!({"name": "My preamble", "content": first}),
+        )
+        .await
+        .expect("save typed preamble metadata");
+        let served = load(&manager, "sync-preamble", "preamble").await;
+        assert_eq!(served["content"], json!(second));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 #[tauri::command]
@@ -6966,6 +7267,7 @@ pub fn run() {
             resolve_citation_keys_cmd,
             compile_resource_cmd,
             fragment_preamble_cmd,
+            test_compile_preamble_cmd,
             missing_latex_files_cmd,
             get_system_fonts,
             get_table_data_cmd,
@@ -7055,6 +7357,7 @@ pub fn run() {
             // Typed Metadata CRUD Commands (sqlx-based)
             save_typed_metadata_cmd,
             load_typed_metadata_cmd,
+            sync_preamble_content_cmd,
             // New Lookup Commands
             get_package_topics_cmd,
             get_macro_command_types_cmd,

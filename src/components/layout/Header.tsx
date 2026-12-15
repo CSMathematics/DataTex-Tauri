@@ -69,7 +69,7 @@ interface HeaderProps {
   onRefreshDatabase?: () => void;
   onCompile?: () => void;
   onStopCompile?: () => void;
-  onOpenPackageBrowser?: () => void;
+  onOpenPreambleLibrary?: () => void;
   onInsertImage?: () => void;
   onToggleAI?: () => void;
   onExportDtex?: () => void;
@@ -122,7 +122,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
   onRefreshDatabase,
   onCompile,
   onStopCompile,
-  onOpenPackageBrowser,
+  onOpenPreambleLibrary,
   onInsertImage,
   onToggleAI,
   onExportDtex,
@@ -601,11 +601,6 @@ export const HeaderContent: React.FC<HeaderProps> = ({
             </Menu.Target>
             <Menu.Dropdown>
               <Menu.Label>{t("menu.tools.wizards")}</Menu.Label>
-              <Menu.Item
-                onClick={() => onOpenWizard && onOpenWizard("preamble")}
-              >
-                {t("menu.tools.preambleWizard")}
-              </Menu.Item>
               <Menu.Item onClick={() => onOpenWizard && onOpenWizard("table")}>
                 {t("menu.tools.tableWizard")}
               </Menu.Item>
@@ -623,16 +618,8 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.tools.pstricksWizard")}
               </Menu.Item>
               <Menu.Divider />
-              <Menu.Item
-                onClick={() => onOpenWizard && onOpenWizard("gallery")}
-              >
-                {t("menu.tools.packageGallery")}
-              </Menu.Item>
-              <Menu.Item
-                onClick={onOpenPackageBrowser}
-                rightSection={<Text size="xs">Ctrl+Shift+P</Text>}
-              >
-                {t("menu.tools.packageBrowser")}
+              <Menu.Item onClick={onOpenPreambleLibrary}>
+                {t("menu.tools.preambles", { defaultValue: "Preambles" })}
               </Menu.Item>
               <Menu.Divider />
               <Menu.Item onClick={onOpenSettings}>

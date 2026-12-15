@@ -81,8 +81,6 @@ interface DatabaseState {
    *  `metadata` JSON column, which is empty for typed resources. */
   collectionStats: Record<string, CollectionStats>;
   fetchCollectionStats: () => Promise<void>;
-  isWizardOpen: boolean;
-  setWizardOpen: (open: boolean) => void;
 
   fetchCollections: () => Promise<void>;
   selectCollection: (name: string) => Promise<void>;
@@ -124,6 +122,7 @@ interface DatabaseState {
     relationType?: string,
   ) => Promise<Resource[]>;
   updateResourceKind: (id: string, kind: string) => Promise<void>;
+  renameResource: (id: string, title: string) => Promise<void>;
   moveResource: (id: string, newCollection: string) => Promise<void>;
   compileResource: (
     id: string,
@@ -648,6 +647,30 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
     }
   },
 
+  renameResource: async (id: string, title: string) => {
+    invalidateResourcesCache();
+    const clean = title.trim();
+    try {
+      await invoke("update_cell_cmd", {
+        tableName: "resources",
+        id,
+        column: "title",
+        value: clean,
+      });
+
+      const { resources, allLoadedResources } = get();
+      const update = (r: Resource) =>
+        r.id === id ? { ...r, title: clean || undefined } : r;
+      set({
+        resources: resources.map(update),
+        allLoadedResources: allLoadedResources.map(update),
+      });
+    } catch (err: any) {
+      set({ error: err.toString() });
+      throw err;
+    }
+  },
+
   moveResource: async (id: string, newCollection: string) => {
     invalidateResourcesCache();
     set({ isLoading: true, error: null });
@@ -699,9 +722,6 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
       return null;
     }
   },
-
-  isWizardOpen: false,
-  setWizardOpen: (open: boolean) => set({ isWizardOpen: open }),
 
   graphLinks: [],
   fetchGraphLinks: async () => {

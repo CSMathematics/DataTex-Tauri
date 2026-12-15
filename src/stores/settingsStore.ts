@@ -82,7 +82,6 @@ export interface TexEngineSettings {
 export interface DatabaseSettings {
   defaultView: "table" | "graph" | "list";
   showMetadataPanel: boolean;
-  autoDetectPreambles: boolean;
   tablePageSize: number;
   graphPhysics: boolean;
   graphAnimation: boolean;
@@ -194,7 +193,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   database: {
     defaultView: "table",
     showMetadataPanel: true,
-    autoDetectPreambles: true,
     tablePageSize: 20,
     graphPhysics: true,
     graphAnimation: true,
@@ -226,7 +224,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     "file.closeTab": "Ctrl+W",
     "view.toggleSidebar": "Ctrl+B",
     "view.openSettings": "Ctrl+,",
-    "tools.packageBrowser": "Ctrl+Shift+P",
     "file.newTemplate": "Ctrl+Shift+N",
     "editor.find": "Ctrl+F",
     "editor.replace": "Ctrl+H",

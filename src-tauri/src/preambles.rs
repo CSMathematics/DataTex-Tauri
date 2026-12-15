@@ -82,6 +82,21 @@ pub fn with_engine(content: &str, engine: &str) -> String {
     }
 }
 
+/// Validates LaTeX that is meant to be used as a preamble. The Preambles
+/// Manager calls this before a test compile and before saving.
+pub fn validate_preamble(content: &str) -> Result<(), String> {
+    if content.trim().is_empty() {
+        return Err("The preamble is empty.".to_string());
+    }
+    if content.contains("\\begin{document}") || content.contains("\\end{document}") {
+        return Err("A preamble must stop before \\begin{document}.".to_string());
+    }
+    if !content.contains("\\documentclass") {
+        return Err("Add one \\documentclass line before testing the preamble.".to_string());
+    }
+    Ok(())
+}
+
 /// A missing package is skipped at compile time instead of stopping the
 /// whole fragment build.
 fn optional_package(file: &str, use_line: &str) -> String {
@@ -158,5 +173,33 @@ mod tests {
 
         let pdf = auto_fragment_preamble("pdflatex");
         assert!(pdf.contains("\\usepackage[utf8]{inputenc}"));
+    }
+
+    #[test]
+    fn preamble_without_a_class_gets_the_engine_block_first() {
+        let composed = with_engine("\\usepackage{amsmath}", "pdflatex");
+        assert!(composed.starts_with("\\usepackage[utf8]{inputenc}"));
+    }
+
+    #[test]
+    fn validate_preamble_accepts_a_class_with_packages() {
+        assert!(validate_preamble("\\documentclass{article}\n\\usepackage{amsmath}").is_ok());
+        assert!(validate_preamble("\\documentclass{book}").is_ok());
+    }
+
+    #[test]
+    fn validate_preamble_rejects_empty_and_non_preamble_content() {
+        assert_eq!(
+            validate_preamble("  \n").unwrap_err(),
+            "The preamble is empty."
+        );
+        assert_eq!(
+            validate_preamble("\\documentclass{article}\n\\begin{document}").unwrap_err(),
+            "A preamble must stop before \\begin{document}."
+        );
+        assert_eq!(
+            validate_preamble("\\usepackage{amsmath}").unwrap_err(),
+            "Add one \\documentclass line before testing the preamble."
+        );
     }
 }

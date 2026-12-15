@@ -13,8 +13,8 @@ Forget about memorizing complex syntax. DataTex provides interactive wizards for
 - **Table Wizard**: Create and edit professional tables effortlessly. handle row/column merging and alignment visually.
 
 ### 🧠 Smart Management
-- **Package Gallery**: A browsable, visual catalog of LaTeX packages. Read descriptions, see usage examples, and add them to your project with a single click.
-- **Preamble Wizard**: specialized interface to manage global document settings, macros, and environments without cluttering your main document.
+- **Package Studio**: Native builders for layout, code, tables, math, graphics and bibliography that generate package-aware LaTeX and apply the changes to your document after a review.
+- **Preamble Library**: Browse and edit the content of every preamble, including the built-in templates, in a dedicated editor. Duplicate a built-in to customize it, set the default for new files, or assign a preamble per document.
 
 ### ⚡ Architecture
 - **Rust-Powered Database**: Built-in SQLite database managed by Rust for lightning-fast indexing and retrieval of your documents and projects.

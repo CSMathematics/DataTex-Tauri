@@ -25,7 +25,6 @@ import {
   faExternalLinkAlt,
   faDatabase,
   faFileSignature,
-  faBoxOpen,
   faFolderOpen,
 } from "@fortawesome/free-solid-svg-icons";
 import { templates } from "../../services/templateService";
@@ -181,7 +180,7 @@ const SectionTitle: React.FC<{ children: React.ReactNode }> = ({
 
 interface StartPageProps {
   onCreateEmpty: () => void;
-  onOpenWizard: () => void;
+  onOpenPreambleLibrary: () => void;
   onCreateFromTemplate: (code: string) => void;
   recentProjects?: string[];
   onOpenRecent?: (path: string) => void;
@@ -191,20 +190,18 @@ interface StartPageProps {
    * disabled instead of looking clickable and doing nothing.
    */
   onOpenExamGenerator?: () => void;
-  onOpenPackageBrowser: () => void;
   onOpenTemplateModal: () => void;
   onOpenFile?: () => void;
 }
 
 export const StartPage: React.FC<StartPageProps> = ({
   onCreateEmpty,
-  onOpenWizard,
+  onOpenPreambleLibrary,
   onCreateFromTemplate,
   recentProjects = [],
   onOpenRecent,
   onOpenDatabase,
   onOpenExamGenerator,
-  onOpenPackageBrowser,
   onOpenTemplateModal,
   onOpenFile,
 }) => {
@@ -289,11 +286,14 @@ export const StartPage: React.FC<StartPageProps> = ({
                 <ActionCard
                   icon={faWandMagicSparkles}
                   color="violet"
-                  title={t("startPage.preambleWizard", {
-                    defaultValue: "Preamble Wizard",
+                  title={t("startPage.preambles", {
+                    defaultValue: "Preambles",
                   })}
-                  description={t("startPage.preambleWizardDesc")}
-                  onClick={onOpenWizard}
+                  description={t("startPage.preamblesDesc", {
+                    defaultValue:
+                      "Browse and edit every preamble, including built-in templates.",
+                  })}
+                  onClick={onOpenPreambleLibrary}
                 />
               </SimpleGrid>
 
@@ -318,13 +318,6 @@ export const StartPage: React.FC<StartPageProps> = ({
                   title={t("startPage.browseDatabase")}
                   description={t("startPage.browseDatabaseDesc")}
                   onClick={onOpenDatabase}
-                />
-                <ActionCard
-                  icon={faBoxOpen}
-                  color="indigo"
-                  title={t("startPage.packageBrowser")}
-                  description={t("startPage.packageBrowserDesc")}
-                  onClick={onOpenPackageBrowser}
                 />
               </SimpleGrid>
 

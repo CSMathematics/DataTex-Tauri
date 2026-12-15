@@ -9,7 +9,6 @@ import {
   ScrollArea,
   Box,
   UnstyledButton,
-  NavLink,
   Button,
 } from "@mantine/core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -20,25 +19,13 @@ import {
   faCog,
   faDatabase,
   faBookOpen,
-  faTable,
-  faSquareRootAlt,
-  faCube,
-  faPalette,
-  faCalculator,
-  faLayerGroup,
-  faCode,
   faBoxOpen,
   faList,
-  faImage,
   faClock,
+  faFileCode,
 } from "@fortawesome/free-solid-svg-icons";
 import { useTranslation } from "react-i18next";
 
-import { SymbolSidebar } from "./SymbolSidebar";
-import { SymbolPanel } from "./SymbolPanel";
-import { SymbolCategory } from "../wizards/preamble/SymbolDB";
-import { PACKAGES_DB, Category } from "../wizards/preamble/packages";
-import { getWizardConfig } from "../wizards/preamble/wizardRegistry";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { ResizerHandle } from "../ui/ResizerHandle";
 
@@ -70,6 +57,11 @@ const PackageStudioSidebarPanel = React.lazy(() =>
     default: module.PackageStudioSidebarPanel,
   })),
 );
+const PreambleSidebarPanel = React.lazy(() =>
+  import("../preambles/PreambleSidebarPanel").then((module) => ({
+    default: module.PreambleSidebarPanel,
+  })),
+);
 
 export type SidebarSection =
   | "search"
@@ -78,14 +70,12 @@ export type SidebarSection =
   | "database"
   | "bibliography"
   | "packages"
+  | "preambles"
   | "settings"
-  | "symbols"
-  | "gallery"
   | "outline";
 
 export type ViewType =
   | "editor"
-  | "wizard-preamble"
   | "wizard-table"
   | "wizard-tabularray"
   | "wizard-tikz"
@@ -93,12 +83,11 @@ export type ViewType =
   | "wizard-pstricks"
   | "wizard-graphicx"
   | "wizard-math"
-  | "gallery"
+  | "preambles"
   | "settings"
   | "database"
   | "bibliography-workspace"
   | "package-studio"
-  | "package-browser"
   | "ai-assistant";
 
 export interface FileSystemNode {
@@ -124,11 +113,9 @@ interface SidebarProps {
   onOpenFileNode: (node: FileSystemNode) => void;
   onOpenFileAtLine?: (path: string, lineNumber: number) => void;
 
-  onInsertSymbol?: (code: string) => void;
-  activePackageId?: string;
-  onSelectPackage?: (id: string) => void;
   activePackageStudioBuilderId?: string | null;
   onOpenPackageStudioBuilder?: (builderId?: string) => void;
+  onOpenPreambleLibrary?: (preambleId?: string) => void;
 
   outlineSource?: string;
   onScrollToLine?: (line: number) => void;
@@ -360,14 +347,10 @@ const PRIMARY_ACTIVITY_ITEMS: ActivityItemConfig[] = [
     perfTarget: "outline-nav",
   },
   {
-    section: "symbols",
-    labelKey: "sidebar.symbols",
-    icon: faSquareRootAlt,
-  },
-  {
-    section: "gallery",
-    labelKey: "sidebar.gallery",
-    icon: faCube,
+    section: "preambles",
+    labelKey: "sidebar.preambles",
+    defaultLabel: "Preambles",
+    icon: faFileCode,
   },
   {
     section: "search",
@@ -424,36 +407,6 @@ const ActivityBarButton = React.memo<ActivityBarButtonProps>(
   ),
 );
 
-interface GalleryCategoryConfig {
-  id: Category;
-  label: string;
-  icon: IconDefinition;
-}
-
-const GALLERY_CATEGORIES: GalleryCategoryConfig[] = [
-  { id: "colors", label: "Colors", icon: faPalette },
-  { id: "math", label: "Math", icon: faCalculator },
-  { id: "graphics", label: "Graphics", icon: faImage },
-  { id: "tables", label: "Tables", icon: faTable },
-  { id: "code", label: "Code", icon: faCode },
-  { id: "layout", label: "Layout", icon: faLayerGroup },
-  { id: "misc", label: "Miscellaneous", icon: faBoxOpen },
-];
-
-const PACKAGES_BY_CATEGORY: Partial<Record<Category, typeof PACKAGES_DB>> =
-  PACKAGES_DB.reduce<Partial<Record<Category, typeof PACKAGES_DB>>>(
-    (acc, pkg) => {
-      const list = acc[pkg.category];
-      if (list) {
-        list.push(pkg);
-      } else {
-        acc[pkg.category] = [pkg];
-      }
-      return acc;
-    },
-    {},
-  );
-
 export const Sidebar = React.memo<SidebarProps>(
   ({
     width,
@@ -464,11 +417,9 @@ export const Sidebar = React.memo<SidebarProps>(
     onNavigate,
     onOpenFileNode,
     onOpenFileAtLine,
-    onInsertSymbol,
-    activePackageId,
-    onSelectPackage,
     activePackageStudioBuilderId,
     onOpenPackageStudioBuilder,
+    onOpenPreambleLibrary,
     outlineSource,
     onScrollToLine,
     projectPath,
@@ -481,8 +432,6 @@ export const Sidebar = React.memo<SidebarProps>(
     onExportToTex,
   }) => {
     const { t } = useTranslation();
-    const [activeSymbolCategory, setActiveSymbolCategory] =
-      useState<SymbolCategory | null>("greek");
 
     // The performance harness measured a database panel mount time of about
     // 270 ms. Keep the panel mounted after its first visit, but hide it while
@@ -600,211 +549,103 @@ export const Sidebar = React.memo<SidebarProps>(
                   </Box>
                 }
               >
-                {activeSection !== "symbols" && (
-                  <Group
-                    h={36}
-                    px="sm"
-                    justify="space-between"
-                    style={{
-                      backgroundColor: "var(--app-header-bg)",
-                      borderBottom:
-                        "1px solid var(--mantine-color-default-border)",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Text size="xs" fw={600} truncate>
-                      {resolvedSectionTitle}
-                    </Text>
-                  </Group>
-                )}
+                <Group
+                  h={36}
+                  px="sm"
+                  justify="space-between"
+                  style={{
+                    backgroundColor: "var(--app-header-bg)",
+                    borderBottom:
+                      "1px solid var(--mantine-color-default-border)",
+                    flexShrink: 0,
+                  }}
+                >
+                  <Text size="xs" fw={600} truncate>
+                    {resolvedSectionTitle}
+                  </Text>
+                </Group>
 
-                {activeSection === "symbols" ? (
-                  <Group
-                    h="100%"
-                    gap={0}
-                    align="stretch"
-                    style={{ overflow: "hidden" }}
-                  >
-                    <SymbolSidebar
-                      activeCategory={activeSymbolCategory}
-                      onSelectCategory={setActiveSymbolCategory}
+                <ScrollArea
+                  style={{
+                    flex: 1,
+                    // The database and Git panels manage their own scrolling.
+                    // Hide this outer scroll area while either panel is active.
+                    display:
+                      activeSection === "database" || activeSection === "git"
+                        ? "none"
+                        : "flex",
+                  }}
+                >
+                  {activeSection === "outline" && (
+                    <OutlineView
+                      content={outlineSource || ""}
+                      onNavigate={onScrollToLine || NOOP}
                     />
-                    {activeSymbolCategory ? (
-                      <Box
-                        style={{ flex: 1, height: "100%", overflow: "hidden" }}
-                      >
-                        <SymbolPanel
-                          category={activeSymbolCategory}
-                          onInsert={(code) =>
-                            onInsertSymbol && onInsertSymbol(code)
-                          }
-                          width="100%"
-                        />
-                      </Box>
-                    ) : (
-                      <Box p="md" style={{ flex: 1 }}>
-                        <Text c="dimmed" size="sm" ta="center">
-                          {t("sidebar.selectCategory")}
-                        </Text>
-                      </Box>
-                    )}
-                  </Group>
-                ) : (
-                  <ScrollArea
-                    style={{
-                      flex: 1,
-                      // The database and Git panels manage their own scrolling.
-                      // Hide this outer scroll area while either panel is active.
-                      display:
-                        activeSection === "database" || activeSection === "git"
-                          ? "none"
-                          : "flex",
-                    }}
-                  >
-                    {activeSection === "outline" && (
-                      <OutlineView
-                        content={outlineSource || ""}
-                        onNavigate={onScrollToLine || NOOP}
-                      />
-                    )}
+                  )}
 
-                    {activeSection === "bibliography" && (
-                      <BibliographySidebarPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={activeFileContent}
-                        onOpenWorkspace={() =>
-                          onNavigate("bibliography-workspace")
+                  {activeSection === "bibliography" && (
+                    <BibliographySidebarPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={activeFileContent}
+                      onOpenWorkspace={() =>
+                        onNavigate("bibliography-workspace")
+                      }
+                    />
+                  )}
+
+                  {activeSection === "packages" && (
+                    <PackageStudioSidebarPanel
+                      activeBuilderId={activePackageStudioBuilderId}
+                      onOpenWorkspace={(builderId) => {
+                        if (onOpenPackageStudioBuilder) {
+                          onOpenPackageStudioBuilder(builderId);
+                        } else {
+                          onNavigate("package-studio");
                         }
-                      />
-                    )}
+                      }}
+                    />
+                  )}
 
-                    {activeSection === "packages" && (
-                      <PackageStudioSidebarPanel
-                        activeBuilderId={activePackageStudioBuilderId}
-                        onOpenWorkspace={(builderId) => {
-                          if (onOpenPackageStudioBuilder) {
-                            onOpenPackageStudioBuilder(builderId);
-                          } else {
-                            onNavigate("package-studio");
-                          }
-                        }}
-                        onOpenLegacyBrowser={() =>
-                          onNavigate("package-browser")
+                  {activeSection === "search" && (
+                    <SearchPanel
+                      onOpenFile={(path, lineNumber) => {
+                        if (onOpenFileAtLine) {
+                          onOpenFileAtLine(path, lineNumber);
+                        } else {
+                          const node: FileSystemNode = {
+                            id: path,
+                            name: path.split(/[/\\]/).pop() || path,
+                            type: "file",
+                            path,
+                            children: [],
+                          };
+                          onOpenFileNode(node);
                         }
-                      />
-                    )}
+                      }}
+                    />
+                  )}
 
-                    {activeSection === "search" && (
-                      <SearchPanel
-                        onOpenFile={(path, lineNumber) => {
-                          if (onOpenFileAtLine) {
-                            onOpenFileAtLine(path, lineNumber);
-                          } else {
-                            const node: FileSystemNode = {
-                              id: path,
-                              name: path.split(/[/\\]/).pop() || path,
-                              type: "file",
-                              path,
-                              children: [],
-                            };
-                            onOpenFileNode(node);
-                          }
-                        }}
-                      />
-                    )}
+                  {activeSection === "history" && (
+                    <HistoryPanel
+                      activeFilePath={historyFilePath}
+                      currentContent={activeFileContent ?? ""}
+                      revision={historyRevision}
+                      onRestoreContent={onRestoreContent || NOOP}
+                    />
+                  )}
 
-                    {activeSection === "history" && (
-                      <HistoryPanel
-                        activeFilePath={historyFilePath}
-                        currentContent={activeFileContent ?? ""}
-                        revision={historyRevision}
-                        onRestoreContent={onRestoreContent || NOOP}
-                      />
-                    )}
-
-                    {activeSection === "gallery" && (
-                      <Stack gap={4} p="xs">
-                        <Button
-                          variant="light"
-                          color="blue"
-                          size="xs"
-                          radius="sm"
-                          fullWidth
-                          leftSection={
-                            <FontAwesomeIcon
-                              icon={faDatabase}
-                              aria-hidden="true"
-                              style={{ width: 14, height: 14 }}
-                            />
-                          }
-                          onClick={() => onNavigate("package-browser")}
-                          mb="xs"
-                        >
-                          {t("sidebar.openPackageDatabase")}
-                        </Button>
-                        {GALLERY_CATEGORIES.map(({ id, label, icon }) => {
-                          const pkgs = PACKAGES_BY_CATEGORY[id];
-                          if (!pkgs || pkgs.length === 0) return null;
-                          return (
-                            <Box key={id} mt="xs">
-                              <Group gap={8} px="xs" mb={4}>
-                                <Box
-                                  w={16}
-                                  h={16}
-                                  style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    color: "var(--mantine-color-dimmed)",
-                                  }}
-                                >
-                                  <FontAwesomeIcon
-                                    icon={icon}
-                                    aria-hidden="true"
-                                    style={{ width: 14, height: 14 }}
-                                  />
-                                </Box>
-                                <Text size="xs" fw={600} c="dimmed">
-                                  {label}
-                                </Text>
-                              </Group>
-                              <Stack gap={2}>
-                                {pkgs.map((pkg) => (
-                                  <NavLink
-                                    key={pkg.id}
-                                    label={pkg.name}
-                                    description={
-                                      <Text size="xs" c="dimmed" truncate>
-                                        {pkg.description}
-                                      </Text>
-                                    }
-                                    onClick={() => {
-                                      if (onSelectPackage)
-                                        onSelectPackage(pkg.id);
-                                      const wizardConfig = getWizardConfig(
-                                        pkg.id,
-                                      );
-                                      if (wizardConfig?.wizardView) {
-                                        onNavigate(wizardConfig.wizardView);
-                                      } else {
-                                        onNavigate("gallery");
-                                      }
-                                    }}
-                                    active={pkg.id === activePackageId}
-                                    variant="light"
-                                    px="xs"
-                                    py={6}
-                                    style={{ borderRadius: 6 }}
-                                  />
-                                ))}
-                              </Stack>
-                            </Box>
-                          );
-                        })}
-                      </Stack>
-                    )}
-                  </ScrollArea>
-                )}
+                  {activeSection === "preambles" && (
+                    <PreambleSidebarPanel
+                      onOpenLibrary={(preambleId) => {
+                        if (onOpenPreambleLibrary) {
+                          onOpenPreambleLibrary(preambleId);
+                        } else {
+                          onNavigate("preambles");
+                        }
+                      }}
+                    />
+                  )}
+                </ScrollArea>
 
                 {activeSection === "git" && (
                   <Box className="sidebar-panel-slot">

@@ -1,6 +1,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import enHelpers from "./locales/en/translation.json";
 import elHelpers from "./locales/el/translation.json";
@@ -25,6 +26,22 @@ i18n
   .init({
     debug: true,
     fallbackLng: "en",
+    // Locale folders use an upper-case region segment ("zh-CN"). i18next lower
+    // cases the resource keys on lookup, so declare them as bundled instead of
+    // relying on i18next's per-language warning flush at load time.
+    supportedLngs: [
+      "en",
+      "el",
+      "it",
+      "fr",
+      "de",
+      "es",
+      "zh-CN",
+      "pt",
+      "ru",
+      "ja",
+    ],
+    nonExplicitSupportedLngs: true,
     interpolation: {
       escapeValue: false, // not needed for react as it escapes by default
     },
@@ -63,3 +80,18 @@ i18n
   });
 
 export default i18n;
+
+/**
+ * Switches the whole application window in and out of full screen. Calls the
+ * native Tauri window when available; returns whether the call succeeded so
+ * the caller can fall back to its in-app focus mode (browser preview, tests).
+ */
+export const setAppFullscreen = async (enabled: boolean): Promise<boolean> => {
+  try {
+    const appWindow = getCurrentWindow();
+    await appWindow.setFullscreen(enabled);
+    return true;
+  } catch {
+    return false;
+  }
+};

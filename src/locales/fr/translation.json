@@ -1,45 +1,28 @@
 {
   "common": {
-    "save": "Enregistrer",
     "cancel": "Annuler",
-    "delete": "Supprimer",
-    "edit": "Éditer",
-    "create": "Créer",
-    "open": "Ouvrir",
+    "clear": "Effacer",
     "close": "Fermer",
-    "search": "Rechercher",
-    "settings": "Paramètres",
-    "loading": "Chargement...",
+    "create": "Créer",
+    "delete": "Supprimer",
+    "download": "Télécharger",
+    "edit": "Éditer",
+    "empty": "Vide",
     "error": "Erreur",
-    "success": "Succès",
-    "refresh": "Actualiser",
     "filterFiles": "Filtrer les fichiers...",
+    "loading": "Chargement...",
     "newFile": "Nouveau Fichier",
     "newFolder": "Nouveau Dossier",
-    "empty": "Vide",
-    "or": "OU",
     "noResults": "Aucun résultat trouvé",
-    "download": "Télécharger",
+    "open": "Ouvrir",
+    "or": "OU",
     "print": "Imprimer",
-    "rename": "Renommer"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "Paquets CTAN",
-      "searchPlaceholder": "Rechercher des paquets...",
-      "filterTopic": "Filtrer par sujet",
-      "loadMore": "Charger Plus... ({{remaining}} restants)",
-      "noPackages": "Aucun paquet trouvé pour \"{{query}}\"",
-      "visitHome": "Visiter Page d'Accueil",
-      "visitCtan": "Visiter Page CTAN",
-      "pkgInfo": "Information sur {{id}}",
-      "description": "Description",
-      "version": "Version",
-      "insertPkg": "Insérer \\usepackage{{{id}}}",
-      "insertCount": "Insérer {{count}}",
-      "wizardAvailable": "Assistant Disponible",
-      "selectPackage": "Sélectionnez un paquet pour voir les détails"
-    }
+    "refresh": "Actualiser",
+    "rename": "Renommer",
+    "save": "Enregistrer",
+    "search": "Rechercher",
+    "settings": "Paramètres",
+    "success": "Succès"
   },
   "wizards": {
     "insertCode": "Insérer Code",
@@ -106,10 +89,19 @@
         "label": "Moteur par Défaut",
         "description": "Le moteur utilisé lorsqu'aucun commentaire magique spécifique n'est trouvé."
       },
-      "pdflatexPath": { "label": "Chemin pdfLaTeX" },
-      "xelatexPath": { "label": "Chemin XeLaTeX" },
-      "lualatexPath": { "label": "Chemin LuaLaTeX" },
-      "dvisvgmPath": { "label": "Chemin dvisvgm", "description": "Utilisé par Graphics Studio pour les aperçus SVG exacts. Saisissez un nom d’exécutable ou un chemin absolu." },
+      "pdflatexPath": {
+        "label": "Chemin pdfLaTeX"
+      },
+      "xelatexPath": {
+        "label": "Chemin XeLaTeX"
+      },
+      "lualatexPath": {
+        "label": "Chemin LuaLaTeX"
+      },
+      "dvisvgmPath": {
+        "label": "Chemin dvisvgm",
+        "description": "Utilisé par Graphics Studio pour les aperçus SVG exacts. Saisissez un nom d’exécutable ou un chemin absolu."
+      },
       "outputDirectory": {
         "label": "Répertoire de Sortie",
         "description": "Répertoire pour les fichiers auxiliaires (relatif au document)."
@@ -361,10 +353,6 @@
       "advanced": {
         "title": "Options Avancées",
         "description": "Fonctionnalités supplémentaires base de données",
-        "autoDetectPreambles": {
-          "label": "Auto-détecter Préambules",
-          "description": "Identifier et catégoriser automatiquement les fichiers de préambule"
-        },
         "showFilePreview": {
           "label": "Afficher Aperçu Fichier au Survol",
           "description": "Afficher info-bulle d'aperçu de fichier au survol des éléments"
@@ -436,14 +424,38 @@
       "advanced": {
         "title": "Éditeur de Thème Avancé",
         "description": "Remplacer couleurs spécifiques du thème actuel. Les modifications sont appliquées immédiatement.",
-        "appBg": { "label": "Arrière-plan App", "description": "Arrière-plan principal derrière l'éditeur" },
-        "sidebarBg": { "label": "Arrière-plan Barre Latérale", "description": "Barre latérale gauche" },
-        "headerBg": { "label": "Arrière-plan En-tête", "description": "Barre de navigation supérieure" },
-        "panelBg": { "label": "Arrière-plan Panneau", "description": "Panneaux latéraux (fichiers, base de données)" },
-        "statusBarBg": { "label": "Arrière-plan Barre d'État", "description": "Barre d'état inférieure" },
-        "primaryColor": { "label": "Couleur Primaire", "description": "Couleur d'accent principale (boutons, surlignages)" },
-        "accentColor": { "label": "Couleur d'Accent", "description": "Accent secondaire (icônes, états actifs)" },
-        "borderColor": { "label": "Couleur Bordure", "description": "Couleur de bordure globale" },
+        "appBg": {
+          "label": "Arrière-plan App",
+          "description": "Arrière-plan principal derrière l'éditeur"
+        },
+        "sidebarBg": {
+          "label": "Arrière-plan Barre Latérale",
+          "description": "Barre latérale gauche"
+        },
+        "headerBg": {
+          "label": "Arrière-plan En-tête",
+          "description": "Barre de navigation supérieure"
+        },
+        "panelBg": {
+          "label": "Arrière-plan Panneau",
+          "description": "Panneaux latéraux (fichiers, base de données)"
+        },
+        "statusBarBg": {
+          "label": "Arrière-plan Barre d'État",
+          "description": "Barre d'état inférieure"
+        },
+        "primaryColor": {
+          "label": "Couleur Primaire",
+          "description": "Couleur d'accent principale (boutons, surlignages)"
+        },
+        "accentColor": {
+          "label": "Couleur d'Accent",
+          "description": "Accent secondaire (icônes, états actifs)"
+        },
+        "borderColor": {
+          "label": "Couleur Bordure",
+          "description": "Couleur de bordure globale"
+        },
         "actions": "Actions",
         "resetOverrides": "Réinitialiser Remplacements",
         "newThemeName": "Nom Nouveau Thème",
@@ -461,16 +473,36 @@
         "navigation": "Navigation"
       },
       "actions": {
-        "file.save": { "description": "Enregistrer fichier actuel" },
-        "file.saveAll": { "description": "Enregistrer tous les fichiers" },
-        "file.closeTab": { "description": "Fermer onglet actuel" },
-        "file.newTemplate": { "description": "Nouveau fichier depuis modèle" },
-        "view.openSettings": { "description": "Ouvrir Paramètres" },
-        "editor.find": { "description": "Trouver dans le fichier" },
-        "editor.replace": { "description": "Chercher et remplacer" },
-        "compilation.build": { "description": "Compiler document actuel" },
-        "view.toggleSidebar": { "description": "Basculer barre latérale" },
-        "tools.packageBrowser": { "description": "Ouvrir Navigateur Paquets" }
+        "file.save": {
+          "description": "Enregistrer fichier actuel"
+        },
+        "file.saveAll": {
+          "description": "Enregistrer tous les fichiers"
+        },
+        "file.closeTab": {
+          "description": "Fermer onglet actuel"
+        },
+        "file.newTemplate": {
+          "description": "Nouveau fichier depuis modèle"
+        },
+        "view.openSettings": {
+          "description": "Ouvrir Paramètres"
+        },
+        "editor.find": {
+          "description": "Trouver dans le fichier"
+        },
+        "editor.replace": {
+          "description": "Chercher et remplacer"
+        },
+        "compilation.build": {
+          "description": "Compiler document actuel"
+        },
+        "view.toggleSidebar": {
+          "description": "Basculer barre latérale"
+        },
+        "tools.packageBrowser": {
+          "description": "Ouvrir Navigateur Paquets"
+        }
       },
       "modified": "Modifié",
       "edit": "Éditer Raccourci",
@@ -538,14 +570,12 @@
       "label": "Outils",
       "website": "Site Web",
       "wizards": "Assistants",
-      "preambleWizard": "Assistant Préambule",
       "tableWizard": "Assistant Tableau",
       "tikzWizard": "Assistant TikZ",
       "fancyhdrWizard": "Assistant FancyHDR",
       "pstricksWizard": "Assistant PSTricks",
-      "packageBrowser": "Navigateur Paquets",
       "settings": "Paramètres",
-      "packageGallery": "Galerie Paquets"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "Build",
@@ -561,7 +591,6 @@
     "database": "Base de Données",
     "structure": "Structure",
     "symbols": "Symboles AMS",
-    "gallery": "Galerie Paquets",
     "search": "Rechercher",
     "git": "Contrôle Source",
     "settings": "Paramètres",
@@ -583,7 +612,6 @@
       "fontAwesome": "Font Awesome",
       "special": "Spéciaux"
     },
-    "openPackageDatabase": "Ouvrir Base Paquets",
     "selectCategory": "Sélectionner une catégorie",
     "noStructure": "Aucune structure trouvée.",
     "projectFiles": "Dossiers Projet",
@@ -592,7 +620,8 @@
     "openFolder": "Ouvrir Dossier",
     "labelPrefix": "Étiquette: ",
     "history": "Historique",
-    "outline": "Plan"
+    "outline": "Plan",
+    "preambles": "Preambles"
   },
   "header": {
     "searchPlaceholder": "Recherche DataTex (Ctrl+P)",
@@ -608,6 +637,34 @@
   },
   "database": {
     "title": "Collections",
+    "table": {
+      "collectionsCount": "{{count}} bases de données",
+      "filesCount": "{{shown}} / {{total}} fichiers",
+      "filesCountTitle": "Affichage de {{shown}} sur {{total}} fichiers",
+      "insertMode": "INSÉRER",
+      "enterInsertMode": "Activer le mode insertion",
+      "exitInsertMode": "Désactiver le mode insertion",
+      "kindFilter": "Type",
+      "toggleFilters": "Filtres de colonne",
+      "tableView": "Vue tableau",
+      "graphView": "Vue graphe",
+      "columns": "Colonnes",
+      "visibleColumns": "Colonnes visibles",
+      "filterColumn": "Filtre : {{label}}",
+      "noResults": "Aucun fichier ne correspond à ces filtres.",
+      "removeConfirm": "Retirer de la base de données ? Le fichier ne sera pas supprimé du disque.",
+      "selectCollectionFirst": "Sélectionnez d'abord une base de données.",
+      "loadingGraph": "Chargement du graphe…",
+      "kinds": {
+        "all": "Tous",
+        "file": "LaTeX (.tex)",
+        "bibliography": "Bibliographie (.bib)",
+        "package": "Paquets (.sty)",
+        "class": "Classes (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "createCollection": "Créer Collection",
     "importFolderAsCollection": "Importer Dossier comme Collection",
     "searchCollections": "Rechercher collections...",
@@ -663,12 +720,50 @@
         "id": "ID",
         "collection": "Collection",
         "created": "Créé"
+      },
+      "bibliography": {
+        "entries": "Entrées bibliographiques",
+        "citations": "Citations",
+        "refresh": "Actualiser",
+        "loading": "Chargement de la bibliographie...",
+        "scanning": "Analyse des citations...",
+        "empty": "Aucune entrée bibliographique trouvée.",
+        "noCitations": "Aucune citation trouvée dans cette ressource.",
+        "linkSource": "Source bibliographique",
+        "sourcePlaceholder": "Sélectionnez une source .bib analysée",
+        "linkedSources": "Sources liées",
+        "link": "Lier",
+        "autoLink": "Liaison automatique",
+        "autoLinkResult": "{{linked}} source(s) liée(s). Non résolues : {{unresolved}}, ambiguës : {{ambiguous}}.",
+        "unlink": "Délier",
+        "globalFallback": "Toutes les sources analysées",
+        "search": "Filtrer par clé, titre, auteur, DOI, étiquette...",
+        "filteredEntries": "{{shown}} / {{total}} entrées",
+        "noFilteredEntries": "Aucune entrée bibliographique ne correspond aux filtres actuels.",
+        "noFilteredCitations": "Aucune citation ne correspond aux filtres actuels.",
+        "declarations": "Déclarations détectées",
+        "authors": "Auteurs",
+        "publisher": "Éditeur",
+        "missing": "manquante",
+        "ambiguous": "ambiguë",
+        "resolved": "résolue",
+        "command": "Commande",
+        "status": "Statut",
+        "key": "Clé",
+        "type": "Type",
+        "title": "Titre",
+        "year": "Année",
+        "statusFilters": {
+          "all": "Toutes",
+          "resolved": "Résolues",
+          "missing": "Manquantes",
+          "ambiguous": "Ambiguës"
+        }
       }
     },
     "actions": {
       "emptyFile": "Fichier Vide",
       "fromTemplate": "Depuis Modèle",
-      "preambleWizard": "Assistant Préambule",
       "addExistingFile": "Ajouter Fichier Existant",
       "openInEditor": "Ouvrir dans l'Éditeur",
       "revealInExplorer": "Révéler dans l'Explorateur",
@@ -682,7 +777,8 @@
         "zoomIn": "Zoom Avant",
         "zoomOut": "Zoom Arrière",
         "fitToView": "Ajuster à la Vue",
-        "hide": "Masquer"
+        "hide": "Masquer",
+        "show": "Afficher"
       },
       "filters": "Filtres",
       "packages": "Paquets",
@@ -711,27 +807,138 @@
         "bibliography": "Bibliographie",
         "image": "Image",
         "dtx": "DTX",
-        "ins": "INS"
-      }
+        "ins": "INS",
+        "toggleHint": "Cliquez pour masquer ou afficher ce type de fichier"
+      },
+      "groupByCollection": "Grouper par collection",
+      "nodeTooltip": "Nom : {{name}}\\nType : {{kind}}\\nCollection : {{collection}}\\nChemin : {{path}}\\nConnexions : {{connections}}",
+      "nodesSummary": "{{nodes}} nœuds · {{links}} liens",
+      "openFile": "Ouvrir le fichier",
+      "revealInFolder": "Afficher dans le dossier",
+      "compileAction": "Compiler"
     },
     "newFile": "Nouveau Fichier",
     "newFolder": "Nouveau Dossier",
-    "addFolder": "Ajouter Dossier"
+    "addFolder": "Ajouter Dossier",
+    "columns": {
+      "title": "Titre",
+      "collection": "Base de données",
+      "kind": "Type",
+      "fieldId": "Domaine",
+      "chapters": "Chapitres",
+      "sections": "Sections",
+      "subsections": "Sous-sections",
+      "difficulty": "Difficulté",
+      "fileTypeId": "Type de fichier",
+      "exerciseTypes": "Type d'exercice",
+      "solvedProoved": "Résolu",
+      "preamble": "Préambule",
+      "requiredPackages": "Paquets",
+      "bibliography": "Bibliographie",
+      "documentTypeId": "Type de document",
+      "basicFolder": "Dossier",
+      "subFolder": "Sous-dossier",
+      "date": "Date",
+      "preambleId": "Préambule",
+      "needsUpdate": "Mise à jour nécessaire",
+      "customTags": "Étiquettes",
+      "tableTypeId": "Type de tableau",
+      "caption": "Légende",
+      "figureTypeId": "Type de figure",
+      "environment": "Environnement",
+      "description": "Description",
+      "name": "Nom",
+      "macroCommandTypeId": "Type de macro",
+      "builtIn": "Intégré",
+      "commandTypes": "Types de commandes",
+      "baseName": "Nom de base",
+      "version": "Version",
+      "providesClasses": "Classes",
+      "providesPackages": "Paquets",
+      "targetDtxId": "DTX cible",
+      "generatedFiles": "Fichiers générés"
+    },
+    "basket": {
+      "selectAll": "Sélectionner tous les fichiers .tex visibles",
+      "selectRow": "Sélectionner : {{title}}",
+      "notTex": "Seuls les fichiers .tex peuvent être ajoutés.",
+      "selectedCount": "{{count}} sélectionnés",
+      "clear": "Vider",
+      "addToDocument": "Ajouter au document",
+      "target": "Ajouter à : {{title}}",
+      "noTarget": "Ouvrez un document .tex pour ajouter des fichiers.",
+      "preview": "Aperçu",
+      "newDoc": {
+        "menu": "Nouveau document à partir de la sélection…",
+        "title": "Nouveau document à partir de la sélection",
+        "note": "{{count}} fichiers seront ajoutés dans l'ordre du panier.",
+        "name": "Nom du fichier",
+        "mode": "Méthode d'insertion",
+        "modeInline": "Copier le contenu",
+        "modeInput": "Lier avec \\input",
+        "preamble": "Préambule",
+        "preambleAuto": "Automatique (paquets installés uniquement)",
+        "create": "Créer",
+        "cancel": "Annuler",
+        "failed": "Échec de la création"
+      },
+      "tab": "Panier ({{count}})",
+      "order": "Ordre d'insertion",
+      "empty": "Le panier est vide.",
+      "code": "Code",
+      "pdf": "PDF",
+      "merged": "Combiné",
+      "missingFiles": "Paquets manquants : {{list}}",
+      "pdfMissing": "Il n'y a pas de PDF pour ce fichier.",
+      "pdfStale": "Le PDF est ancien et ne correspond pas au fichier .tex. Regénérez-le.",
+      "pdfBuiltAt": "PDF : {{date}}",
+      "rebuild": "Nouveau PDF",
+      "compile": "Générer le PDF",
+      "buildFailed": "Échec de la compilation :",
+      "moveUp": "Monter",
+      "moveDown": "Descendre",
+      "remove": "Retirer",
+      "sets": {
+        "open": "Sélections enregistrées",
+        "title": "Sélections enregistrées",
+        "saveLabel": "Enregistrer la sélection actuelle",
+        "namePlaceholder": "p. ex. Exercices du chapitre 3",
+        "save": "Enregistrer",
+        "current": "La sélection actuelle contient {{count}} fichiers.",
+        "empty": "Il n'y a aucune sélection enregistrée.",
+        "count": "{{count}} fichiers",
+        "load": "Charger",
+        "delete": "Supprimer"
+      }
+    },
+    "dialogs": {
+      "texDocument": "Document TeX",
+      "texBibImages": "TeX/Bib/Images"
+    },
+    "stats": {
+      "files": "Fichiers",
+      "chapters": "Chapitres",
+      "sections": "Sections",
+      "subsections": "Sous-sections",
+      "images": "Images",
+      "tags": "Étiquettes",
+      "fileTypes": "Types de fichiers",
+      "updated": "Mis à jour",
+      "noDatabasesLoaded": "Aucune base de données chargée."
+    },
+    "selectFileToImport": "Sélectionner un fichier à importer",
+    "selectFolderToAdd": "Sélectionner un dossier à ajouter"
   },
   "startPage": {
     "documentation": "Documentation",
     "getStarted": "Commencer",
     "emptyFile": "Fichier Vide",
     "emptyFileDesc": "Commencer à zéro avec un document vide.",
-    "preambleWizard": "Assistant Préambule",
-    "preambleWizardDesc": "Configurer paramètres page, paquets et polices.",
     "databaseTools": "Outils Base Données",
     "examGenerator": "Générateur Examens",
     "examGeneratorDesc": "Créer examens automatiquement depuis exercices valides.",
     "browseDatabase": "Parcourir Base",
     "browseDatabaseDesc": "Gérer fichiers, étiquettes et métadonnées.",
-    "packageBrowser": "Navigateur Paquets",
-    "packageBrowserDesc": "Rechercher et explorer paquets CTAN.",
     "recentProjects": "PROJETS RÉCENTS",
     "noRecentProjects": "Aucun projet récent trouvé.",
     "quickResources": "Ressources Rapides",
@@ -742,7 +949,9 @@
     "templates": "Modèles",
     "viewAllTemplates": "Voir tous les modèles",
     "title": "Page d'accueil",
-    "comingSoon": "Bientôt disponible."
+    "comingSoon": "Bientôt disponible.",
+    "preambles": "Preambles",
+    "preamblesDesc": "Browse and edit every preamble, including built-in templates."
   },
   "statusBar": {
     "ready": "Prêt",

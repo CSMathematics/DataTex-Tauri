@@ -7,6 +7,7 @@ import {
   NumberInput,
   Switch,
   TextInput,
+  Button,
 } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { CompilationSettings as ICompilationSettings } from "../../hooks/useSettings";
@@ -20,11 +21,13 @@ interface CompilationSettingsProps {
     key: K,
     value: ICompilationSettings[K]
   ) => void;
+  onManagePreambles?: () => void;
 }
 
 export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
   settings,
   onUpdate,
+  onManagePreambles,
 }) => {
   const { t } = useTranslation();
 
@@ -151,6 +154,18 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
           onChange={(val) => onUpdate("defaultFilePreamble", val || "auto")}
           searchable
         />
+        {onManagePreambles && (
+          <Button
+            variant="light"
+            size="xs"
+            w="fit-content"
+            onClick={onManagePreambles}
+          >
+            {t("settings.compilation.preamble.manage", {
+              defaultValue: "Manage preambles…",
+            })}
+          </Button>
+        )}
       </SettingGroup>
 
       <SettingGroup

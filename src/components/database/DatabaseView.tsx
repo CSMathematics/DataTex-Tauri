@@ -36,7 +36,6 @@ import {
   faPlus,
   faFile,
   faFileAlt,
-  faMagic,
   faProjectDiagram,
   faTable,
   faColumns,
@@ -57,7 +56,6 @@ import { NewDocumentFromBasketModal } from "./NewDocumentFromBasketModal";
 import { markPerf } from "../../services/perfMarks";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
 import { invoke } from "@tauri-apps/api/core";
-// import { PreambleWizard } from '../wizards/PreambleWizard'; // Moved to ResourceInspector
 import {
   KIND_OPTIONS,
   getColumnsWithDiscoveredMeta,
@@ -301,11 +299,21 @@ export const DatabaseView = React.memo(
       return metaKeys;
     }, [filteredByKind]);
 
-    // Get columns based on kindFilter with discovered metadata merged in
+    // Get columns based on kindFilter with discovered metadata merged in.
+    // Column labels live in i18n (`database.columns.<key>`); keys without a
+    // translation, such as metadata discovered at runtime, keep the label
+    // from the column config.
     const availableColumns: ColumnDef[] = useMemo(() => {
       const activeKind = kindFilter === "all" ? "file" : kindFilter;
-      return getColumnsWithDiscoveredMeta(activeKind, discoveredMetaKeys);
-    }, [kindFilter, discoveredMetaKeys]);
+      return getColumnsWithDiscoveredMeta(activeKind, discoveredMetaKeys).map(
+        (col) => ({
+          ...col,
+          label: t(`database.columns.${col.key}`, {
+            defaultValue: col.label,
+          }),
+        }),
+      );
+    }, [kindFilter, discoveredMetaKeys, t]);
 
     // Final visible columns filtered by user preferences. If the saved list
     // only names columns of another kind, fall back to the standard columns so
@@ -619,10 +627,6 @@ export const DatabaseView = React.memo(
       }
     }, [activeResource, onOpenFile]);
 
-    // Wizard and Template State
-    // const [wizardOpen, setWizardOpen] = useState(false); // Moved to store
-    const setWizardOpen = useDatabaseStore((state) => state.setWizardOpen);
-
     const createFileWithContent = async (content: string) => {
       const collection = loadedCollections[0];
       try {
@@ -632,7 +636,7 @@ export const DatabaseView = React.memo(
               defaultPath: "Untitled.tex",
               filters: [
                 {
-                  name: "TeX Document",
+                  name: t("database.dialogs.texDocument"),
                   extensions: ["tex"],
                 },
               ],
@@ -649,7 +653,7 @@ export const DatabaseView = React.memo(
       }
     };
 
-    const handleCreateFile = async (type: "empty" | "template" | "wizard") => {
+    const handleCreateFile = async (type: "empty" | "template") => {
       if (loadedCollections.length === 0) {
         alert(t("database.table.selectCollectionFirst"));
         return;
@@ -657,8 +661,6 @@ export const DatabaseView = React.memo(
 
       if (type === "empty") {
         await createFileWithContent("");
-      } else if (type === "wizard") {
-        setWizardOpen(true);
       } else if (type === "template") {
         if (onOpenTemplateModal) {
           onOpenTemplateModal();
@@ -680,7 +682,7 @@ export const DatabaseView = React.memo(
               multiple: false,
               filters: [
                 {
-                  name: "TeX/Bib/Images",
+                  name: t("database.dialogs.texBibImages"),
                   extensions: [
                     "tex",
                     "bib",
@@ -922,17 +924,6 @@ export const DatabaseView = React.memo(
                         }
                       >
                         {t("database.actions.fromTemplate")}
-                      </Menu.Item>
-                      <Menu.Item
-                        onClick={() => handleCreateFile("wizard")}
-                        leftSection={
-                          <FontAwesomeIcon
-                            icon={faMagic}
-                            style={{ height: 14 }}
-                          />
-                        }
-                      >
-                        {t("database.actions.preambleWizard")}
                       </Menu.Item>
                     </Menu.Dropdown>
                   </Menu>

@@ -141,3 +141,57 @@
   background: var(--mantine-color-dimmed);
   border-radius: 999px;
 }
+
+/* Full screen: the toolbar row collapses to a 10px hot edge at the top of the
+   viewer. Hovering or tabbing into it brings the toolbar back so the user can
+   leave full screen; moving away gives the space back to the page. */
+.pdf-viewer-container.focus-pdf-viewer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: 10px;
+}
+
+.pdf-viewer-container.focus-pdf-viewer {
+  position: relative;
+}
+
+.pdf-viewer-container.focus-pdf-viewer:hover > div:first-child,
+.pdf-viewer-container.focus-pdf-viewer > div:first-child:focus-within {
+  max-height: 200px !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-viewer-container > div:first-child {
+    transition: none !important;
+  }
+}
+
+/* Narrow split views: primary groups stay on one line, the toolbar scrolls
+   instead of clipping. Download/Print go first because they open the file
+   outside the viewer and are the least frequent actions. */
+.pdf-viewer-toolbar {
+  container-type: inline-size;
+  scrollbar-width: thin;
+}
+
+.pdf-toolbar-group {
+  flex: 0 0 auto;
+}
+
+@container (max-width: 520px) {
+  .pdf-viewer-toolbar .pdf-toolbar-optional {
+    display: none;
+  }
+}
+
+@container (max-width: 400px) {
+  .pdf-viewer-toolbar .pdf-toolbar-compact-hidden {
+    display: none;
+  }
+}

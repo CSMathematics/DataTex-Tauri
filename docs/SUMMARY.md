@@ -14,7 +14,7 @@
 - [Interface Overview](user-guide/interface.md)
 - [Database & Collections](user-guide/database-logic.md)
 - [Wizards](user-guide/wizards.md)
-- [Package Gallery](user-guide/package-gallery.md)
+- [Package Studio](user-guide/package-studio.md)
 
 ## Developer Guide
 

@@ -1,43 +1,26 @@
 {
   "common": {
-    "save": "保存",
     "cancel": "取消",
+    "clear": "清除",
+    "close": "关闭",
+    "create": "创建",
     "delete": "删除",
     "edit": "编辑",
-    "create": "创建",
-    "open": "打开",
-    "close": "关闭",
-    "search": "搜索",
-    "settings": "设置",
-    "loading": "加载中...",
+    "empty": "空",
     "error": "错误",
-    "success": "成功",
-    "refresh": "刷新",
     "filterFiles": "过滤文件...",
+    "loading": "加载中...",
     "newFile": "新建文件",
     "newFolder": "新建文件夹",
-    "empty": "空",
+    "noResults": "未找到结果",
+    "open": "打开",
     "or": "或",
-   "noResults": "未找到结果",
-    "rename": "重命名"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "CTAN 宏包",
-      "searchPlaceholder": "搜索宏包...",
-      "filterTopic": "按主题过滤",
-      "loadMore": "加载更多... (剩余 {{remaining}})",
-      "noPackages": "未找到匹配 \"{{query}}\" 的宏包",
-      "visitHome": "访问主页",
-      "visitCtan": "访问 CTAN 页面",
-      "pkgInfo": "{{id}} 信息",
-      "description": "描述",
-      "version": "版本",
-      "insertPkg": "插入 \\usepackage{{{id}}}",
-      "insertCount": "插入 {{count}}",
-      "wizardAvailable": "向导可用",
-      "selectPackage": "选择宏包查看详情"
-    }
+    "refresh": "刷新",
+    "rename": "重命名",
+    "save": "保存",
+    "search": "搜索",
+    "settings": "设置",
+    "success": "成功"
   },
   "wizards": {
     "insertCode": "插入代码",
@@ -104,10 +87,19 @@
         "label": "默认引擎",
         "description": "未找到特定 magic comment 时使用的引擎。"
       },
-      "pdflatexPath": { "label": "pdfLaTeX 路径" },
-      "xelatexPath": { "label": "XeLaTeX 路径" },
-      "lualatexPath": { "label": "LuaLaTeX 路径" },
-      "dvisvgmPath": { "label": "dvisvgm 路径", "description": "Graphics Studio 使用它生成精确 SVG 预览。请输入可执行文件名或绝对路径。" },
+      "pdflatexPath": {
+        "label": "pdfLaTeX 路径"
+      },
+      "xelatexPath": {
+        "label": "XeLaTeX 路径"
+      },
+      "lualatexPath": {
+        "label": "LuaLaTeX 路径"
+      },
+      "dvisvgmPath": {
+        "label": "dvisvgm 路径",
+        "description": "Graphics Studio 使用它生成精确 SVG 预览。请输入可执行文件名或绝对路径。"
+      },
       "outputDirectory": {
         "label": "输出目录",
         "description": "辅助文件目录 (相对于文档)。"
@@ -359,10 +351,6 @@
       "advanced": {
         "title": "高级选项",
         "description": "额​​外数据库功能",
-        "autoDetectPreambles": {
-          "label": "自动检测导言区",
-          "description": "自动识别和分类导言区文件"
-        },
         "showFilePreview": {
           "label": "悬停时显示文件预览",
           "description": "悬停在元素上时显示文件预览提示"
@@ -434,14 +422,38 @@
       "advanced": {
         "title": "高级主题编辑器",
         "description": "覆盖当前主题的特定颜色。更改将立即应用。",
-        "appBg": { "label": "应用背景", "description": "编辑器背后的主要背景" },
-        "sidebarBg": { "label": "侧边栏背景", "description": "左侧侧边栏" },
-        "headerBg": { "label": "标题栏背景", "description": "顶部导航栏" },
-        "panelBg": { "label": "面板背景", "description": "侧面板 (文件, 数据库)" },
-        "statusBarBg": { "label": "状态栏背景", "description": "底部状态栏" },
-        "primaryColor": { "label": "主色", "description": "主要强调色 (按钮, 高亮)" },
-        "accentColor": { "label": "强调色", "description": "次要强调 (图标, 活动状态)" },
-        "borderColor": { "label": "边框颜色", "description": "全局边框颜色" },
+        "appBg": {
+          "label": "应用背景",
+          "description": "编辑器背后的主要背景"
+        },
+        "sidebarBg": {
+          "label": "侧边栏背景",
+          "description": "左侧侧边栏"
+        },
+        "headerBg": {
+          "label": "标题栏背景",
+          "description": "顶部导航栏"
+        },
+        "panelBg": {
+          "label": "面板背景",
+          "description": "侧面板 (文件, 数据库)"
+        },
+        "statusBarBg": {
+          "label": "状态栏背景",
+          "description": "底部状态栏"
+        },
+        "primaryColor": {
+          "label": "主色",
+          "description": "主要强调色 (按钮, 高亮)"
+        },
+        "accentColor": {
+          "label": "强调色",
+          "description": "次要强调 (图标, 活动状态)"
+        },
+        "borderColor": {
+          "label": "边框颜色",
+          "description": "全局边框颜色"
+        },
         "actions": "操作",
         "resetOverrides": "重置覆盖",
         "newThemeName": "新主题名称",
@@ -459,16 +471,36 @@
         "navigation": "导航"
       },
       "actions": {
-        "file.save": { "description": "保存当前文件" },
-        "file.saveAll": { "description": "保存所有文件" },
-        "file.closeTab": { "description": "关闭当前标签页" },
-        "file.newTemplate": { "description": "从模板新建文件" },
-        "view.openSettings": { "description": "打开设置" },
-        "editor.find": { "description": "在文件中查找" },
-        "editor.replace": { "description": "查找和替换" },
-        "compilation.build": { "description": "编译当前文档" },
-        "view.toggleSidebar": { "description": "切换侧边栏" },
-        "tools.packageBrowser": { "description": "打开宏包浏览器" }
+        "file.save": {
+          "description": "保存当前文件"
+        },
+        "file.saveAll": {
+          "description": "保存所有文件"
+        },
+        "file.closeTab": {
+          "description": "关闭当前标签页"
+        },
+        "file.newTemplate": {
+          "description": "从模板新建文件"
+        },
+        "view.openSettings": {
+          "description": "打开设置"
+        },
+        "editor.find": {
+          "description": "在文件中查找"
+        },
+        "editor.replace": {
+          "description": "查找和替换"
+        },
+        "compilation.build": {
+          "description": "编译当前文档"
+        },
+        "view.toggleSidebar": {
+          "description": "切换侧边栏"
+        },
+        "tools.packageBrowser": {
+          "description": "打开宏包浏览器"
+        }
       },
       "modified": "已修改",
       "edit": "编辑快捷键",
@@ -561,14 +593,12 @@
       "label": "工具",
       "website": "网站",
       "wizards": "向导",
-      "preambleWizard": "导言区向导",
       "tableWizard": "表格向导",
       "tikzWizard": "TikZ 向导",
       "fancyhdrWizard": "FancyHDR 向导",
       "pstricksWizard": "PSTricks 向导",
-      "packageBrowser": "宏包浏览器",
       "settings": "设置",
-      "packageGallery": "宏包画廊"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "构建",
@@ -584,7 +614,6 @@
     "database": "数据库",
     "structure": "结构",
     "symbols": "AMS 符号",
-    "gallery": "宏包画廊",
     "search": "搜索",
     "git": "源代码管理",
     "settings": "设置",
@@ -606,7 +635,6 @@
       "fontAwesome": "Font Awesome",
       "special": "特殊符号"
     },
-    "openPackageDatabase": "打开宏包数据库",
     "selectCategory": "选择一个类别",
     "noStructure": "未找到结构。",
     "projectFiles": "项目文件夹",
@@ -615,7 +643,8 @@
     "openFolder": "打开文件夹",
     "labelPrefix": "标签: ",
     "history": "历史记录",
-    "outline": "大纲"
+    "outline": "大纲",
+    "preambles": "Preambles"
   },
   "header": {
     "searchPlaceholder": "DataTex 搜索 (Ctrl+P)",
@@ -631,6 +660,34 @@
   },
   "database": {
     "title": "数据库",
+    "table": {
+      "collectionsCount": "{{count}} 个数据库",
+      "filesCount": "{{shown}} / {{total}} 个文件",
+      "filesCountTitle": "显示 {{shown}} / {{total}} 个文件",
+      "insertMode": "插入",
+      "enterInsertMode": "开启插入模式",
+      "exitInsertMode": "关闭插入模式",
+      "kindFilter": "类型",
+      "toggleFilters": "列筛选",
+      "tableView": "表格视图",
+      "graphView": "图形视图",
+      "columns": "列",
+      "visibleColumns": "可见列",
+      "filterColumn": "筛选：{{label}}",
+      "noResults": "没有文件符合这些筛选条件。",
+      "removeConfirm": "从数据库中移除？磁盘上的文件不会被删除。",
+      "selectCollectionFirst": "请先选择一个数据库。",
+      "loadingGraph": "正在加载图形…",
+      "kinds": {
+        "all": "全部",
+        "file": "LaTeX (.tex)",
+        "bibliography": "参考文献 (.bib)",
+        "package": "宏包 (.sty)",
+        "class": "类 (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "createCollection": "创建数据库",
     "importFolderAsCollection": "导入文件夹为数据库",
     "searchCollections": "搜索数据库...",
@@ -686,12 +743,50 @@
         "id": "ID",
         "collection": "数据库",
         "created": "创建时间"
+      },
+      "bibliography": {
+        "entries": "参考文献条目",
+        "citations": "引用",
+        "refresh": "刷新",
+        "loading": "正在加载参考文献...",
+        "scanning": "正在扫描引用...",
+        "empty": "未找到参考文献条目。",
+        "noCitations": "此资源中没有引用。",
+        "linkSource": "参考文献来源",
+        "sourcePlaceholder": "选择已解析的 .bib 来源",
+        "linkedSources": "已链接来源",
+        "link": "链接",
+        "autoLink": "自动链接",
+        "autoLinkResult": "已链接 {{linked}} 个来源。未解析：{{unresolved}}，歧义：{{ambiguous}}。",
+        "unlink": "取消链接",
+        "globalFallback": "所有已解析来源",
+        "search": "按键、标题、作者、DOI、标签筛选...",
+        "filteredEntries": "{{shown}} / {{total}} 条",
+        "noFilteredEntries": "没有参考文献条目符合当前筛选条件。",
+        "noFilteredCitations": "没有引用符合当前筛选条件。",
+        "declarations": "检测到的声明",
+        "authors": "作者",
+        "publisher": "出版社",
+        "missing": "缺失",
+        "ambiguous": "歧义",
+        "resolved": "已解析",
+        "command": "命令",
+        "status": "状态",
+        "key": "键",
+        "type": "类型",
+        "title": "标题",
+        "year": "年份",
+        "statusFilters": {
+          "all": "全部",
+          "resolved": "已解析",
+          "missing": "缺失",
+          "ambiguous": "歧义"
+        }
       }
     },
     "actions": {
       "emptyFile": "空白文件",
       "fromTemplate": "从模板",
-      "preambleWizard": "导言区向导",
       "addExistingFile": "添加现有文件",
       "openInEditor": "在编辑器中打开",
       "revealInExplorer": "在资源管理器中显示",
@@ -705,7 +800,8 @@
         "zoomIn": "放大",
         "zoomOut": "缩小",
         "fitToView": "适应视图",
-        "hide": "隐藏"
+        "hide": "隐藏",
+        "show": "显示"
       },
       "filters": "过滤器",
       "packages": "宏包",
@@ -734,27 +830,138 @@
         "bibliography": "参考文献",
         "image": "图片",
         "dtx": "DTX",
-        "ins": "INS"
-      }
+        "ins": "INS",
+        "toggleHint": "点击可隐藏或显示此类文件"
+      },
+      "groupByCollection": "按集合分组",
+      "nodeTooltip": "名称：{{name}}\\n类型：{{kind}}\\n集合：{{collection}}\\n路径：{{path}}\\n连接数：{{connections}}",
+      "nodesSummary": "{{nodes}} 个节点 · {{links}} 条连线",
+      "openFile": "打开文件",
+      "revealInFolder": "在文件夹中显示",
+      "compileAction": "编译"
     },
     "newFile": "新建文件",
     "newFolder": "新建文件夹",
-    "addFolder": "添加文件夹"
+    "addFolder": "添加文件夹",
+    "columns": {
+      "title": "标题",
+      "collection": "数据库",
+      "kind": "类型",
+      "fieldId": "领域",
+      "chapters": "章节",
+      "sections": "小节",
+      "subsections": "子小节",
+      "difficulty": "难度",
+      "fileTypeId": "文件类型",
+      "exerciseTypes": "习题类型",
+      "solvedProoved": "已解答",
+      "preamble": "导言区",
+      "requiredPackages": "宏包",
+      "bibliography": "参考文献",
+      "documentTypeId": "文档类型",
+      "basicFolder": "文件夹",
+      "subFolder": "子文件夹",
+      "date": "日期",
+      "preambleId": "导言区",
+      "needsUpdate": "需要更新",
+      "customTags": "标签",
+      "tableTypeId": "表格类型",
+      "caption": "题注",
+      "figureTypeId": "图类型",
+      "environment": "环境",
+      "description": "描述",
+      "name": "名称",
+      "macroCommandTypeId": "宏类型",
+      "builtIn": "内置",
+      "commandTypes": "命令类型",
+      "baseName": "基础名称",
+      "version": "版本",
+      "providesClasses": "类文件",
+      "providesPackages": "宏包",
+      "targetDtxId": "目标 DTX",
+      "generatedFiles": "生成文件"
+    },
+    "basket": {
+      "selectAll": "选择所有可见的 .tex 文件",
+      "selectRow": "选择：{{title}}",
+      "notTex": "只能添加 .tex 文件。",
+      "selectedCount": "已选 {{count}} 个",
+      "clear": "清空",
+      "addToDocument": "添加到文档",
+      "target": "添加到：{{title}}",
+      "noTarget": "请打开一个 .tex 文档以添加文件。",
+      "preview": "预览",
+      "newDoc": {
+        "menu": "从所选内容新建文档…",
+        "title": "从所选内容新建文档",
+        "note": "将按篮子顺序添加 {{count}} 个文件。",
+        "name": "文件名",
+        "mode": "插入方式",
+        "modeInline": "复制内容",
+        "modeInput": "使用 \\input 链接",
+        "preamble": "导言区",
+        "preambleAuto": "自动（仅已安装的宏包）",
+        "create": "创建",
+        "cancel": "取消",
+        "failed": "创建失败"
+      },
+      "tab": "篮子（{{count}}）",
+      "order": "插入顺序",
+      "empty": "篮子为空。",
+      "code": "代码",
+      "pdf": "PDF",
+      "merged": "合并",
+      "missingFiles": "缺少宏包：{{list}}",
+      "pdfMissing": "此文件没有 PDF。",
+      "pdfStale": "PDF 已过期，与 .tex 文件不一致。请重新构建。",
+      "pdfBuiltAt": "PDF：{{date}}",
+      "rebuild": "新 PDF",
+      "compile": "构建 PDF",
+      "buildFailed": "编译失败：",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "remove": "移除",
+      "sets": {
+        "open": "已保存的选择",
+        "title": "已保存的选择",
+        "saveLabel": "保存当前选择",
+        "namePlaceholder": "例如：第 3 章习题",
+        "save": "保存",
+        "current": "当前选择有 {{count}} 个文件。",
+        "empty": "没有已保存的选择。",
+        "count": "{{count}} 个文件",
+        "load": "加载",
+        "delete": "删除"
+      }
+    },
+    "dialogs": {
+      "texDocument": "TeX 文档",
+      "texBibImages": "TeX/Bib/图片"
+    },
+    "stats": {
+      "files": "文件",
+      "chapters": "章节",
+      "sections": "小节",
+      "subsections": "子小节",
+      "images": "图片",
+      "tags": "标签",
+      "fileTypes": "文件类型",
+      "updated": "更新时间",
+      "noDatabasesLoaded": "未加载数据库。"
+    },
+    "selectFileToImport": "选择要导入的文件",
+    "selectFolderToAdd": "选择要添加的文件夹"
   },
   "startPage": {
     "documentation": "文档",
     "getStarted": "开始",
     "emptyFile": "空白文件",
     "emptyFileDesc": "从头开始创建一个空白文档。",
-    "preambleWizard": "导言区向导",
-    "preambleWizardDesc": "配置页面设置、宏包和字体。",
     "databaseTools": "数据库工具",
     "examGenerator": "试卷生成器",
     "examGeneratorDesc": "从有效练习自动创建试卷。",
     "browseDatabase": "浏览数据库",
     "browseDatabaseDesc": "管理文件、标签和元数据。",
-    "packageBrowser": "宏包浏览器",
-    "packageBrowserDesc": "搜索和探索 CTAN 宏包。",
     "recentProjects": "最近项目",
     "noRecentProjects": "未找到最近项目。",
     "quickResources": "快速资源",
@@ -765,7 +972,9 @@
     "templates": "模板",
     "viewAllTemplates": "查看所有模板",
     "title": "起始页",
-    "comingSoon": "即将推出。"
+    "comingSoon": "即将推出。",
+    "preambles": "Preambles",
+    "preamblesDesc": "Browse and edit every preamble, including built-in templates."
   },
   "editorToolbar": {
     "bold": "粗体 (\\textbf)",

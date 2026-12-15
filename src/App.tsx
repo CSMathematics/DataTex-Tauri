@@ -116,9 +116,12 @@ import { usePendingWriteListener } from "./hooks/usePendingWriteListener";
 import { loadLocalMonaco, preloadLocalMonaco } from "./services/monacoLoader";
 import { prewarmPdfium } from "./services/pdfiumPrewarm";
 
-const PreambleWizard = lazy(() =>
-  import("./components/wizards/PreambleWizard").then((module) => ({
-    default: module.PreambleWizard,
+const PreambleLibraryWorkspace = lazy(() =>
+  Promise.all([
+    import("./components/preambles/PreambleLibraryWorkspace"),
+    loadLocalMonaco(),
+  ]).then(([module]) => ({
+    default: module.PreambleLibraryWorkspace,
   })),
 );
 const UnifiedTableWizard = lazy(() =>
@@ -154,14 +157,6 @@ const GraphicxWizard = lazy(() =>
     default: module.GraphicxWizard,
   })),
 );
-const PackageGallery = lazy(() =>
-  Promise.all([
-    import("./components/wizards/PackageGallery"),
-    loadLocalMonaco(),
-  ]).then(([module]) => ({
-    default: module.PackageGallery,
-  })),
-);
 const SettingsPanel = lazy(() =>
   import("./components/settings/SettingsPanel").then((module) => ({
     default: module.SettingsPanel,
@@ -185,11 +180,6 @@ const PackageStudioWorkspace = lazy(() =>
 const ResourceInspector = lazy(() =>
   import("./components/database/ResourceInspector").then((module) => ({
     default: module.ResourceInspector,
-  })),
-);
-const PackageBrowser = lazy(() =>
-  import("./components/tools/PackageBrowser").then((module) => ({
-    default: module.PackageBrowser,
   })),
 );
 const AISidebar = lazy(() =>
@@ -236,7 +226,8 @@ type PendingPackageStudioEditReview = PackageStudioEditReview & {
 const viewKeepsEditorMounted = (view: ViewType) =>
   view !== "settings" &&
   view !== "bibliography-workspace" &&
-  view !== "package-studio";
+  view !== "package-studio" &&
+  view !== "preambles";
 
 const WINDOWS_RESERVED_FILE_NAME =
   /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -375,7 +366,10 @@ export default function App() {
     latestEditorSourceRef.current = null;
     editorRef.current = null;
   }
-  const [activePackageId, setActivePackageId] = useState<string>("amsmath");
+  const [preambleRequest, setPreambleRequest] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
   const [activePackageStudioBuilderId, setActivePackageStudioBuilderId] =
     useState<string | null>(null);
   const [pendingPackageStudioEditReview, setPendingPackageStudioEditReview] =
@@ -1343,11 +1337,7 @@ export default function App() {
   );
 
   const isWizardActive = useMemo(
-    () =>
-      activeView.startsWith("wizard-") ||
-      activeView === "gallery" ||
-      activeView === "package-browser" ||
-      activeView === "ai-assistant",
+    () => activeView.startsWith("wizard-") || activeView === "ai-assistant",
     [activeView],
   );
   const showRightPanel = useMemo(
@@ -1521,12 +1511,15 @@ export default function App() {
         } else if (section === "packages") {
           syncActiveEditorContent();
           setActiveView("package-studio");
+        } else if (section === "preambles") {
+          setActiveView("preambles");
         } else {
           setActiveView((currentView) =>
             currentView === "settings" ||
             currentView === "database" ||
             currentView === "bibliography-workspace" ||
-            currentView === "package-studio"
+            currentView === "package-studio" ||
+            currentView === "preambles"
               ? "editor"
               : currentView,
           );
@@ -1566,6 +1559,11 @@ export default function App() {
 
       if (view === "package-studio") {
         setActiveActivity("packages");
+        setIsSidebarOpen(true);
+      }
+
+      if (view === "preambles") {
+        setActiveActivity("preambles");
         setIsSidebarOpen(true);
       }
     },
@@ -1718,10 +1716,30 @@ export default function App() {
     }
   }, [selectedTemplateId, handleCreateFromTemplate]);
 
-  const handleOpenPreambleWizard = useCallback(
-    () => setActiveView("wizard-preamble"),
-    [],
+  const handleOpenPreambleLibrary = useCallback(
+    (preambleId?: string) => {
+      setPreambleRequest((previous) => ({
+        id: preambleId ?? "",
+        key: (previous?.key ?? 0) + 1,
+      }));
+      handleNavigateView("preambles");
+    },
+    [handleNavigateView],
   );
+
+  // Metadata forms can ask for the preamble library without a callback chain.
+  useEffect(() => {
+    const handleOpenPreambles = (event: Event) => {
+      const detail = (event as CustomEvent<{ preambleId?: string }>).detail;
+      handleOpenPreambleLibrary(detail?.preambleId);
+    };
+    window.addEventListener("datatex:open-preambles", handleOpenPreambles);
+    return () =>
+      window.removeEventListener(
+        "datatex:open-preambles",
+        handleOpenPreambles,
+      );
+  }, [handleOpenPreambleLibrary]);
 
   // --- File Handlers (Moved to useProjectFiles) ---
 
@@ -1903,10 +1921,6 @@ export default function App() {
 
   // --- FIX: Update structure on view change ---
   const handleOpenDatabase = useCallback(() => setShowDatabasePanel(true), []);
-  const handleOpenPackageBrowser = useCallback(
-    () => setActiveView("package-browser"),
-    [],
-  );
 
   const handleOpenPackageStudioBuilder = useCallback(
     (builderId?: string) => {
@@ -1939,24 +1953,6 @@ export default function App() {
       }
     }
   }, [activeActivity, activeTabId, tabs]);
-
-  // Keyboard shortcut: Ctrl+Shift+P for Package Browser
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof Element &&
-        e.target.closest(".stoicheia-scope")
-      ) {
-        return;
-      }
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        setActiveView("package-browser");
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
 
   // Keyboard shortcut: Ctrl+Shift+N for New from Template
   useEffect(() => {
@@ -3004,8 +3000,8 @@ export default function App() {
               // Build Actions
               onCompile={handleCompile}
               onStopCompile={handleStopCompile}
-              // Package Browser
-              onOpenPackageBrowser={() => setActiveView("package-browser")}
+              // Preambles
+              onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
               // Insert Actions
               onInsertImage={async () => {
                 if (editorRef.current) {
@@ -3143,10 +3139,7 @@ export default function App() {
                 // File System
                 onOpenFileNode={handleOpenFileNode}
                 onOpenFileAtLine={handleOpenFileAtLine}
-                // Tools
-                onInsertSymbol={handleInsertSnippet}
-                activePackageId={activePackageId}
-                onSelectPackage={setActivePackageId}
+                onOpenPreambleLibrary={handleOpenPreambleLibrary}
                 activePackageStudioBuilderId={activePackageStudioBuilderId}
                 onOpenPackageStudioBuilder={handleOpenPackageStudioBuilder}
                 outlineSource={outlineSource}
@@ -3198,6 +3191,7 @@ export default function App() {
                       onResetAllLatexSyntaxColors={
                         resetAllLatexSyntaxColors
                       }
+                      onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
                     />
                   </Suspense>
                 ) : activeView === "bibliography-workspace" ? (
@@ -3263,6 +3257,20 @@ export default function App() {
                       }}
                       hostDvisvgmPath={settings.texEngine.dvisvgmPath}
                       onOpenHostSettings={() => setActiveView("settings")}
+                    />
+                  </Suspense>
+                ) : activeView === "preambles" ? (
+                  <Suspense fallback={<ViewLoadingFallback />}>
+                    <PreambleLibraryWorkspace
+                      activeFilePath={
+                        activeTab?.type === "editor" ? activeTab.id : undefined
+                      }
+                      initialPreambleId={preambleRequest?.id || null}
+                      requestKey={preambleRequest?.key ?? 0}
+                      onBackToEditor={() => setActiveView("editor")}
+                      onOpenResource={(resource) =>
+                        handleOpenFileFromTable(resource.path)
+                      }
                     />
                   </Suspense>
                 ) : /* Default: EDITOR AREA with optional Database Panel */
@@ -3339,13 +3347,12 @@ export default function App() {
                           onStopCompile={handleStopCompile}
                           onSave={handleSave}
                           onCreateEmpty={handleCreateEmpty}
-                          onOpenWizard={handleOpenPreambleWizard}
+                          onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
                           onCreateFromTemplate={handleCreateFromTemplate}
                           recentProjects={recentProjects}
                           onOpenRecent={handleOpenRecent}
                           onOpenDatabase={handleOpenDatabase}
-                          onOpenPackageBrowser={handleOpenPackageBrowser}
-                          editorSettings={editorSettingsMemo}
+                                                    editorSettings={editorSettingsMemo}
                           logEntries={logEntries}
                           showLogPanel={showLogPanel}
                           onCloseLogPanel={handleCloseLogPanel}
@@ -3357,6 +3364,7 @@ export default function App() {
                           onOpenFile={handleOpenFileFromTable}
                           onOpenFileDialog={handleOpenFileDialog}
                           lspClient={lspClientRef.current}
+                          onInsertText={handleInsertSnippet}
                         />
                       </Box>
                     </Box>
@@ -3389,13 +3397,12 @@ export default function App() {
                           onStopCompile={handleStopCompile}
                           onSave={handleSave}
                           onCreateEmpty={handleCreateEmpty}
-                          onOpenWizard={handleOpenPreambleWizard}
+                          onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
                           onCreateFromTemplate={handleCreateFromTemplate}
                           recentProjects={recentProjects}
                           onOpenRecent={handleOpenRecent}
                           onOpenDatabase={handleOpenDatabase}
-                          onOpenPackageBrowser={handleOpenPackageBrowser}
-                          onOpenTemplateModal={handleOpenTemplateModal}
+                                                    onOpenTemplateModal={handleOpenTemplateModal}
                           editorSettings={editorSettingsMemo}
                           logEntries={logEntries}
                           showLogPanel={showLogPanel}
@@ -3408,6 +3415,7 @@ export default function App() {
                           onOpenFile={handleOpenFileFromTable}
                           onOpenFileDialog={handleOpenFileDialog}
                           lspClient={lspClientRef.current}
+                          onInsertText={handleInsertSnippet}
                         />
                       </Box>
                     </Box>
@@ -3490,39 +3498,7 @@ export default function App() {
                   >
                     <Box className="right-panel__content">
                       <Suspense fallback={<ViewLoadingFallback />}>
-                      {activeView === "gallery" ? (
-                      <PackageGallery
-                        selectedPkgId={activePackageId || ""}
-                        onInsert={(code) => {
-                          handleInsertSnippet(code);
-                        }}
-                        onClose={() => setActiveView("editor")}
-                        onOpenWizard={setActiveView}
-                        onOpenPackageBrowser={() =>
-                          setActiveView("package-browser")
-                        }
-                      />
-                    ) : activeView === "package-browser" ? (
-                      <PackageBrowser
-                        compact={true}
-                        onClose={() => setActiveView("editor")}
-                        onInsertPackage={(code) => {
-                          handleInsertSnippet(code);
-                        }}
-                      />
-                    ) : activeView === "wizard-preamble" ? (
-                      <WizardWrapper
-                        title="Preamble Wizard"
-                        onClose={() => setActiveView("editor")}
-                      >
-                        <PreambleWizard
-                          onInsert={(code) => {
-                            handleInsertSnippet(code);
-                            setActiveView("editor");
-                          }}
-                        />
-                      </WizardWrapper>
-                    ) : activeView === "wizard-table" ||
+                      {activeView === "wizard-table" ||
                       activeView === "wizard-tabularray" ? (
                       <WizardWrapper
                         title="Table Wizard"

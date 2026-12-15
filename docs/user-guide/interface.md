@@ -8,9 +8,9 @@ DataTex features a modern, clean interface inspired by popular code editors like
 
 Allows you to switch between primary views:
 
-- **Files**: Explorer for your Collections and Documents.
-- **Search**: Global search across all your databases.
-- **Packages**: Access the Package Gallery.
+- **Database**: Explorer for your Collections and Documents.
+- **Bibliography**, **Packages**, **Structure**, **Preambles**, **Search**,
+  **Source Control**, **History**: the primary workspaces.
 - **Settings**: Configure editor preferences and themes.
 
 ### 2. Sidebar

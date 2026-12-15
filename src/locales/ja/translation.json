@@ -1,45 +1,28 @@
 {
   "common": {
-    "save": "保存",
     "cancel": "キャンセル",
-    "delete": "削除",
-    "edit": "編集",
-    "create": "作成",
-    "open": "開く",
+    "clear": "クリア",
     "close": "閉じる",
-    "search": "検索",
-    "settings": "設定",
-    "loading": "読み込み中...",
+    "create": "作成",
+    "delete": "削除",
+    "download": "ダウンロード",
+    "edit": "編集",
+    "empty": "空",
     "error": "エラー",
-    "success": "成功",
-    "refresh": "更新",
     "filterFiles": "ファイルをフィルタ...",
+    "loading": "読み込み中...",
     "newFile": "新規ファイル",
     "newFolder": "新規フォルダ",
-    "empty": "空",
-    "or": "または",
     "noResults": "結果が見つかりません",
-    "download": "ダウンロード",
+    "open": "開く",
+    "or": "または",
     "print": "印刷",
-    "rename": "名前を変更"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "CTAN パッケージ",
-      "searchPlaceholder": "パッケージを検索...",
-      "filterTopic": "トピックでフィルタ",
-      "loadMore": "さらに読み込む... (残り {{remaining}})",
-      "noPackages": "\"{{query}}\" に一致するパッケージは見つかりませんでした",
-      "visitHome": "ホームページへ",
-      "visitCtan": "CTAN ページへ",
-      "pkgInfo": "{{id}} 情報",
-      "description": "説明",
-      "version": "バージョン",
-      "insertPkg": "\\usepackage{{{id}}} を挿入",
-      "insertCount": "{{count}} 個を挿入",
-      "wizardAvailable": "ウィザード利用可能",
-      "selectPackage": "詳細を見るにはパッケージを選択してください"
-    }
+    "refresh": "更新",
+    "rename": "名前を変更",
+    "save": "保存",
+    "search": "検索",
+    "settings": "設定",
+    "success": "成功"
   },
   "wizards": {
     "insertCode": "コードを挿入",
@@ -106,10 +89,19 @@
         "label": "デフォルトエンジン",
         "description": "特定的のマジックコメントが見つからない場合に使用されるエンジン。"
       },
-      "pdflatexPath": { "label": "pdfLaTeX パス" },
-      "xelatexPath": { "label": "XeLaTeX パス" },
-      "lualatexPath": { "label": "LuaLaTeX パス" },
-      "dvisvgmPath": { "label": "dvisvgm パス", "description": "Graphics Studio の正確な SVG プレビューに使用します。実行名または絶対パスを入力してください。" },
+      "pdflatexPath": {
+        "label": "pdfLaTeX パス"
+      },
+      "xelatexPath": {
+        "label": "XeLaTeX パス"
+      },
+      "lualatexPath": {
+        "label": "LuaLaTeX パス"
+      },
+      "dvisvgmPath": {
+        "label": "dvisvgm パス",
+        "description": "Graphics Studio の正確な SVG プレビューに使用します。実行名または絶対パスを入力してください。"
+      },
       "outputDirectory": {
         "label": "出力ディレクトリ",
         "description": "補助ファイルのディレクトリ（ドキュメントからの相対パス）。"
@@ -361,10 +353,6 @@
       "advanced": {
         "title": "詳細オプション",
         "description": "追加のデータベース機能",
-        "autoDetectPreambles": {
-          "label": "プリアンブルを自動検出",
-          "description": "プリアンブルファイルを自動的に識別して分類"
-        },
         "showFilePreview": {
           "label": "ホバー時にファイルプレビューを表示",
           "description": "要素にカーソルを合わせたときにプレビューツールチップを表示"
@@ -436,14 +424,38 @@
       "advanced": {
         "title": "高度なテーマエディタ",
         "description": "現在のテーマの特定の色を上書きします。変更はすぐに適用されます。",
-        "appBg": { "label": "アプリ背景", "description": "エディタ背後のメイン背景" },
-        "sidebarBg": { "label": "サイドバー背景", "description": "左側のサイドバー" },
-        "headerBg": { "label": "ヘッダー背景", "description": "上部ナビゲーションバー" },
-        "panelBg": { "label": "パネル背景", "description": "サイドパネル (ファイル, データベース)" },
-        "statusBarBg": { "label": "ステータスバー背景", "description": "下部ステータスバー" },
-        "primaryColor": { "label": "プライマリカラー", "description": "主要なアクセントカラー (ボタン, ハイライト)" },
-        "accentColor": { "label": "アクセントカラー", "description": "二次的なアクセント (アイコン, アクティブ状態)" },
-        "borderColor": { "label": "境界線の色", "description": "グローバルな境界線の色" },
+        "appBg": {
+          "label": "アプリ背景",
+          "description": "エディタ背後のメイン背景"
+        },
+        "sidebarBg": {
+          "label": "サイドバー背景",
+          "description": "左側のサイドバー"
+        },
+        "headerBg": {
+          "label": "ヘッダー背景",
+          "description": "上部ナビゲーションバー"
+        },
+        "panelBg": {
+          "label": "パネル背景",
+          "description": "サイドパネル (ファイル, データベース)"
+        },
+        "statusBarBg": {
+          "label": "ステータスバー背景",
+          "description": "下部ステータスバー"
+        },
+        "primaryColor": {
+          "label": "プライマリカラー",
+          "description": "主要なアクセントカラー (ボタン, ハイライト)"
+        },
+        "accentColor": {
+          "label": "アクセントカラー",
+          "description": "二次的なアクセント (アイコン, アクティブ状態)"
+        },
+        "borderColor": {
+          "label": "境界線の色",
+          "description": "グローバルな境界線の色"
+        },
         "actions": "アクション",
         "resetOverrides": "上書きをリセット",
         "newThemeName": "新しいテーマ名",
@@ -461,16 +473,36 @@
         "navigation": "ナビゲーション"
       },
       "actions": {
-        "file.save": { "description": "現在のファイルを保存" },
-        "file.saveAll": { "description": "すべてのファイルを保存" },
-        "file.closeTab": { "description": "現在のタブを閉じる" },
-        "file.newTemplate": { "description": "テンプレートから新規ファイル" },
-        "view.openSettings": { "description": "設定を開く" },
-        "editor.find": { "description": "ファイル内検索" },
-        "editor.replace": { "description": "検索と置換" },
-        "compilation.build": { "description": "現在のドキュメントをコンパイル" },
-        "view.toggleSidebar": { "description": "サイドバーの切り替え" },
-        "tools.packageBrowser": { "description": "パッケージブラウザを開く" }
+        "file.save": {
+          "description": "現在のファイルを保存"
+        },
+        "file.saveAll": {
+          "description": "すべてのファイルを保存"
+        },
+        "file.closeTab": {
+          "description": "現在のタブを閉じる"
+        },
+        "file.newTemplate": {
+          "description": "テンプレートから新規ファイル"
+        },
+        "view.openSettings": {
+          "description": "設定を開く"
+        },
+        "editor.find": {
+          "description": "ファイル内検索"
+        },
+        "editor.replace": {
+          "description": "検索と置換"
+        },
+        "compilation.build": {
+          "description": "現在のドキュメントをコンパイル"
+        },
+        "view.toggleSidebar": {
+          "description": "サイドバーの切り替え"
+        },
+        "tools.packageBrowser": {
+          "description": "パッケージブラウザを開く"
+        }
       },
       "modified": "変更済み",
       "edit": "ショートカットを編集",
@@ -563,14 +595,12 @@
       "label": "ツール",
       "website": "ウェブサイト",
       "wizards": "ウィザード",
-      "preambleWizard": "プリアンブルウィザード",
       "tableWizard": "テーブルウィザード",
       "tikzWizard": "TikZ ウィザード",
       "fancyhdrWizard": "FancyHDR ウィザード",
       "pstricksWizard": "PSTricks ウィザード",
-      "packageBrowser": "パッケージブラウザ",
       "settings": "設定",
-      "packageGallery": "パッケージギャラリー"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "ビルド",
@@ -586,7 +616,6 @@
     "database": "データベース",
     "structure": "構造",
     "symbols": "AMS 記号",
-    "gallery": "パッケージギャラリー",
     "search": "検索",
     "git": "ソース管理",
     "settings": "設定",
@@ -608,7 +637,6 @@
       "fontAwesome": "Font Awesome",
       "special": "特殊記号"
     },
-    "openPackageDatabase": "パッケージ DB を開く",
     "selectCategory": "カテゴリを選択",
     "noStructure": "構造が見つかりません。",
     "projectFiles": "プロジェクトフォルダ",
@@ -617,7 +645,8 @@
     "openFolder": "フォルダを開く",
     "labelPrefix": "ラベル: ",
     "history": "履歴",
-    "outline": "アウトライン"
+    "outline": "アウトライン",
+    "preambles": "Preambles"
   },
   "header": {
     "searchPlaceholder": "DataTex 検索 (Ctrl+P)",
@@ -633,6 +662,34 @@
   },
   "database": {
     "title": "データベース",
+    "table": {
+      "collectionsCount": "{{count}} 件のデータベース",
+      "filesCount": "{{shown}} / {{total}} ファイル",
+      "filesCountTitle": "{{total}} 件中 {{shown}} 件を表示",
+      "insertMode": "挿入",
+      "enterInsertMode": "挿入モードをオンにする",
+      "exitInsertMode": "挿入モードをオフにする",
+      "kindFilter": "種類",
+      "toggleFilters": "列フィルター",
+      "tableView": "テーブル表示",
+      "graphView": "グラフ表示",
+      "columns": "列",
+      "visibleColumns": "表示する列",
+      "filterColumn": "フィルター: {{label}}",
+      "noResults": "このフィルターに一致するファイルはありません。",
+      "removeConfirm": "データベースから削除しますか？ディスク上のファイルは削除されません。",
+      "selectCollectionFirst": "先にデータベースを選択してください。",
+      "loadingGraph": "グラフを読み込み中…",
+      "kinds": {
+        "all": "すべて",
+        "file": "LaTeX (.tex)",
+        "bibliography": "参考文献 (.bib)",
+        "package": "パッケージ (.sty)",
+        "class": "クラス (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "createCollection": "データベースを作成",
     "importFolderAsCollection": "フォルダをデータベースとしてインポート",
     "searchCollections": "データベースを検索...",
@@ -688,12 +745,50 @@
         "id": "ID",
         "collection": "データベース",
         "created": "作成日"
+      },
+      "bibliography": {
+        "entries": "参考文献の項目",
+        "citations": "引用",
+        "refresh": "更新",
+        "loading": "参考文献を読み込み中...",
+        "scanning": "引用をスキャン中...",
+        "empty": "参考文献の項目が見つかりません。",
+        "noCitations": "このリソースに引用はありません。",
+        "linkSource": "参考文献のソース",
+        "sourcePlaceholder": "解析済みの .bib ソースを選択",
+        "linkedSources": "リンク済みのソース",
+        "link": "リンク",
+        "autoLink": "自動リンク",
+        "autoLinkResult": "{{linked}} 件のソースをリンクしました。未解決: {{unresolved}}、曖昧: {{ambiguous}}。",
+        "unlink": "リンク解除",
+        "globalFallback": "すべての解析済みソース",
+        "search": "キー、タイトル、著者、DOI、タグで絞り込む...",
+        "filteredEntries": "{{shown}} / {{total}} 件",
+        "noFilteredEntries": "現在のフィルターに一致する参考文献の項目はありません。",
+        "noFilteredCitations": "現在のフィルターに一致する引用はありません。",
+        "declarations": "検出された宣言",
+        "authors": "著者",
+        "publisher": "出版社",
+        "missing": "未解決",
+        "ambiguous": "曖昧",
+        "resolved": "解決済み",
+        "command": "コマンド",
+        "status": "状態",
+        "key": "キー",
+        "type": "種類",
+        "title": "タイトル",
+        "year": "年",
+        "statusFilters": {
+          "all": "すべて",
+          "resolved": "解決済み",
+          "missing": "未解決",
+          "ambiguous": "曖昧"
+        }
       }
     },
     "actions": {
       "emptyFile": "空のファイル",
       "fromTemplate": "テンプレートから",
-      "preambleWizard": "プリアンブルウィザード",
       "addExistingFile": "既存のファイルを追加",
       "openInEditor": "エディタで開く",
       "revealInExplorer": "エクスプローラーで表示",
@@ -707,7 +802,8 @@
         "zoomIn": "拡大",
         "zoomOut": "縮小",
         "fitToView": "ビューに合わせる",
-        "hide": "隠す"
+        "hide": "隠す",
+        "show": "表示"
       },
       "filters": "フィルタ",
       "packages": "パッケージ",
@@ -736,27 +832,138 @@
         "bibliography": "参考文献",
         "image": "画像",
         "dtx": "DTX",
-        "ins": "INS"
-      }
+        "ins": "INS",
+        "toggleHint": "クリックするとこの種類のファイルを表示または非表示にします"
+      },
+      "groupByCollection": "コレクションでグループ化",
+      "nodeTooltip": "名前: {{name}}\\n種類: {{kind}}\\nコレクション: {{collection}}\\nパス: {{path}}\\n接続: {{connections}}",
+      "nodesSummary": "{{nodes}} ノード · {{links}} リンク",
+      "openFile": "ファイルを開く",
+      "revealInFolder": "フォルダーで表示",
+      "compileAction": "コンパイル"
     },
     "newFile": "新規ファイル",
     "newFolder": "新規フォルダ",
-    "addFolder": "フォルダを追加"
+    "addFolder": "フォルダを追加",
+    "columns": {
+      "title": "タイトル",
+      "collection": "データベース",
+      "kind": "種類",
+      "fieldId": "分野",
+      "chapters": "章",
+      "sections": "節",
+      "subsections": "小節",
+      "difficulty": "難易度",
+      "fileTypeId": "ファイルの種類",
+      "exerciseTypes": "問題の種類",
+      "solvedProoved": "解答済み",
+      "preamble": "プリアンブル",
+      "requiredPackages": "パッケージ",
+      "bibliography": "参考文献",
+      "documentTypeId": "文書の種類",
+      "basicFolder": "フォルダー",
+      "subFolder": "サブフォルダー",
+      "date": "日付",
+      "preambleId": "プリアンブル",
+      "needsUpdate": "更新が必要",
+      "customTags": "タグ",
+      "tableTypeId": "表の種類",
+      "caption": "キャプション",
+      "figureTypeId": "図の種類",
+      "environment": "環境",
+      "description": "説明",
+      "name": "名前",
+      "macroCommandTypeId": "マクロの種類",
+      "builtIn": "組み込み",
+      "commandTypes": "コマンドの種類",
+      "baseName": "ベース名",
+      "version": "バージョン",
+      "providesClasses": "クラス",
+      "providesPackages": "パッケージ",
+      "targetDtxId": "対象 DTX",
+      "generatedFiles": "生成ファイル"
+    },
+    "basket": {
+      "selectAll": "表示中の .tex ファイルをすべて選択",
+      "selectRow": "選択: {{title}}",
+      "notTex": ".tex ファイルのみ追加できます。",
+      "selectedCount": "{{count}} 件選択",
+      "clear": "クリア",
+      "addToDocument": "文書に追加",
+      "target": "追加先: {{title}}",
+      "noTarget": "ファイルを追加するには .tex 文書を開いてください。",
+      "preview": "プレビュー",
+      "newDoc": {
+        "menu": "選択範囲から新しい文書…",
+        "title": "選択範囲から新しい文書",
+        "note": "{{count}} 件のファイルがバスケットの順に追加されます。",
+        "name": "ファイル名",
+        "mode": "挿入方法",
+        "modeInline": "内容をコピー",
+        "modeInput": "\\input でリンク",
+        "preamble": "プリアンブル",
+        "preambleAuto": "自動 (インストール済みパッケージのみ)",
+        "create": "作成",
+        "cancel": "キャンセル",
+        "failed": "作成に失敗しました"
+      },
+      "tab": "バスケット ({{count}})",
+      "order": "挿入順",
+      "empty": "バスケットは空です。",
+      "code": "コード",
+      "pdf": "PDF",
+      "merged": "結合",
+      "missingFiles": "不足しているパッケージ: {{list}}",
+      "pdfMissing": "このファイルの PDF はありません。",
+      "pdfStale": "PDF が古く、.tex ファイルと一致しません。再ビルドしてください。",
+      "pdfBuiltAt": "PDF: {{date}}",
+      "rebuild": "新しい PDF",
+      "compile": "PDF をビルド",
+      "buildFailed": "コンパイルに失敗しました:",
+      "moveUp": "上へ移動",
+      "moveDown": "下へ移動",
+      "remove": "削除",
+      "sets": {
+        "open": "保存した選択",
+        "title": "保存した選択",
+        "saveLabel": "現在の選択を保存",
+        "namePlaceholder": "例: 第3章の演習",
+        "save": "保存",
+        "current": "現在の選択には {{count}} 件のファイルがあります。",
+        "empty": "保存した選択はありません。",
+        "count": "{{count}} 件のファイル",
+        "load": "読み込む",
+        "delete": "削除"
+      }
+    },
+    "dialogs": {
+      "texDocument": "TeX 文書",
+      "texBibImages": "TeX/Bib/画像"
+    },
+    "stats": {
+      "files": "ファイル",
+      "chapters": "章",
+      "sections": "節",
+      "subsections": "小節",
+      "images": "画像",
+      "tags": "タグ",
+      "fileTypes": "ファイルの種類",
+      "updated": "更新日",
+      "noDatabasesLoaded": "読み込まれたデータベースはありません。"
+    },
+    "selectFileToImport": "インポートするファイルを選択",
+    "selectFolderToAdd": "追加するフォルダーを選択"
   },
   "startPage": {
     "documentation": "ドキュメント",
     "getStarted": "始める",
     "emptyFile": "空のファイル",
     "emptyFileDesc": "空のドキュメントをゼロから作成します。",
-    "preambleWizard": "プリアンブルウィザード",
-    "preambleWizardDesc": "ページ設定、パッケージ、フォントを構成します。",
     "databaseTools": "データベースツール",
     "examGenerator": "試験ジェネレーター",
     "examGeneratorDesc": "有効な演習から試験を自動的に作成します。",
     "browseDatabase": "データベースを閲覧",
     "browseDatabaseDesc": "ファイル、タグ、メタデータを管理します。",
-    "packageBrowser": "パッケージブラウザ",
-    "packageBrowserDesc": "CTAN パッケージを検索して探索します。",
     "recentProjects": "最近のプロジェクト",
     "noRecentProjects": "最近のプロジェクトが見つかりません。",
     "quickResources": "クイックリソース",
@@ -767,7 +974,9 @@
     "templates": "テンプレート",
     "viewAllTemplates": "すべてのテンプレートを表示",
     "title": "スタートページ",
-    "comingSoon": "近日公開。"
+    "comingSoon": "近日公開。",
+    "preambles": "Preambles",
+    "preamblesDesc": "Browse and edit every preamble, including built-in templates."
   },
   "editorToolbar": {
     "bold": "太字 (\\textbf)",

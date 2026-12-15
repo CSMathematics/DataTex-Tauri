@@ -1,7 +1,10 @@
 // Typed Metadata Form Components with Creatable Combobox Lookups
 import React, { useEffect, useState } from "react";
 import {
+  Alert,
+  Button,
   Stack,
+  Text,
   Textarea,
   NumberInput,
   Checkbox,
@@ -9,10 +12,15 @@ import {
   Select,
   MultiSelect,
 } from "@mantine/core";
+import { IconAlertTriangle } from "@tabler/icons-react";
 
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
-import { builtinPreambleOptions } from "../../data/preambles";
+import {
+  builtinPreambleOptions,
+  isMissingPreamble,
+  savedPreambleOptions,
+} from "../../data/preambles";
 import type { FileMetadata } from "../../types/typedMetadata";
 import { HierarchyEditor } from "./HierarchyEditor";
 import { ManageableSelect, ManageableMultiSelect } from "./ManageableSelect";
@@ -225,27 +233,18 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
   // Built-in templates plus saved preamble resources.
   const allLoadedResources = useDatabaseStore((s) => s.allLoadedResources);
   const currentResources = useDatabaseStore((s) => s.resources);
-  const preambleOptions = Array.from(
-    new Map(
-      [...allLoadedResources, ...currentResources].map((resource) => [
-        resource.id,
-        resource,
-      ]),
-    ).values(),
-  )
-    .filter((resource) => resource.kind === "preamble")
-    .map((resource) => ({
-      value: resource.id,
-      label: resource.title || resource.path.split(/[\\/]/).pop() || resource.id,
-    }));
-  if (
-    metadata.preambleId &&
-    !preambleOptions.some((option) => option.value === metadata.preambleId) &&
-    !metadata.preambleId.startsWith("builtin:")
-  ) {
+  const combinedResources = [...allLoadedResources, ...currentResources];
+  const preambleOptions = savedPreambleOptions(combinedResources);
+  // The selected preamble resource may have been deleted. Warn before the
+  // compile fails with "Preamble resource not found".
+  const missingPreamble = isMissingPreamble(
+    metadata.preambleId,
+    combinedResources,
+  );
+  if (missingPreamble) {
     preambleOptions.unshift({
-      value: metadata.preambleId,
-      label: metadata.preambleId,
+      value: metadata.preambleId!,
+      label: metadata.preambleId!,
     });
   }
   const renameExerciseType = useTypedMetadataStore(
@@ -329,6 +328,43 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
         searchable
         clearable
       />
+      <Button
+        variant="subtle"
+        size="compact-xs"
+        px={0}
+        w="fit-content"
+        onClick={() =>
+          window.dispatchEvent(
+            new CustomEvent("datatex:open-preambles", {
+              detail: { preambleId: metadata.preambleId },
+            }),
+          )
+        }
+      >
+        Manage preambles…
+      </Button>
+      {missingPreamble && (
+        <Alert
+          color="yellow"
+          variant="light"
+          icon={<IconAlertTriangle size={16} />}
+          title="Preamble resource not found"
+        >
+          <Stack gap="xs">
+            <Text size="sm">
+              This file points to a preamble that is not in the database, so a
+              compile will stop. Choose another preamble, or reset it to Auto.
+            </Text>
+            <Button
+              size="compact-sm"
+              variant="light"
+              onClick={() => handleChange("preambleId", undefined)}
+            >
+              Use Auto
+            </Button>
+          </Stack>
+        </Alert>
+      )}
 
       <NumberInput
         label="Difficulty Level"

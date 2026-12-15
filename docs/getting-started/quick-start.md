@@ -8,7 +8,8 @@ The main interface resembles a modern code editor:
 
 - **Sidebar**: Manage your Database Collections and Files.
 - **Editor Area**: The central place for writing LaTeX code.
-- **Panels**: Access the PDF Viewer, Package Gallery, and more.
+- **Panels**: Access the PDF Viewer, Package Studio, the Preambles Library, and
+  more.
 
 ## 2. Create Your First Collection
 

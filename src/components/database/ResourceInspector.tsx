@@ -30,8 +30,6 @@ import {
   faInfoCircle,
   faFilePdf,
   faBook,
-  faTimes,
-  faMagic,
   faSyncAlt,
 } from "@fortawesome/free-solid-svg-icons";
 import { BUILTIN_PREAMBLES } from "../../data/preambles";
@@ -42,19 +40,13 @@ import { readFile } from "@tauri-apps/plugin-fs";
 import { PdfViewerContainer } from "./PdfViewerContainer";
 import { InsertBasketPanel } from "./InsertBasketPanel";
 import { useInsertBasketStore } from "../../stores/insertBasketStore";
-import { LoadingState, EmptyState, PanelHeader, ToolbarButton } from "../ui";
+import { LoadingState, EmptyState } from "../ui";
 import { faCode, faFileImport } from "@fortawesome/free-solid-svg-icons";
 import { loadLocalMonaco } from "../../services/monacoLoader";
 import { configureLatexMonaco } from "../../services/latexMonaco";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { markPerf } from "../../services/perfMarks";
 import "../../styles/pdf-viewer.css";
-
-const PreambleWizard = lazy(() =>
-  import("../wizards/PreambleWizard").then((module) => ({
-    default: module.PreambleWizard,
-  })),
-);
 
 const DynamicMetadataEditor = lazy(() =>
   import("../metadata/DynamicMetadataEditor").then((module) => ({
@@ -249,9 +241,6 @@ const ResourceInspectorComponent = ({
     (state) => state.activeResourceId,
   );
   const basketItemCount = useInsertBasketStore((state) => state.items.length);
-  const isWizardOpen = useDatabaseStore((state) => state.isWizardOpen);
-  const setWizardOpen = useDatabaseStore((state) => state.setWizardOpen);
-  const createResource = useDatabaseStore((state) => state.createResource);
   const updateResourceKind = useDatabaseStore(
     (state) => state.updateResourceKind,
   );
@@ -338,6 +327,7 @@ const ResourceInspectorComponent = ({
   } | null>(null);
   const [localPdfError, setLocalPdfError] = useState<{
     path: string;
+    key: string;
     message: string;
   } | null>(null);
   const pdfUrl =
@@ -349,11 +339,11 @@ const ResourceInspectorComponent = ({
     (!localPdfLoadStatus ||
       localPdfLoadStatus.path !== expectedLocalPdfPath ||
       localPdfLoadStatus.status === "loading");
-  const pdfError = localPdfTypeUnsupported
-    ? "No PDF preview available for this file type."
-    : localPdfError?.path === expectedLocalPdfPath
-      ? localPdfError.message
-      : null;
+  const pdfErrorKey = localPdfTypeUnsupported
+    ? "database.inspector.noPdfForFileType"
+    : null;
+  const pdfError =
+    localPdfError?.path === expectedLocalPdfPath ? localPdfError : null;
 
   // Code Preview state
   const [codeContent, setCodeContent] = useState<string>("");
@@ -476,7 +466,7 @@ const ResourceInspectorComponent = ({
         const fileContents = await readFile(pdfPath);
         if (cancelled) return;
         if (fileContents.byteLength === 0) {
-          throw new Error("The PDF file is empty.");
+          throw new Error("empty-pdf");
         }
 
         const blob = new Blob([fileContents], { type: "application/pdf" });
@@ -489,9 +479,12 @@ const ResourceInspectorComponent = ({
         const message = String(e);
         setLocalPdfError({
           path: pdfPath,
-          message: /not found|os error 2|no such file/i.test(message)
-            ? "No PDF available. Compile the document first."
-            : `Failed to load PDF: ${message}`,
+          key: /not found|os error 2|no such file/i.test(message)
+            ? "database.inspector.pdfNotCompiled"
+            : message === "empty-pdf"
+              ? "database.inspector.pdfEmpty"
+              : "database.inspector.pdfLoadFailed",
+          message: message === "empty-pdf" ? "" : message,
         });
       } finally {
         if (!cancelled) {
@@ -831,61 +824,6 @@ const ResourceInspectorComponent = ({
     ],
   );
 
-  const handleWizardFinish = async (code: string) => {
-    setWizardOpen(false);
-    // Find a valid collection
-    const collections = useDatabaseStore.getState().loadedCollections;
-    if (collections.length === 0) {
-      alert("Please select a collection first.");
-      return;
-    }
-    const collection = collections[0];
-
-    try {
-      const selectedPath = await import("@tauri-apps/plugin-dialog").then(
-        ({ save }) =>
-          save({
-            defaultPath: "Untitled.tex",
-            filters: [
-              {
-                name: "TeX Document",
-                extensions: ["tex"],
-              },
-            ],
-          }),
-      );
-
-      if (selectedPath) {
-        await createResource(selectedPath, collection, code);
-      }
-    } catch (err) {
-      console.error("Failed to create file", err);
-    }
-  };
-
-  if (isWizardOpen) {
-    return (
-      <Stack h="100%" gap={0}>
-        <PanelHeader
-          icon={faMagic}
-          title="Preamble Wizard"
-          actions={
-            <ToolbarButton
-              label="Close"
-              icon={faTimes}
-              onClick={() => setWizardOpen(false)}
-            />
-          }
-        />
-        <ScrollArea style={{ flex: 1 }}>
-          <Suspense fallback={<LoadingState message={t("common.loading")} />}>
-            <PreambleWizard onInsert={handleWizardFinish} />
-          </Suspense>
-        </ScrollArea>
-      </Stack>
-    );
-  }
-
   // const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const previewUrl: string | null = null; // Placeholder for future preview functionality
 
@@ -1020,7 +958,11 @@ const ResourceInspectorComponent = ({
                 <LoadingState message={t("common.loading")} />
               ) : (
                 <EmptyState
-                  message={pdfError || t("database.inspector.noPdf")}
+                  message={
+                    pdfError
+                      ? t(pdfError.key, { message: pdfError.message })
+                      : t(pdfErrorKey ?? "database.inspector.noPdf")
+                  }
                 />
               )}
             </Box>

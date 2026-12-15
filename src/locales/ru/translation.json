@@ -1,45 +1,28 @@
 {
   "common": {
-    "save": "Сохранить",
     "cancel": "Отмена",
-    "delete": "Удалить",
-    "edit": "Редактировать",
-    "create": "Создать",
-    "open": "Открыть",
+    "clear": "Очистить",
     "close": "Закрыть",
-    "search": "Поиск",
-    "settings": "Настройки",
-    "loading": "Загрузка...",
+    "create": "Создать",
+    "delete": "Удалить",
+    "download": "Скачать",
+    "edit": "Редактировать",
+    "empty": "Пусто",
     "error": "Ошибка",
-    "success": "Успех",
-    "refresh": "Обновить",
     "filterFiles": "фильтр файлов...",
+    "loading": "Загрузка...",
     "newFile": "Новый файл",
     "newFolder": "Новая папка",
-    "empty": "Пусто",
-    "or": "ИЛИ",
     "noResults": "Результатов не найдено",
-    "download": "Скачать",
+    "open": "Открыть",
+    "or": "ИЛИ",
     "print": "Печать",
-    "rename": "Переименовать"
-  },
-  "tools": {
-    "packageBrowser": {
-      "title": "Пакеты CTAN",
-      "searchPlaceholder": "Поиск пакетов...",
-      "filterTopic": "Фильтр по теме",
-      "loadMore": "Загрузить еще... (осталось {{remaining}})",
-      "noPackages": "Пакеты не найдены для \"{{query}}\"",
-      "visitHome": "Посетить домашнюю страницу",
-      "visitCtan": "Посетить страницу CTAN",
-      "pkgInfo": "Информация о {{id}}",
-      "description": "Описание",
-      "version": "Версия",
-      "insertPkg": "Вставить \\usepackage{{{id}}}",
-      "insertCount": "Вставить {{count}}",
-      "wizardAvailable": "Мастер доступен",
-      "selectPackage": "Выберите пакет для просмотра подробностей"
-    }
+    "refresh": "Обновить",
+    "rename": "Переименовать",
+    "save": "Сохранить",
+    "search": "Поиск",
+    "settings": "Настройки",
+    "success": "Успех"
   },
   "wizards": {
     "insertCode": "Вставить код",
@@ -106,10 +89,19 @@
         "label": "Движок по умолчанию",
         "description": "Движок, используемый при отсутствии специфического magic comment."
       },
-      "pdflatexPath": { "label": "Путь к pdfLaTeX" },
-      "xelatexPath": { "label": "Путь к XeLaTeX" },
-      "lualatexPath": { "label": "Путь к LuaLaTeX" },
-      "dvisvgmPath": { "label": "Путь к dvisvgm", "description": "Используется Graphics Studio для точного SVG-просмотра. Укажите имя программы или абсолютный путь." },
+      "pdflatexPath": {
+        "label": "Путь к pdfLaTeX"
+      },
+      "xelatexPath": {
+        "label": "Путь к XeLaTeX"
+      },
+      "lualatexPath": {
+        "label": "Путь к LuaLaTeX"
+      },
+      "dvisvgmPath": {
+        "label": "Путь к dvisvgm",
+        "description": "Используется Graphics Studio для точного SVG-просмотра. Укажите имя программы или абсолютный путь."
+      },
       "outputDirectory": {
         "label": "Выходная директория",
         "description": "Директория для вспомогательных файлов (относительно документа)."
@@ -361,10 +353,6 @@
       "advanced": {
         "title": "Расширенные опции",
         "description": "Дополнительные функции базы данных",
-        "autoDetectPreambles": {
-          "label": "Автообнаружение преамбул",
-          "description": "Автоматически определять и классифицировать файлы преамбул"
-        },
         "showFilePreview": {
           "label": "Показывать превью файла при наведении",
           "description": "Показывать всплывающую подсказку с превью при наведении на элементы"
@@ -436,14 +424,38 @@
       "advanced": {
         "title": "Расширенный редактор тем",
         "description": "Переопределите конкретные цвета текущей темы. Изменения применяются немедленно.",
-        "appBg": { "label": "Фон приложения", "description": "Основной фон за редактором" },
-        "sidebarBg": { "label": "Фон боковой панели", "description": "Левая боковая панель" },
-        "headerBg": { "label": "Фон заголовка", "description": "Верхняя навигационная панель" },
-        "panelBg": { "label": "Фон панели", "description": "Боковые панели (файлы, база данных)" },
-        "statusBarBg": { "label": "Фон строки состояния", "description": "Нижняя строка состояния" },
-        "primaryColor": { "label": "Основной цвет", "description": "Основной акцентный цвет (кнопки, выделение)" },
-        "accentColor": { "label": "Акцентный цвет", "description": "Вторичный акцент (иконки, активные состояния)" },
-        "borderColor": { "label": "Цвет границ", "description": "Глобальный цвет границ" },
+        "appBg": {
+          "label": "Фон приложения",
+          "description": "Основной фон за редактором"
+        },
+        "sidebarBg": {
+          "label": "Фон боковой панели",
+          "description": "Левая боковая панель"
+        },
+        "headerBg": {
+          "label": "Фон заголовка",
+          "description": "Верхняя навигационная панель"
+        },
+        "panelBg": {
+          "label": "Фон панели",
+          "description": "Боковые панели (файлы, база данных)"
+        },
+        "statusBarBg": {
+          "label": "Фон строки состояния",
+          "description": "Нижняя строка состояния"
+        },
+        "primaryColor": {
+          "label": "Основной цвет",
+          "description": "Основной акцентный цвет (кнопки, выделение)"
+        },
+        "accentColor": {
+          "label": "Акцентный цвет",
+          "description": "Вторичный акцент (иконки, активные состояния)"
+        },
+        "borderColor": {
+          "label": "Цвет границ",
+          "description": "Глобальный цвет границ"
+        },
         "actions": "Действия",
         "resetOverrides": "Сбросить переопределения",
         "newThemeName": "Имя новой темы",
@@ -461,16 +473,36 @@
         "navigation": "Навигация"
       },
       "actions": {
-        "file.save": { "description": "Сохранить текущий файл" },
-        "file.saveAll": { "description": "Сохранить все файлы" },
-        "file.closeTab": { "description": "Закрыть текущую вкладку" },
-        "file.newTemplate": { "description": "Новый файл из шаблона" },
-        "view.openSettings": { "description": "Открыть настройки" },
-        "editor.find": { "description": "Найти в файле" },
-        "editor.replace": { "description": "Найти и заменить" },
-        "compilation.build": { "description": "Скомпилировать текущий документ" },
-        "view.toggleSidebar": { "description": "Переключить боковую панель" },
-        "tools.packageBrowser": { "description": "Открыть браузер пакетов" }
+        "file.save": {
+          "description": "Сохранить текущий файл"
+        },
+        "file.saveAll": {
+          "description": "Сохранить все файлы"
+        },
+        "file.closeTab": {
+          "description": "Закрыть текущую вкладку"
+        },
+        "file.newTemplate": {
+          "description": "Новый файл из шаблона"
+        },
+        "view.openSettings": {
+          "description": "Открыть настройки"
+        },
+        "editor.find": {
+          "description": "Найти в файле"
+        },
+        "editor.replace": {
+          "description": "Найти и заменить"
+        },
+        "compilation.build": {
+          "description": "Скомпилировать текущий документ"
+        },
+        "view.toggleSidebar": {
+          "description": "Переключить боковую панель"
+        },
+        "tools.packageBrowser": {
+          "description": "Открыть браузер пакетов"
+        }
       },
       "modified": "Изменено",
       "edit": "Изменить горячую клавишу",
@@ -563,14 +595,12 @@
       "label": "Инструменты",
       "website": "Сайт",
       "wizards": "Мастера",
-      "preambleWizard": "Мастер Преамбулы",
       "tableWizard": "Мастер Таблиц",
       "tikzWizard": "Мастер TikZ",
       "fancyhdrWizard": "Мастер FancyHDR",
       "pstricksWizard": "Мастер PSTricks",
-      "packageBrowser": "Браузер Пакетов",
       "settings": "Настройки",
-      "packageGallery": "Галерея Пакетов"
+      "preambles": "Preambles"
     },
     "build": {
       "label": "Сборка",
@@ -586,7 +616,6 @@
     "database": "База Данных",
     "structure": "Структура",
     "symbols": "Символы AMS",
-    "gallery": "Галерея Пакетов",
     "search": "Поиск",
     "git": "Контроль Версий",
     "settings": "Настройки",
@@ -608,7 +637,6 @@
       "fontAwesome": "Font Awesome",
       "special": "Специальные символы"
     },
-    "openPackageDatabase": "Открыть БД Пакетов",
     "selectCategory": "Выберите категорию",
     "noStructure": "Структура не найдена.",
     "projectFiles": "Папки Проекта",
@@ -617,7 +645,8 @@
     "openFolder": "Открыть Папку",
     "labelPrefix": "Метка: ",
     "history": "История",
-    "outline": "Структура"
+    "outline": "Структура",
+    "preambles": "Preambles"
   },
   "header": {
     "searchPlaceholder": "Поиск DataTex (Ctrl+P)",
@@ -633,6 +662,34 @@
   },
   "database": {
     "title": "Базы Данных",
+    "table": {
+      "collectionsCount": "{{count}} баз данных",
+      "filesCount": "{{shown}} / {{total}} файлов",
+      "filesCountTitle": "Показано {{shown}} из {{total}} файлов",
+      "insertMode": "ВСТАВКА",
+      "enterInsertMode": "Включить режим вставки",
+      "exitInsertMode": "Выключить режим вставки",
+      "kindFilter": "Тип",
+      "toggleFilters": "Фильтры столбцов",
+      "tableView": "Таблица",
+      "graphView": "Граф",
+      "columns": "Столбцы",
+      "visibleColumns": "Видимые столбцы",
+      "filterColumn": "Фильтр: {{label}}",
+      "noResults": "Нет файлов, соответствующих этим фильтрам.",
+      "removeConfirm": "Удалить из базы данных? Файл не будет удалён с диска.",
+      "selectCollectionFirst": "Сначала выберите базу данных.",
+      "loadingGraph": "Загрузка графа…",
+      "kinds": {
+        "all": "Все",
+        "file": "LaTeX (.tex)",
+        "bibliography": "Библиография (.bib)",
+        "package": "Пакеты (.sty)",
+        "class": "Классы (.cls)",
+        "dtx": "DTX (Literate)",
+        "ins": "INS (Installer)"
+      }
+    },
     "createCollection": "Создать Базу Данных",
     "importFolderAsCollection": "Импорт папки как базы данных",
     "searchCollections": "Поиск баз данных...",
@@ -688,12 +745,50 @@
         "id": "ID",
         "collection": "База Данных",
         "created": "Создан"
+      },
+      "bibliography": {
+        "entries": "Записи библиографии",
+        "citations": "Ссылки",
+        "refresh": "Обновить",
+        "loading": "Загрузка библиографии...",
+        "scanning": "Сканирование ссылок...",
+        "empty": "Записи библиографии не найдены.",
+        "noCitations": "В этом ресурсе ссылки не найдены.",
+        "linkSource": "Источник библиографии",
+        "sourcePlaceholder": "Выберите разобранный источник .bib",
+        "linkedSources": "Связанные источники",
+        "link": "Связать",
+        "autoLink": "Автосвязывание",
+        "autoLinkResult": "Связано источников: {{linked}}. Не разрешено: {{unresolved}}, неоднозначно: {{ambiguous}}.",
+        "unlink": "Отвязать",
+        "globalFallback": "Все разобранные источники",
+        "search": "Фильтр по ключу, названию, автору, DOI, тегу...",
+        "filteredEntries": "{{shown}} / {{total}} записей",
+        "noFilteredEntries": "Ни одна запись библиографии не соответствует текущим фильтрам.",
+        "noFilteredCitations": "Ни одна ссылка не соответствует текущим фильтрам.",
+        "declarations": "Обнаруженные объявления",
+        "authors": "Авторы",
+        "publisher": "Издатель",
+        "missing": "отсутствует",
+        "ambiguous": "неоднозначно",
+        "resolved": "разрешено",
+        "command": "Команда",
+        "status": "Статус",
+        "key": "Ключ",
+        "type": "Тип",
+        "title": "Название",
+        "year": "Год",
+        "statusFilters": {
+          "all": "Все",
+          "resolved": "Разрешённые",
+          "missing": "Отсутствующие",
+          "ambiguous": "Неоднозначные"
+        }
       }
     },
     "actions": {
       "emptyFile": "Пустой файл",
       "fromTemplate": "Из шаблона",
-      "preambleWizard": "Мастер преамбулы",
       "addExistingFile": "Добавить существующий файл",
       "openInEditor": "Открыть в редакторе",
       "revealInExplorer": "Показать в проводнике",
@@ -707,7 +802,8 @@
         "zoomIn": "Увеличить",
         "zoomOut": "Уменьшить",
         "fitToView": "По ширине окна",
-        "hide": "Скрыть"
+        "hide": "Скрыть",
+        "show": "Показать"
       },
       "filters": "Фильтры",
       "packages": "Пакеты",
@@ -736,27 +832,138 @@
         "bibliography": "Библиография",
         "image": "Изображение",
         "dtx": "DTX",
-        "ins": "INS"
-      }
+        "ins": "INS",
+        "toggleHint": "Нажмите, чтобы скрыть или показать этот тип файлов"
+      },
+      "groupByCollection": "Группировать по коллекции",
+      "nodeTooltip": "Имя: {{name}}\\nТип: {{kind}}\\nКоллекция: {{collection}}\\nПуть: {{path}}\\nСвязи: {{connections}}",
+      "nodesSummary": "{{nodes}} узлов · {{links}} связей",
+      "openFile": "Открыть файл",
+      "revealInFolder": "Показать в папке",
+      "compileAction": "Скомпилировать"
     },
     "newFile": "Новый файл",
     "newFolder": "Новая папка",
-    "addFolder": "Добавить папку"
+    "addFolder": "Добавить папку",
+    "columns": {
+      "title": "Название",
+      "collection": "База данных",
+      "kind": "Тип",
+      "fieldId": "Область",
+      "chapters": "Главы",
+      "sections": "Разделы",
+      "subsections": "Подразделы",
+      "difficulty": "Сложность",
+      "fileTypeId": "Тип файла",
+      "exerciseTypes": "Тип задания",
+      "solvedProoved": "Решено",
+      "preamble": "Преамбула",
+      "requiredPackages": "Пакеты",
+      "bibliography": "Библиография",
+      "documentTypeId": "Тип документа",
+      "basicFolder": "Папка",
+      "subFolder": "Подпапка",
+      "date": "Дата",
+      "preambleId": "Преамбула",
+      "needsUpdate": "Требует обновления",
+      "customTags": "Теги",
+      "tableTypeId": "Тип таблицы",
+      "caption": "Подпись",
+      "figureTypeId": "Тип рисунка",
+      "environment": "Окружение",
+      "description": "Описание",
+      "name": "Имя",
+      "macroCommandTypeId": "Тип макроса",
+      "builtIn": "Встроенный",
+      "commandTypes": "Типы команд",
+      "baseName": "Базовое имя",
+      "version": "Версия",
+      "providesClasses": "Классы",
+      "providesPackages": "Пакеты",
+      "targetDtxId": "Целевой DTX",
+      "generatedFiles": "Созданные файлы"
+    },
+    "basket": {
+      "selectAll": "Выбрать все видимые файлы .tex",
+      "selectRow": "Выбрать: {{title}}",
+      "notTex": "Можно добавлять только файлы .tex.",
+      "selectedCount": "Выбрано: {{count}}",
+      "clear": "Очистить",
+      "addToDocument": "Добавить в документ",
+      "target": "Добавить в: {{title}}",
+      "noTarget": "Откройте документ .tex, чтобы добавить файлы.",
+      "preview": "Предпросмотр",
+      "newDoc": {
+        "menu": "Новый документ из выбранного…",
+        "title": "Новый документ из выбранного",
+        "note": "{{count}} файлов будут добавлены в порядке корзины.",
+        "name": "Имя файла",
+        "mode": "Способ вставки",
+        "modeInline": "Скопировать содержимое",
+        "modeInput": "Связать через \\input",
+        "preamble": "Преамбула",
+        "preambleAuto": "Автоматически (только установленные пакеты)",
+        "create": "Создать",
+        "cancel": "Отмена",
+        "failed": "Не удалось создать"
+      },
+      "tab": "Корзина ({{count}})",
+      "order": "Порядок вставки",
+      "empty": "Корзина пуста.",
+      "code": "Код",
+      "pdf": "PDF",
+      "merged": "Объединённый",
+      "missingFiles": "Отсутствуют пакеты: {{list}}",
+      "pdfMissing": "Для этого файла нет PDF.",
+      "pdfStale": "PDF устарел и не соответствует файлу .tex. Соберите его заново.",
+      "pdfBuiltAt": "PDF: {{date}}",
+      "rebuild": "Новый PDF",
+      "compile": "Собрать PDF",
+      "buildFailed": "Ошибка компиляции:",
+      "moveUp": "Переместить выше",
+      "moveDown": "Переместить ниже",
+      "remove": "Удалить",
+      "sets": {
+        "open": "Сохранённые выборки",
+        "title": "Сохранённые выборки",
+        "saveLabel": "Сохранить текущую выборку",
+        "namePlaceholder": "напр. Упражнения главы 3",
+        "save": "Сохранить",
+        "current": "В текущей выборке {{count}} файлов.",
+        "empty": "Сохранённых выборок нет.",
+        "count": "{{count}} файлов",
+        "load": "Загрузить",
+        "delete": "Удалить"
+      }
+    },
+    "dialogs": {
+      "texDocument": "Документ TeX",
+      "texBibImages": "TeX/Bib/Изображения"
+    },
+    "stats": {
+      "files": "Файлы",
+      "chapters": "Главы",
+      "sections": "Разделы",
+      "subsections": "Подразделы",
+      "images": "Изображения",
+      "tags": "Теги",
+      "fileTypes": "Типы файлов",
+      "updated": "Обновлено",
+      "noDatabasesLoaded": "Базы данных не загружены."
+    },
+    "selectFileToImport": "Выбрать файл для импорта",
+    "selectFolderToAdd": "Выбрать папку для добавления"
   },
   "startPage": {
     "documentation": "Документация",
     "getStarted": "Начать",
     "emptyFile": "Пустой Файл",
     "emptyFileDesc": "Создать пустой документ с нуля.",
-    "preambleWizard": "Мастер Преамбулы",
-    "preambleWizardDesc": "Настройка страницы, пакетов и шрифтов.",
     "databaseTools": "Инструменты БД",
     "examGenerator": "Генератор Экзаменов",
     "examGeneratorDesc": "Автоматически создавать экзамены из упражнений.",
     "browseDatabase": "Обзор Базы Данных",
     "browseDatabaseDesc": "Управление файлами, тегами и метаданными.",
-    "packageBrowser": "Браузер Пакетов",
-    "packageBrowserDesc": "Поиск и изучение пакетов CTAN.",
     "recentProjects": "НЕДАВНИЕ ПРОЕКТЫ",
     "noRecentProjects": "Недавние проекты не найдены.",
     "quickResources": "Быстрые Ресурсы",
@@ -767,7 +974,9 @@
     "templates": "Шаблоны",
     "viewAllTemplates": "Показать все шаблоны",
     "title": "Начальная страница",
-    "comingSoon": "Скоро."
+    "comingSoon": "Скоро.",
+    "preambles": "Preambles",
+    "preamblesDesc": "Browse and edit every preamble, including built-in templates."
   },
   "editorToolbar": {
     "bold": "Жирный (\\textbf)",
