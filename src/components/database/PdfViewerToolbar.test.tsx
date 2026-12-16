@@ -94,6 +94,10 @@ const mockCommands = (texts: Record<number, string> = {}) => {
         return Promise.resolve(openDocument);
       case "pdfium_extract_outline_cmd":
         return Promise.resolve({ docId: "doc-1", items: [] });
+      case "pdfium_extract_text_batch_cmd":
+        return Promise.resolve((args as { pageNumbers: number[] }).pageNumbers.map(
+          (page) => texts[page] ?? `text of page ${page}`,
+        ));
       case "pdfium_extract_page_text_cmd": {
         const page = (args as { pageNumber: number }).pageNumber;
         return Promise.resolve({
@@ -125,13 +129,13 @@ const mockCommands = (texts: Record<number, string> = {}) => {
   });
 };
 
-const renderViewer = async () => {
+const renderViewer = async (onSyncTexInverse = vi.fn()) => {
   const view = render(
     <MantineProvider>
       <PdfViewerContainer
         pdfPath={PDF_PATH}
         pdfUrl="asset://home/user/docs/report.pdf"
-        onSyncTexInverse={() => {}}
+        onSyncTexInverse={onSyncTexInverse}
       />
     </MantineProvider>,
   );
@@ -259,6 +263,22 @@ describe("PDF viewer toolbar actions", () => {
       name: "SyncTeX: click the PDF to jump to the source",
     });
     expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("uses plain clicks in sync mode but leaves a text selection alone", async () => {
+    mockLayout(900, 700);
+    scrollSyncValue = true;
+    const inverse = vi.fn();
+    const view = await renderViewer(inverse);
+    const page = view.container.querySelector<HTMLElement>('[data-page-number="1"]')!;
+    vi.spyOn(page, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 612, 792));
+    const selection = window.getSelection()!;
+    const text = vi.spyOn(selection, "toString").mockReturnValue("selected text");
+    fireEvent.click(page, { clientX: 60, clientY: 120 });
+    expect(inverse).not.toHaveBeenCalled();
+    text.mockReturnValue("");
+    fireEvent.click(page, { clientX: 60, clientY: 120 });
+    expect(inverse).toHaveBeenCalledWith(1, 50, 100);
   });
 
   it("enters full screen and collapses the toolbar row", async () => {

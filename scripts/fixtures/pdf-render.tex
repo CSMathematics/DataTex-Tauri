@@ -1,0 +1,27 @@
+\documentclass[a4paper]{article}
+\usepackage{tikz}
+\pagestyle{empty}
+\begin{document}
+\section*{Grayscale: mathematics and fine strokes}
+\newcount\row
+\loop
+  \advance\row by 1
+  \noindent \the\row.\quad
+  $\displaystyle \int_0^1 x^{\the\row}\,dx = \frac{1}{\the\row+1}
+     \qquad \sum_{k=0}^n {n \choose k}x^k=(1+x)^n$
+  \par\smallskip
+\ifnum\row<16\repeat
+\newpage
+\section*{Colour: labels, lines and solid fills}
+\begin{tikzpicture}
+  \fill[red] (0,0) rectangle (3,2);
+  \fill[green] (4,0) rectangle (7,2);
+  \fill[blue] (8,0) rectangle (11,2);
+  \draw[step=0.25,gray!40,thin] (0,-11) grid (11,-1);
+  \foreach \i in {1,...,12} {
+    \draw[blue!\the\numexpr \i*8\relax!red,thick,domain=0:11,samples=200]
+      plot (\x,{-6+4*sin(50*\x+\i*15)});
+  }
+  \node[red] at (5.5,-12) {$f(x)=4\sin(x+\theta)$};
+\end{tikzpicture}
+\end{document}

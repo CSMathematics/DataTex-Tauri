@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { markPerf } from "../../services/perfMarks";
 
 export interface PdfiumPageTextChar {
   text: string;
@@ -30,12 +31,17 @@ export interface NormalizedRect {
   height: number;
 }
 
-const MAX_CACHED_LAYOUTS = 300;
+const MAX_CACHED_LAYOUTS = 24;
 const layoutPromises = new Map<string, Promise<PdfiumPageTextResponse>>();
 
-export const clearPdfPageLayoutCache = () => {
-  layoutPromises.clear();
+export const clearPdfPageLayoutCache = (docId: string) => {
+  for (const key of layoutPromises.keys()) {
+    if (key.startsWith(`${docId}:`)) layoutPromises.delete(key);
+  }
 };
+
+export const cachedPdfPageLayout = (docId: string, pageNumber: number) =>
+  layoutPromises.get(`${docId}:${pageNumber}`);
 
 export const fetchPdfPageLayout = (
   docId: string,
@@ -43,7 +49,11 @@ export const fetchPdfPageLayout = (
 ): Promise<PdfiumPageTextResponse> => {
   const key = `${docId}:${pageNumber}`;
   const cached = layoutPromises.get(key);
-  if (cached) return cached;
+  if (cached) {
+    layoutPromises.delete(key);
+    layoutPromises.set(key, cached);
+    return cached;
+  }
   if (layoutPromises.size >= MAX_CACHED_LAYOUTS) {
     const oldest = layoutPromises.keys().next().value;
     if (oldest !== undefined) layoutPromises.delete(oldest);
@@ -52,6 +62,9 @@ export const fetchPdfPageLayout = (
     "pdfium_extract_page_text_cmd",
     { docId, pageNumber },
   ).then((response) => {
+    if (import.meta.env.VITE_PERF_PROBE === "1") {
+      markPerf("pdf:layout", { pageNumber, chars: response.chars?.length ?? 0 });
+    }
     if (!response.chars) return { ...response, chars: [] };
     return response;
   });
@@ -67,19 +80,21 @@ export const fetchPdfPageLayout = (
 export const charsToText = (chars: PdfiumPageTextChar[]) =>
   chars.map((character) => character.text).join("");
 
+const sameLine = (previous: PdfTextLine, character: PdfiumPageTextChar) => {
+  const height = Math.max(previous.height, character.height);
+  return Math.abs(character.y + character.height / 2 - previous.y - previous.height / 2) <= height * 0.6 &&
+    character.x - (previous.x + previous.width) <= height * 2 &&
+    previous.x - (character.x + character.width) <= height * 2;
+};
+
 /** Groups characters that share a baseline into selectable line runs. */
 export const buildTextLines = (
   chars: PdfiumPageTextChar[],
 ): PdfTextLine[] => {
-  const lines: Array<PdfTextLine & { _lastCharBottom: number }> = [];
+  const lines: PdfTextLine[] = [];
   for (const character of chars) {
-    const centerY = character.y + character.height / 2;
     const previous = lines[lines.length - 1];
-    const sameLine =
-      previous &&
-      Math.abs(centerY - (previous.y + previous.height / 2)) <=
-        Math.max(previous.height, character.height) * 0.6;
-    if (sameLine) {
+    if (previous && sameLine(previous, character)) {
       const right = Math.max(
         previous.x + previous.width,
         character.x + character.width,
@@ -89,74 +104,112 @@ export const buildTextLines = (
         previous.y + previous.height,
         character.y + character.height,
       );
+      if (character.x - previous.x - previous.width > character.height * 0.25 &&
+          !previous.text.endsWith(" ") && character.text !== " ") previous.text += " ";
       previous.text += character.text;
       previous.x = Math.min(previous.x, character.x);
       previous.y = top;
       previous.height = bottom - top;
       previous.width = right - previous.x;
     } else {
-      lines.push({
-        text: character.text,
-        x: character.x,
-        y: character.y,
-        width: character.width,
-        height: character.height,
-        _lastCharBottom: character.y + character.height,
-      });
+      lines.push({ ...character });
     }
   }
-  return lines.map(({ _lastCharBottom: _unused, ...line }) => line);
+  return lines;
 };
 
-/** Finds all occurrences of `query` and returns one rect per occurrence. */
-export const findMatchRects = (
+// Fold final sigma too: JS lowercases whole words and individual glyphs
+// differently. Decomposition keeps ligatures and combining marks searchable.
+export const normalizeSearchText = (text: string) =>
+  text.normalize("NFKD").toLowerCase().replace(/ς/g, "σ").replace(/\s+/g, " ").trim();
+
+/** Non-overlapping matches in normalized text, shared by index and overlay. */
+export function* matchOffsets(text: string, needle: string) {
+  if (!needle) return;
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+    yield at;
+  }
+}
+
+/** One occurrence can cover several lines. Map UTF-16 offsets to glyphs
+ * once, rather than rescanning from the first character for every hit. */
+export const findTextMatches = (
   chars: PdfiumPageTextChar[],
   pageWidth: number,
   pageHeight: number,
   query: string,
-): NormalizedRect[] => {
-  const needle = query.trim().toLowerCase();
+  text = charsToText(chars),
+): NormalizedRect[][] => {
+  const needle = normalizeSearchText(query);
   if (!needle || chars.length === 0 || pageWidth <= 0 || pageHeight <= 0) {
     return [];
   }
-  const offsets: number[] = [];
-  let haystack = "";
-  for (const character of chars) {
-    offsets.push(haystack.length);
-    haystack += character.text.toLowerCase();
-  }
-
-  const rects: NormalizedRect[] = [];
-  let index = haystack.indexOf(needle);
-  while (index !== -1) {
-    const end = index + needle.length;
-    let left = Infinity;
-    let top = Infinity;
-    let right = -Infinity;
-    let bottom = -Infinity;
-    for (let charIndex = 0; charIndex < chars.length; charIndex += 1) {
-      const start = offsets[charIndex];
-      const charLength = chars[charIndex].text.length;
-      if (start + charLength <= index) continue;
-      if (start >= end) break;
-      const character = chars[charIndex];
-      left = Math.min(left, character.x);
-      top = Math.min(top, character.y);
-      right = Math.max(right, character.x + character.width);
-      bottom = Math.max(bottom, character.y + character.height);
+  const haystack = normalizeSearchText(text);
+  if (!haystack.includes(needle)) return [];
+  // PDFium's text stream contains whitespace without corresponding boxes.
+  const glyphs = new Int32Array(haystack.length).fill(-1);
+  let cursor = 0;
+  for (let i = 0; i < chars.length && cursor < haystack.length; i++) {
+    const glyph = normalizeSearchText(chars[i].text);
+    if (!glyph) continue;
+    if (haystack[cursor] === " ") cursor++;
+    if (!haystack.startsWith(glyph, cursor)) {
+      // Symbols with missing/zero bounds appear in text but not chars.
+      // Limit recovery to a short lookahead so a stray box cannot skip
+      // ahead to a distant occurrence of the same symbol.
+      const gap = haystack.slice(cursor, cursor + 16 + glyph.length).indexOf(glyph);
+      if (gap < 0) continue;
+      cursor += gap;
     }
-    if (Number.isFinite(left)) {
-      rects.push({
-        x: left / pageWidth,
-        y: top / pageHeight,
-        width: (right - left) / pageWidth,
-        height: (bottom - top) / pageHeight,
-      });
-    }
-    index = haystack.indexOf(needle, Math.max(index + 1, end));
+    glyphs.fill(i, cursor, cursor + glyph.length);
+    cursor += glyph.length;
   }
-  return rects;
+  const matches: NormalizedRect[][] = [];
+  for (const at of matchOffsets(haystack, needle)) {
+    const first = glyphs[at];
+    const last = glyphs[at + needle.length - 1];
+    const lines = first >= 0 && last >= first ? buildTextLines(chars.slice(first, last + 1)) : [];
+    matches.push(lines.map((line) => normalizeTextLine(line, pageWidth, pageHeight, 0)));
+  }
+  return matches;
 };
+
+// Navigation and the visible overlay use the same immutable layout. Retain
+// just the last query per layout, and let its eviction release the geometry.
+const lastMatches = new WeakMap<PdfiumPageTextResponse, {
+  query: string;
+  width: number;
+  height: number;
+  matches: NormalizedRect[][];
+}>();
+
+export function pageTextMatches(
+  layout: PdfiumPageTextResponse, width: number, height: number, query: string,
+) {
+  const cached = lastMatches.get(layout);
+  if (cached?.query === query && cached.width === width && cached.height === height) {
+    return cached.matches;
+  }
+  const matches = findTextMatches(layout.chars ?? [], width, height, query, layout.text);
+  lastMatches.set(layout, { query, width, height, matches });
+  return matches;
+}
+
+export const findMatchRects = (...args: Parameters<typeof findTextMatches>) =>
+  findTextMatches(...args).flat();
+
+export function rotatePagePoint(
+  { x, y }: { x: number; y: number },
+  { width, height }: { width: number; height: number },
+  rotation: number,
+) {
+  switch (((rotation % 360) + 360) % 360) {
+    case 90: return { x: height - y, y: x };
+    case 180: return { x: width - x, y: height - y };
+    case 270: return { x: y, y: width - x };
+    default: return { x, y };
+  }
+}
 
 /** Converts a rectangle normalized to the unrotated page into the rotated view. */
 export const rotateNormalizedRect = (
@@ -217,10 +270,10 @@ export const findMatchCenters = (
   pageHeight: number,
   query: string,
 ): Array<{ x: number; y: number }> =>
-  findMatchRects(chars, pageWidth, pageHeight, query).map((rect) => ({
+  findTextMatches(chars, pageWidth, pageHeight, query).flatMap(([rect]) => rect ? [{
     x: (rect.x + rect.width / 2) * pageWidth,
     y: (rect.y + rect.height / 2) * pageHeight,
-  }));
+  }] : []);
 
 /** Parses stored annotation rects (points) into rotated normalized rects. */
 export const parseAnnotationRects = (

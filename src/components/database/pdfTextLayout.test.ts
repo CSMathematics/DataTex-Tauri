@@ -4,6 +4,9 @@ import {
   charsToText,
   findMatchCenters,
   findMatchRects,
+  findTextMatches,
+  normalizeSearchText,
+  rotatePagePoint,
   parseAnnotationRects,
   rotateNormalizedRect,
   type PdfiumPageTextChar,
@@ -52,6 +55,41 @@ describe("pdfTextLayout", () => {
     expect(centers).toHaveLength(1);
     expect(centers[0].x).toBeCloseTo(8.5);
     expect(centers[0].y).toBeCloseTo(15);
+  });
+
+  it("uses the same Unicode folding for Greek, ligatures and spaced line breaks", () => {
+    expect(normalizeSearchText("ΌΣΟΣ  \r\n ﬁle")).toBe(normalizeSearchText("Όσος file"));
+    const chars = textChars("aﬁb ﬁ");
+    const hits = findTextMatches(chars, 100, 100, "fi");
+    expect(hits.map(([rect]) => rect.x)).toEqual([0.06, 0.24]);
+  });
+
+  it("keeps a wrapped phrase as one occurrence with a highlight on each line", () => {
+    const chars = [...textChars("red"), ...textChars("blue").map((c) => ({ ...c, y: 30 }))];
+    const hits = findTextMatches(chars, 100, 100, "red blue", "red\r\nblue");
+    expect(hits).toHaveLength(1);
+    expect(hits[0].map((rect) => rect.y)).toEqual([0.1, 0.3]);
+    expect(findTextMatches(chars, 100, 100, "redblue", "red\r\nblue")).toEqual([]);
+  });
+
+  it("keeps later Greek hits aligned when PDFium omits a glyph without bounds", () => {
+    const chars = textChars("x+y ΌΣΟΣ").filter((c) => c.text !== "+");
+    const hits = findTextMatches(chars, 100, 100, "Όσος", "x+y ΌΣΟΣ");
+    expect(hits[0][0].x).toBeCloseTo(0.24);
+  });
+
+  it("does not stretch selection across the gutter between columns", () => {
+    const chars = [...textChars("left"), ...textChars("right").map((c) => ({ ...c, x: c.x + 300 }))];
+    expect(buildTextLines(chars).map((line) => line.text)).toEqual(["left", "right"]);
+  });
+
+  it.each([0, 90, 180, 270])("round trips SyncTeX points on a non-square page at %i°", (angle) => {
+    const page = { width: 612, height: 792 };
+    const point = { x: 85, y: 170 };
+    const rotated = rotatePagePoint(point, page, angle);
+    const display = angle % 180 ? { width: 792, height: 612 } : page;
+    expect(rotatePagePoint(rotated, display, -angle)).toEqual(point);
+    if (angle === 90) expect(rotated).toEqual({ x: 622, y: 85 });
   });
 
   it("parses annotation rects and skips invalid entries", () => {

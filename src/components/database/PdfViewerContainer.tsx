@@ -60,24 +60,33 @@ import { setAppFullscreen } from "../../i18n";
 import {
   createPdfRenderQueue,
   type CancellableRender,
+  type PdfiumRenderPageRequest,
 } from "../../services/pdfRenderQueue";
 import {
   buildTextLines,
-  charsToText,
   clearPdfPageLayoutCache,
   fetchPdfPageLayout,
-  findMatchCenters,
-  findMatchRects,
-  normalizeTextLine,
+  normalizeSearchText,
+  pageTextMatches,
   parseAnnotationRects,
-  rotateNormalizedRect,
+  rotatePagePoint,
   type PdfiumPageTextResponse,
 } from "./pdfTextLayout";
+import { createPdfSearchIndex, type SearchMatch } from "./pdfSearch";
+import {
+  clampScale,
+  fitScale,
+  isFitMode,
+  observePdfViewport,
+  PAGE_PADDING,
+  ZOOM_SETTLE_MS,
+  type FitMode,
+  type ZoomMode,
+} from "./pdfViewport";
 
 // Constants for virtual scrolling
 const PAGE_BUFFER = 1; // Number of pages to pre-render above/below the active page
 const PAGE_GAP = 20;
-const PAGE_PADDING = 20;
 const DEFAULT_PAGE_WIDTH = 595; // A4 width in points (approximate)
 const DEFAULT_PAGE_HEIGHT = 842; // A4 height in points (approximate)
 const PDFIUM_SUPERSAMPLING = 1.5;
@@ -114,6 +123,8 @@ interface PdfViewerContainerProps {
 interface PageRange {
   start: number;
   end: number;
+  firstVisible: number;
+  lastVisible: number;
 }
 
 interface PdfOutlineItem {
@@ -121,12 +132,6 @@ interface PdfOutlineItem {
   title: string;
   page: number | null;
   depth: number;
-}
-
-interface SearchMatch {
-  page: number;
-  matchCount: number;
-  points: Array<{ x: number; y: number }>;
 }
 
 type PdfSidePanel = "thumbnails" | "outline" | null;
@@ -160,6 +165,7 @@ interface PdfiumRenderPageResponse {
   rasterTimeMs: number;
   encodeTimeMs: number;
   cacheHit: boolean;
+  probe?: { id: number; receivedAt: number; scale: number };
 }
 
 interface PdfiumOutlineResponse {
@@ -181,16 +187,45 @@ interface PdfRenderMetric {
   rasterTimeMs?: number;
   encodeTimeMs?: number;
   cacheHit?: boolean;
+  probe?: { id: number; receivedAt: number; scale: number };
 }
 
-const EMPTY_PAGE_RANGE: PageRange = { start: 1, end: 0 };
+const EMPTY_PAGE_RANGE: PageRange = { start: 1, end: 0, firstVisible: 1, lastVisible: 0 };
 
 // One shared scheduler so active pages, buffer pages and thumbnails do not
 // pile up in front of the native renderer lock.
-const pdfRenderQueue = createPdfRenderQueue<PdfiumRenderPageResponse>(
-  (request) =>
-    invoke<PdfiumRenderPageResponse>("pdfium_render_page_cmd", { request }),
-);
+// Only retain response metadata (including JPEG paths), never image buffers.
+const RECENT_PDF_RENDERS = 32;
+let renderSequence = 0;
+const pdfRenderQueue = createPdfRenderQueue<PdfiumRenderPageResponse>((request) => {
+  // Observe actual IPC calls, including native work that finishes after the
+  // requesting component has unmounted. A cancelled waiting job never gets here.
+  const id = import.meta.env.VITE_PERF_PROBE === "1" ? ++renderSequence : 0;
+  if (id) markPerf("pdf:render-start", { id, ...request });
+  const task = invoke<PdfiumRenderPageResponse>("pdfium_render_page_cmd", { request });
+  if (!id) return task;
+
+  return task.then(
+    (response) => {
+      const receivedAt = performance.now();
+      markPerf("pdf:render-end", {
+        id,
+        cacheHit: response.cacheHit,
+        renderTimeMs: response.renderTimeMs,
+        pageLoadTimeMs: response.pageLoadTimeMs,
+        rasterTimeMs: response.rasterTimeMs,
+        encodeTimeMs: response.encodeTimeMs,
+        width: response.width,
+        height: response.height,
+      });
+      return { ...response, probe: { id, receivedAt, scale: request.scale } };
+    },
+    (error) => {
+      markPerf("pdf:render-error", { id });
+      throw error;
+    },
+  );
+}, RECENT_PDF_RENDERS);
 const RENDER_PRIORITY_ACTIVE = 0;
 const RENDER_PRIORITY_BUFFER = 1;
 const RENDER_PRIORITY_THUMBNAIL = 2;
@@ -222,6 +257,12 @@ const clampPage = (page: number, numPages: number) =>
 const lastPageStorageKey = (pdfPath: string) =>
   `datatex-pdf-last-page:${pdfPath}`;
 
+const releaseDocument = (docId: string) => {
+  pdfRenderQueue.clearDocument(docId);
+  clearPdfPageLayoutCache(docId);
+  void invoke("pdfium_close_document_cmd", { docId }).catch(() => {});
+};
+
 const getViewportPageRange = (
   scrollTop: number,
   viewportHeight: number,
@@ -246,6 +287,8 @@ const getViewportPageRange = (
   return {
     start: Math.max(1, firstVisible - PAGE_BUFFER),
     end: Math.min(numPages, Math.max(firstVisible, lastVisible) + PAGE_BUFFER),
+    firstVisible,
+    lastVisible,
   };
 };
 
@@ -270,38 +313,13 @@ const getCurrentViewportPage = (
   );
 };
 
-const waitForSearchIdle = () =>
-  new Promise<void>((resolve) => {
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (
-        callback: () => void,
-        options?: { timeout: number },
-      ) => number;
-    };
-    if (idleWindow.requestIdleCallback) {
-      idleWindow.requestIdleCallback(() => resolve(), { timeout: 80 });
-    } else {
-      window.setTimeout(resolve, 0);
-    }
-  });
-
-const countMatches = (text: string, query: string) => {
-  if (!query) return 0;
-  let count = 0;
-  let index = text.indexOf(query);
-  while (index !== -1) {
-    count += 1;
-    index = text.indexOf(query, index + query.length);
-  }
-  return count;
-};
-
 // Memoized toolbar - completely stable, only updates via props
 const PdfToolbar = memo(
   ({
     currentPage,
     numPages,
     scale,
+    zoomMode,
     renderMetric,
     isSearchOpen,
     isFullscreen,
@@ -330,6 +348,7 @@ const PdfToolbar = memo(
     currentPage: number;
     numPages: number;
     scale: number;
+    zoomMode: ZoomMode;
     renderMetric: PdfRenderMetric | null;
     isSearchOpen: boolean;
     isFullscreen: boolean;
@@ -369,7 +388,7 @@ const PdfToolbar = memo(
         { value: "width", label: t("pdfViewer.toolbar.fitWidth") },
         { value: "page", label: t("pdfViewer.toolbar.fitPage") },
         { value: "actual", label: t("pdfViewer.toolbar.actualSize") },
-        ...[50, 75, 100, 125, 150, 200].map((percent) => ({
+        ...ZOOM_PRESETS.map((percent) => ({
           value: String(percent),
           label: `${percent}%`,
         })),
@@ -547,8 +566,9 @@ const PdfToolbar = memo(
         <Group gap={4} wrap="nowrap" className="pdf-toolbar-group">
           <Tooltip label={t("pdfViewer.toolbar.fitWidth")}>
             <ActionIcon
-              variant="subtle"
-              color="gray"
+              variant={zoomMode === "fit-width" ? "light" : "subtle"}
+              color={zoomMode === "fit-width" ? "blue" : "gray"}
+              aria-pressed={zoomMode === "fit-width"}
               size="xs"
               className="pdf-toolbar-compact-hidden"
               aria-label={t("pdfViewer.toolbar.fitWidth")}
@@ -560,8 +580,9 @@ const PdfToolbar = memo(
           </Tooltip>
           <Tooltip label={t("pdfViewer.toolbar.fitPage")}>
             <ActionIcon
-              variant="subtle"
-              color="gray"
+              variant={zoomMode === "fit-page" ? "light" : "subtle"}
+              color={zoomMode === "fit-page" ? "blue" : "gray"}
+              aria-pressed={zoomMode === "fit-page"}
               size="xs"
               className="pdf-toolbar-compact-hidden"
               aria-label={t("pdfViewer.toolbar.fitPage")}
@@ -782,7 +803,11 @@ export const PdfViewerContainer = memo(
     );
     const [numPages, setNumPages] = useState(0);
     const [currentPage, setCurrentPage] = useState(1);
+    const [zoomMode, setZoomMode] = useState<ZoomMode>("actual");
     const [scale, setScale] = useState(1.0);
+    // null means the initial page and viewport have not been measured together.
+    const [committedScale, setCommittedScale] = useState<number | null>(null);
+    const [viewportMeasured, setViewportMeasured] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<PdfViewerError | null>(null);
     const [pageDimensions, setPageDimensions] = useState<{
@@ -791,7 +816,6 @@ export const PdfViewerContainer = memo(
     } | null>(null);
     const [visibleRange, setVisibleRange] =
       useState<PageRange>(EMPTY_PAGE_RANGE);
-    const [visiblePageRenderEpoch, setVisiblePageRenderEpoch] = useState(0);
     const [rotation, setRotation] = useState(0);
     const [pdfiumStatus, setPdfiumStatus] =
       useState<PdfiumRendererStatus | null>(null);
@@ -807,39 +831,38 @@ export const PdfViewerContainer = memo(
     const [isFullscreen, setFullscreen] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([]);
-    const [activeSearchIndex, setActiveSearchIndex] = useState(0);
-    const [activeOccurrence, setActiveOccurrence] = useState(0);
+    // A repeat visit to the only hit must scroll back to it, too.
+    const [searchVisit, setSearchVisit] = useState<{ hit: number } | null>(null);
+    const activeHit = searchVisit?.hit ?? -1;
+    const pendingSearchStep = useRef<1 | -1 | null>(null);
     const [searchIndexingPage, setSearchIndexingPage] = useState<number | null>(
       null,
     );
     const [outlineItems, setOutlineItems] = useState<PdfOutlineItem[]>([]);
     const [outlineLoading, setOutlineLoading] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
-    const pageDimensionsRef = useRef<typeof pageDimensions>(null);
     const currentPageRef = useRef(currentPage);
     const numPagesRef = useRef(numPages);
     const scrollFrameRef = useRef<number | null>(null);
-    const resizeFrameRef = useRef<number | null>(null);
     const rowStrideRef = useRef(DEFAULT_PAGE_HEIGHT + PAGE_GAP);
     const appliedRowStrideRef = useRef(DEFAULT_PAGE_HEIGHT + PAGE_GAP);
-    const viewportHeightRef = useRef(0);
+    const resizeFocusRef = useRef<number | null>(null);
     const lastSyncCoordsRef = useRef<string | null>(null);
-    const searchRunRef = useRef(0);
-    const pendingRestorePageRef = useRef<number | null>(null);
+    const pendingRestoreRef = useRef<{
+      page: number;
+      offset: number | null;
+      left: number;
+    } | null>(null);
+    const pendingScrollLeftRef = useRef<number | null>(null);
+    const lastViewportRef = useRef({ top: 0, left: 0, stride: 1 });
     const searchInputRef = useRef<HTMLInputElement>(null);
-    const wasVisibleRef = useRef(isVisible);
-    const previousSourceRef = useRef<{
-      path: string | null;
-      url: string | null;
-    }>({ path: null, url: null });
-    const samePathRefreshRef = useRef(false);
+    const activeDocIdRef = useRef<string | null>(null);
     const defaultZoomRef = useRef(defaultZoomSetting);
     defaultZoomRef.current = defaultZoomSetting;
 
     useEffect(() => {
       markPerf("pdf:viewer-mount");
     }, []);
-    const visibilityRefreshFrameRef = useRef<number | null>(null);
     const documentIdentityRef = useRef({ url: pdfUrl, generation: 1 });
     const loadedDocumentGenerationRef = useRef(0);
 
@@ -851,9 +874,29 @@ export const PdfViewerContainer = memo(
     }
     const documentGeneration = documentIdentityRef.current.generation;
 
-    // Performance: Debounced scale for smoother zoom
-    const [debouncedScale] = useDebouncedValue(scale, 100);
+    // The initial fit commits both values at once. Only subsequent user zoom
+    // changes need to wait for a burst of input to finish.
+    const layoutReady = committedScale !== null;
+    const canRender = layoutReady && viewportMeasured && isVisible;
+    const renderScale = committedScale ?? scale;
+    const commitScale = useCallback((value: number) => {
+      const next = clampScale(value);
+      setScale(next);
+      setCommittedScale(next);
+    }, []);
+
+    useEffect(() => {
+      if (!layoutReady || scale === renderScale) return;
+      const timer = window.setTimeout(() => setCommittedScale(scale), ZOOM_SETTLE_MS);
+      return () => window.clearTimeout(timer);
+    }, [layoutReady, scale, renderScale]);
     const [debouncedSearchQuery] = useDebouncedValue(searchQuery.trim(), 250);
+    const query = canRender && isSearchOpen && searchQuery.trim() === debouncedSearchQuery &&
+      loadedDocumentGenerationRef.current === documentGeneration &&
+      debouncedSearchQuery.length >= 2 ? normalizeSearchText(debouncedSearchQuery) : "";
+    const searchIndex = useMemo(() => pdfiumDocument
+      ? createPdfSearchIndex(pdfiumDocument.docId, pdfiumDocument.numPages)
+      : null, [pdfiumDocument]);
     const isQuarterTurn = rotation % 180 !== 0;
     const canUsePdfium = Boolean(pdfPath && pdfiumStatus?.available === true);
     const isPdfiumActive = Boolean(canUsePdfium && pdfiumDocument);
@@ -882,7 +925,7 @@ export const PdfViewerContainer = memo(
       };
     }, [isQuarterTurn, pageDimensions, pdfiumDocument]);
 
-    const estimatedPageHeight = maxPageSize.height * debouncedScale;
+    const estimatedPageHeight = maxPageSize.height * renderScale;
 
     const rowStride = estimatedPageHeight + PAGE_GAP;
     currentPageRef.current = currentPage;
@@ -903,6 +946,13 @@ export const PdfViewerContainer = memo(
           return;
         }
 
+        // A kept-mounted tab may report zero offsets while display:none.
+        if (!container.clientHeight || !container.clientWidth) return;
+        lastViewportRef.current = {
+          top: container.scrollTop,
+          left: container.scrollLeft,
+          stride,
+        };
         const nextRange = getViewportPageRange(
           container.scrollTop,
           container.clientHeight,
@@ -910,6 +960,7 @@ export const PdfViewerContainer = memo(
           totalPages,
         );
         setVisibleRange((previous) =>
+          previous.firstVisible === nextRange.firstVisible && previous.lastVisible === nextRange.lastVisible &&
           previous.start === nextRange.start && previous.end === nextRange.end
             ? previous
             : nextRange,
@@ -931,53 +982,48 @@ export const PdfViewerContainer = memo(
       [],
     );
 
-    // Reset viewer state when the source changes. A recompiled PDF on the
-    // same path keeps its page, zoom, rotation and scroll position.
-    useLayoutEffect(() => {
-      const previous = previousSourceRef.current;
-      const isSamePathRefresh = Boolean(
-        pdfPath &&
-          previous.path === pdfPath &&
-          previous.url &&
-          previous.url !== pdfUrl,
-      );
-      previousSourceRef.current = { path: pdfPath ?? null, url: pdfUrl ?? null };
-      samePathRefreshRef.current = isSamePathRefresh;
+    // The displayed snapshot belongs to the path, not to an individual open
+    // request. Hold its native reference until a replacement is ready.
+    const sourcePath = pdfUrl ? pdfPath : null;
+    useLayoutEffect(() => () => {
+      if (activeDocIdRef.current) releaseDocument(activeDocIdRef.current);
+      activeDocIdRef.current = null;
+    }, [sourcePath]);
 
+    useLayoutEffect(() => {
       setError(null);
+      pendingSearchStep.current = null;
+      if (activeDocIdRef.current) return;
       loadedDocumentGenerationRef.current = 0;
       lastSyncCoordsRef.current = null;
-      searchRunRef.current += 1;
-      pendingRestorePageRef.current = null;
-      clearPdfPageLayoutCache();
+      pendingRestoreRef.current = null;
+      pendingScrollLeftRef.current = null;
+      lastViewportRef.current = { top: 0, left: 0, stride: 1 };
+      resizeFocusRef.current = null;
       setSearchQuery("");
       setSearchMatches([]);
-      setActiveSearchIndex(0);
-      setActiveOccurrence(0);
+      setSearchVisit(null);
       setSearchIndexingPage(null);
       setOutlineItems([]);
       setOutlineLoading(false);
       setPdfiumOpenError(null);
       setRenderMetric(null);
-      setVisiblePageRenderEpoch(0);
       setPdfiumDocument(null);
 
-      if (isSamePathRefresh) {
-        // Keep numPages and pageDimensions so the scroll height stays stable
-        // while the new version opens. Pages show skeletons until then.
-        return;
-      }
-
       setNumPages(0);
+      setViewportMeasured(false);
+      setCommittedScale(null);
       setCurrentPage(1);
       setVisibleRange(EMPTY_PAGE_RANGE);
       setLoading(true);
       setPageDimensions(null);
-      pageDimensionsRef.current = null;
       currentPageRef.current = 1;
       numPagesRef.current = 0;
       setRotation(0);
-      if (containerRef.current) containerRef.current.scrollTop = 0;
+      if (containerRef.current) {
+        containerRef.current.scrollTop = 0;
+        containerRef.current.scrollLeft = 0;
+      }
     }, [documentGeneration, pdfPath, pdfUrl]);
 
     useEffect(() => {
@@ -1043,72 +1089,40 @@ export const PdfViewerContainer = memo(
       }
 
       let cancelled = false;
-      let openedDocId: string | null = null;
-      setOutlineItems([]);
-      setOutlineLoading(false);
       setPdfiumOpenError(null);
-      setPdfiumDocument(null);
-      // A same-path refresh keeps the page window in place; showing the
-      // loading block there would shift the scroll position.
-      if (!samePathRefreshRef.current) setLoading(true);
+      if (!activeDocIdRef.current) setLoading(true);
 
       markPerf("pdf:open-invoke");
       void invoke<PdfiumOpenDocumentResponse>("pdfium_open_document_cmd", {
         path: pdfPath,
       })
         .then((document) => {
-          if (cancelled) {
-            void invoke("pdfium_close_document_cmd", {
-              docId: document.docId,
-            }).catch(() => {});
+          if (cancelled || documentIdentityRef.current.generation !== documentGeneration) {
+            releaseDocument(document.docId);
             return;
           }
 
-          openedDocId = document.docId;
+          const previousDocId = activeDocIdRef.current;
+          activeDocIdRef.current = document.docId;
+          // A cache hit can return the same ID with an extra native reference.
+          if (previousDocId) releaseDocument(previousDocId);
           markPerf("pdf:document-opened", {
+            docId: document.docId,
+            openTimeMs: document.openTimeMs,
+            cacheHit: document.cacheHit,
+            defaultZoom: defaultZoomRef.current,
             numPages: document.numPages,
             viewportHeight: containerRef.current?.clientHeight ?? 0,
             viewportWidth: containerRef.current?.clientWidth ?? 0,
           });
           setPdfiumDocument(document);
           setPdfiumOpenError(null);
-          const firstPage = document.pageSizes[0];
-          if (firstPage) {
-            const dimensions = {
-              width: firstPage.width,
-              height: firstPage.height,
-            };
-            pageDimensionsRef.current = dimensions;
-            setPageDimensions(dimensions);
-          }
-
-          if (!samePathRefreshRef.current) {
-            const viewport = containerRef.current;
-            const preference = defaultZoomRef.current ?? "actual";
-            let nextScale = 1;
-            if (viewport && firstPage) {
-              const availableWidth = Math.max(1, viewport.clientWidth - 40);
-              const availableHeight = Math.max(1, viewport.clientHeight - 40);
-              if (preference === "fit-width") {
-                nextScale = availableWidth / firstPage.width;
-              } else if (preference === "fit-page") {
-                nextScale = Math.min(
-                  availableWidth / firstPage.width,
-                  availableHeight / firstPage.height,
-                );
-              } else if (typeof preference === "number") {
-                nextScale = preference;
-              }
-            } else if (typeof preference === "number") {
-              nextScale = preference;
-            }
-            setScale(Math.max(0.25, Math.min(nextScale, 3)));
-          }
+          setPageDimensions(document.pageSizes[0] ?? null);
 
           loadedDocumentGenerationRef.current = documentGeneration;
           numPagesRef.current = document.numPages;
           let restoredPage: number | null = null;
-          if (!samePathRefreshRef.current && pdfPath) {
+          if (!previousDocId) {
             try {
               const stored = Number.parseInt(
                 window.localStorage.getItem(lastPageStorageKey(pdfPath)) ??
@@ -1121,10 +1135,30 @@ export const PdfViewerContainer = memo(
             } catch {
               restoredPage = null;
             }
+          } else if (previousDocId !== document.docId) {
+            // Snapshot at swap time, so scrolling while the file opens counts.
+            const viewport = containerRef.current;
+            const page = currentPageRef.current;
+            const { top, left, stride } = viewport?.clientHeight && viewport.clientWidth
+              ? { top: viewport.scrollTop, left: viewport.scrollLeft, stride: rowStrideRef.current }
+              : lastViewportRef.current;
+            const offset = top === 0
+              ? null
+              : (top - PAGE_PADDING - (page - 1) * stride) / stride;
+            pendingRestoreRef.current = {
+              page: clampPage(page, document.numPages),
+              offset,
+              left,
+            };
+            // Recompute the fit and virtual range before requesting pages.
+            // In particular, the previous page may no longer exist.
+            setViewportMeasured(false);
+            setVisibleRange(EMPTY_PAGE_RANGE);
+            setRenderMetric(null);
+            setOutlineItems([]);
           }
           if (restoredPage !== null) {
             currentPageRef.current = restoredPage;
-            pendingRestorePageRef.current = restoredPage;
           } else {
             currentPageRef.current = clampPage(
               currentPageRef.current,
@@ -1135,9 +1169,6 @@ export const PdfViewerContainer = memo(
           setCurrentPage(currentPageRef.current);
           setError(null);
           setLoading(false);
-
-          const container = containerRef.current;
-          if (container) applyViewport(container, document.numPages, false);
 
           setOutlineLoading(true);
           void invoke<PdfiumOutlineResponse>("pdfium_extract_outline_cmd", {
@@ -1178,7 +1209,9 @@ export const PdfViewerContainer = memo(
             generation: documentGeneration,
             error: openError,
           });
-          setPdfiumDocument(null);
+          if (activeDocIdRef.current) {
+            loadedDocumentGenerationRef.current = documentGeneration;
+          }
           const errorMessage = String(openError);
           markPerf("pdf:open-error", { message: errorMessage });
           setPdfiumOpenError("pdfViewer.errors.openFailed");
@@ -1188,14 +1221,8 @@ export const PdfViewerContainer = memo(
 
       return () => {
         cancelled = true;
-        if (openedDocId) {
-          void invoke("pdfium_close_document_cmd", {
-            docId: openedDocId,
-          }).catch(() => {});
-        }
       };
     }, [
-      applyViewport,
       documentGeneration,
       openRetryKey,
       pdfPath,
@@ -1211,94 +1238,128 @@ export const PdfViewerContainer = memo(
     }, [visibleRange.start, visibleRange.end]);
 
     useLayoutEffect(() => {
-      const becameVisible = isVisible && !wasVisibleRef.current;
-      wasVisibleRef.current = isVisible;
-      if (!becameVisible) return;
-
-      if (visibilityRefreshFrameRef.current !== null) {
-        cancelAnimationFrame(visibilityRefreshFrameRef.current);
+      if (!isVisible) {
+        setViewportMeasured(false);
+        return;
       }
+      const viewport = containerRef.current;
+      if (
+        !viewport || !pdfiumDocument || viewportMeasured ||
+        loadedDocumentGenerationRef.current !== documentGeneration
+      ) return;
 
-      visibilityRefreshFrameRef.current = requestAnimationFrame(() => {
-        visibilityRefreshFrameRef.current = requestAnimationFrame(() => {
-          visibilityRefreshFrameRef.current = null;
-          const container = containerRef.current;
-          if (!container || container.clientHeight <= 0) return;
+      const initialize = () => {
+        const { clientWidth, clientHeight } = viewport;
+        if (clientWidth <= PAGE_PADDING * 2 || clientHeight <= PAGE_PADDING * 2) {
+          return false;
+        }
+        const page = pdfiumDocument.pageSizes[currentPage - 1] ?? pageDimensions;
+        if (!page) return false;
+        // A kept-mounted tab may have changed size while hidden. Refit before
+        // mounting its first image, retaining any explicit zoom selection.
+        const preference = layoutReady ? zoomMode : defaultZoomRef.current ?? "actual";
+        const mode = typeof preference === "number" ? "custom" : preference;
+        if (!layoutReady) {
+          pendingRestoreRef.current = { page: currentPage, offset: null, left: 0 };
+        }
+        setZoomMode(mode);
+        if (isFitMode(mode)) {
+          commitScale(fitScale(mode, viewport, page, rotation));
+        } else if (!layoutReady) {
+          commitScale(typeof preference === "number" ? preference : 1);
+        }
+        setViewportMeasured(true);
+        return true;
+      };
 
-          applyViewport(container);
-          setVisiblePageRenderEpoch((epoch) => epoch + 1);
-        });
+      if (initialize()) return;
+      // A panel can be logically visible before its first nonzero layout.
+      const observer = new ResizeObserver(() => {
+        if (initialize()) observer.disconnect();
       });
-    }, [applyViewport, isVisible]);
+      observer.observe(viewport);
+      return () => observer.disconnect();
+    }, [commitScale, currentPage, documentGeneration, isVisible, layoutReady,
+      pageDimensions, pdfiumDocument, rotation, viewportMeasured, zoomMode]);
 
     // Preserve the document position at the viewport centre when zoom or the
     // measured base page size changes the virtual row stride.
     useLayoutEffect(() => {
       const container = containerRef.current;
       const previousStride = appliedRowStrideRef.current;
-      appliedRowStrideRef.current = rowStride;
-      if (!container || numPagesRef.current === 0) return;
-      const restorePage = pendingRestorePageRef.current;
-      if (restorePage !== null) {
-        pendingRestorePageRef.current = null;
-        container.scrollTop = PAGE_PADDING + (restorePage - 1) * rowStride;
-        applyViewport(container, numPagesRef.current, false);
-        return;
-      }
       if (
-        previousStride <= 0 ||
-        Math.abs(previousStride - rowStride) < 0.01
-      ) {
+        !container || !canRender || numPages === 0 ||
+        loadedDocumentGenerationRef.current !== documentGeneration
+      ) return;
+      appliedRowStrideRef.current = rowStride;
+
+      // The window now has spacers at the final scale. Restore the requested
+      // row before mounting any page, even when its stride equals the fallback.
+      const restore = pendingRestoreRef.current;
+      if (restore) {
+        pendingRestoreRef.current = null;
+        const top = PAGE_PADDING + (restore.page - 1 + (restore.offset ?? 0)) * rowStride;
+        const maxTop = PAGE_PADDING * 2 + numPages * rowStride - container.clientHeight;
+        container.scrollTop = restore.page === 1 && restore.offset === null
+          ? 0
+          : Math.max(0, Math.min(top, maxTop));
+        pendingScrollLeftRef.current = restore.left;
+        applyViewport(container, numPages, false);
         return;
       }
+      const resizeFocus = resizeFocusRef.current;
+      resizeFocusRef.current = null;
+      const atTop = resizeFocus === 0 || (resizeFocus === null && container.scrollTop === 0);
+      if (previousStride > 0 && previousStride !== rowStride && !atTop) {
+        const viewportFocus = resizeFocus ?? container.scrollTop + container.clientHeight / 2;
+        const logicalFocus = Math.max(
+          0,
+          (viewportFocus - PAGE_PADDING) / previousStride,
+        );
+        container.scrollTop = Math.max(
+          0,
+          PAGE_PADDING + logicalFocus * rowStride - container.clientHeight / 2,
+        );
+      }
+      applyViewport(container, numPages);
+    }, [applyViewport, canRender, documentGeneration, numPages, rowStride]);
 
-      const viewportFocus = container.scrollTop + container.clientHeight / 2;
-      const logicalFocus = Math.max(
-        0,
-        (viewportFocus - PAGE_PADDING) / previousStride,
-      );
-      container.scrollTop = Math.max(
-        0,
-        PAGE_PADDING + logicalFocus * rowStride - container.clientHeight / 2,
-      );
-      applyViewport(container);
-    }, [applyViewport, rowStride]);
+    // The empty virtual spacers establish height but not horizontal overflow.
+    // Restore X only after the actual page slots have been committed.
+    useLayoutEffect(() => {
+      if (!canRender || !containerRef.current || visibleRange.end === 0 ||
+          pendingScrollLeftRef.current === null) return;
+      containerRef.current.scrollLeft = pendingScrollLeftRef.current;
+      lastViewportRef.current.left = containerRef.current.scrollLeft;
+      pendingScrollLeftRef.current = null;
+    }, [canRender, visibleRange]);
 
-    // Height changes alter how many pages are visible. Width-only right-panel
-    // drags are ignored here, so resizing does not cause React work per frame.
-    useEffect(() => {
+    useLayoutEffect(() => {
       const container = containerRef.current;
-      if (!container) return;
-      viewportHeightRef.current = container.clientHeight;
-
-      const observer = new ResizeObserver((entries) => {
-        const nextHeight = entries[0]?.contentRect.height ?? 0;
-        if (Math.abs(nextHeight - viewportHeightRef.current) < 0.5) return;
-        viewportHeightRef.current = nextHeight;
-        if (resizeFrameRef.current !== null) return;
-
-        resizeFrameRef.current = requestAnimationFrame(() => {
-          resizeFrameRef.current = null;
-          if (containerRef.current) applyViewport(containerRef.current);
-        });
+      if (!container || !canRender || !pdfiumDocument || !pageDimensions) return;
+      return observePdfViewport({
+        viewport: container,
+        mode: zoomMode,
+        renderScale,
+        rotation,
+        activePage: () => pdfiumDocument.pageSizes[currentPageRef.current - 1] ?? pageDimensions,
+        commit: (next, focus) => {
+          resizeFocusRef.current = focus;
+          commitScale(next);
+        },
+        updateRange: () => applyViewport(container),
       });
-      observer.observe(container);
-      return () => observer.disconnect();
-    }, [applyViewport]);
+    }, [applyViewport, canRender, commitScale, pageDimensions, pdfiumDocument,
+      renderScale, rotation, zoomMode]);
 
-    useEffect(
+    useLayoutEffect(
       () => () => {
         if (scrollFrameRef.current !== null) {
           cancelAnimationFrame(scrollFrameRef.current);
-        }
-        if (resizeFrameRef.current !== null) {
-          cancelAnimationFrame(resizeFrameRef.current);
-        }
-        if (visibilityRefreshFrameRef.current !== null) {
-          cancelAnimationFrame(visibilityRefreshFrameRef.current);
+          scrollFrameRef.current = null;
         }
       },
-      [],
+      [canRender],
     );
 
     // Scroll work is coalesced to one O(1) range calculation per frame. The
@@ -1306,14 +1367,14 @@ export const PdfViewerContainer = memo(
     const handleScroll = useCallback(
       (event: React.UIEvent<HTMLDivElement>) => {
         const container = event.currentTarget;
-        if (scrollFrameRef.current !== null) return;
+        if (!canRender || scrollFrameRef.current !== null) return;
 
         scrollFrameRef.current = requestAnimationFrame(() => {
           scrollFrameRef.current = null;
           applyViewport(container);
         });
       },
-      [applyViewport],
+      [applyViewport, canRender],
     );
 
     // Handle page change from toolbar - scroll to page. When SyncTeX supplies
@@ -1330,6 +1391,8 @@ export const PdfViewerContainer = memo(
         setCurrentPage(targetPage);
 
         if (container) {
+          const size = pdfiumDocument?.pageSizes[targetPage - 1];
+          const displayPoint = point && size ? rotatePagePoint(point, size, rotation) : point;
           const pageTop =
             PAGE_PADDING + (targetPage - 1) * rowStrideRef.current;
           const virtualDocumentHeight =
@@ -1339,19 +1402,21 @@ export const PdfViewerContainer = memo(
             virtualDocumentHeight - container.clientHeight,
           );
           const targetTop =
-            point && Number.isFinite(point.y)
+            displayPoint && Number.isFinite(displayPoint.y)
               ? pageTop +
-                point.y * debouncedScale -
+                displayPoint.y * renderScale -
                 container.clientHeight * 0.35
               : pageTop;
           const resolvedTop = Math.max(0, Math.min(targetTop, maxTop));
           let resolvedLeft = container.scrollLeft;
-          if (point && Number.isFinite(point.x) && container.scrollWidth > container.clientWidth) {
+          if (displayPoint && Number.isFinite(displayPoint.x) && container.scrollWidth > container.clientWidth) {
             const maxLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+            const pageWidth = size ? (rotation % 180 ? size.height : size.width) * renderScale : 0;
+            const inset = Math.max(0, (container.scrollWidth - pageWidth) / 2);
             resolvedLeft = Math.max(
               0,
               Math.min(
-                point.x * debouncedScale - container.clientWidth * 0.4,
+                inset + displayPoint.x * renderScale - container.clientWidth * 0.4,
                 maxLeft,
               ),
             );
@@ -1373,7 +1438,7 @@ export const PdfViewerContainer = memo(
           });
         }
       },
-      [debouncedScale],
+      [pdfiumDocument, renderScale, rotation],
     );
 
     const handleToggleSidePanel = useCallback(
@@ -1387,58 +1452,78 @@ export const PdfViewerContainer = memo(
       setSearchOpen((current) => !current);
     }, []);
 
-    const handleRotateClockwise = useCallback(() => {
-      setRotation((current) => (current + 90) % 360);
-      setVisiblePageRenderEpoch((epoch) => epoch + 1);
-    }, []);
+    useEffect(() => {
+      if (isSearchOpen && isVisible) searchInputRef.current?.focus();
+      else pendingSearchStep.current = null;
+    }, [isSearchOpen, isVisible]);
 
+    // Keep onRenderComplete stable during zoom in ordinary builds.
+    const probeScale = import.meta.env.VITE_PERF_PROBE === "1" && isVisible ? scale : null;
     const handleRenderMetric = useCallback((metric: PdfRenderMetric) => {
       if (metric.pageNumber !== currentPageRef.current) return;
-      setRenderMetric(metric);
-    }, []);
-
-    const handleSearchStep = useCallback(
-      (direction: 1 | -1) => {
-        if (searchMatches.length === 0) return;
-        const total = searchMatches.length;
-        const current = searchMatches[Math.min(activeSearchIndex, total - 1)];
-        const currentPoints = current?.points ?? [];
-        if (currentPoints.length > 1) {
-          const nextOccurrence = activeOccurrence + direction;
-          if (nextOccurrence >= 0 && nextOccurrence < currentPoints.length) {
-            setActiveOccurrence(nextOccurrence);
-            handlePageChange(current.page, currentPoints[nextOccurrence]);
-            return;
-          }
-        }
-        const next = (activeSearchIndex + direction + total) % total;
-        const nextMatch = searchMatches[next];
-        const nextPoints = nextMatch.points ?? [];
-        const occurrence =
-          direction === -1 ? Math.max(0, nextPoints.length - 1) : 0;
-        setActiveSearchIndex(next);
-        setActiveOccurrence(occurrence);
-        handlePageChange(nextMatch.page, nextPoints[occurrence]);
-      },
-      [activeOccurrence, activeSearchIndex, handlePageChange, searchMatches],
-    );
-
-    // Re-evaluate current page only after the new virtual spacers have been
-    // committed and scrollHeight represents this document generation.
-    useLayoutEffect(() => {
+      // The first loaded image can be a buffer page or the old debounced
+      // scale. Only the visible active page at the requested zoom counts.
       if (
-        numPages <= 0 ||
-        loadedDocumentGenerationRef.current !== documentGeneration
+        metric.probe &&
+        metric.probe.scale === probeScale &&
+        containerRef.current?.clientWidth &&
+        containerRef.current.clientHeight
       ) {
+        markPerf("pdf:target-loaded", {
+          id: metric.probe.id,
+          pageNumber: metric.pageNumber,
+          scale: probeScale,
+          imageLoadMs: performance.now() - metric.probe.receivedAt,
+        });
+      }
+      setRenderMetric(metric);
+    }, [probeScale]);
+
+    const lastMatch = searchMatches[searchMatches.length - 1];
+    const searchMatchTotal = lastMatch ? lastMatch.firstHit + lastMatch.matchCount : 0;
+    const activeMatch = useMemo(() => searchMatches.find((match) =>
+      activeHit >= match.firstHit && activeHit < match.firstHit + match.matchCount,
+    ), [activeHit, searchMatches]);
+    const handleSearchStep = (direction: 1 | -1) => {
+      if (!query || !searchMatchTotal) {
+        if (searchQuery.trim().length >= 2 && (!query || searchIndexingPage)) {
+          pendingSearchStep.current = direction;
+        }
         return;
       }
-      const container = containerRef.current;
-      if (container) applyViewport(container, numPages);
-    }, [applyViewport, documentGeneration, numPages]);
+      setSearchVisit((previous) => ({
+        hit: previous
+          ? (previous.hit + direction + searchMatchTotal) % searchMatchTotal
+          : direction === 1 ? 0 : searchMatchTotal - 1,
+      }));
+    };
+
+    // Zoom and rotation change how a point is displayed, not the selection.
+    const navigateToHit = useRef(handlePageChange);
+    navigateToHit.current = handlePageChange;
+    useEffect(() => {
+      if (!searchVisit || !activeMatch || !query || !pdfiumDocument) return;
+      let cancelled = false;
+      const { page, firstHit } = activeMatch;
+      const size = pdfiumDocument.pageSizes[page - 1];
+      void fetchPdfPageLayout(pdfiumDocument.docId, page).then((layout) => {
+        if (cancelled) return;
+        const matches = pageTextMatches(layout, size.width, size.height, query);
+        const rect = matches[searchVisit.hit - firstHit]?.[0];
+        navigateToHit.current(page, rect && {
+          x: (rect.x + rect.width / 2) * size.width,
+          y: (rect.y + rect.height / 2) * size.height,
+        });
+      }, () => {
+        if (!cancelled) navigateToHit.current(page);
+      });
+      return () => { cancelled = true; };
+    }, [searchVisit, activeMatch, pdfiumDocument, query]);
 
     useEffect(() => {
       if (
         !syncTexCoords ||
+        !canRender ||
         numPages === 0 ||
         loadedDocumentGenerationRef.current !== documentGeneration
       ) {
@@ -1446,150 +1531,77 @@ export const PdfViewerContainer = memo(
       }
       const key =
         syncTexCoords.requestId !== undefined
-          ? `${documentGeneration}:request:${syncTexCoords.requestId}`
-          : `${documentGeneration}:${syncTexCoords.page}:${syncTexCoords.x}:${syncTexCoords.y}`;
+          ? `request:${syncTexCoords.requestId}`
+          : `${syncTexCoords.page}:${syncTexCoords.x}:${syncTexCoords.y}`;
       if (lastSyncCoordsRef.current === key) return;
       lastSyncCoordsRef.current = key;
       handlePageChange(syncTexCoords.page, {
         x: syncTexCoords.x,
         y: syncTexCoords.y,
       });
-    }, [documentGeneration, handlePageChange, numPages, syncTexCoords]);
+    }, [canRender, documentGeneration, handlePageChange, numPages, syncTexCoords]);
 
     useEffect(() => {
-      const normalizedQuery = debouncedSearchQuery.toLowerCase();
-      const runId = searchRunRef.current + 1;
-      searchRunRef.current = runId;
-
-      if (
-        !isSearchOpen ||
-        normalizedQuery.length < 2 ||
-        !pdfiumDocument ||
-        numPages <= 0 ||
-        loadedDocumentGenerationRef.current !== documentGeneration
-      ) {
-        setSearchMatches([]);
-        setActiveSearchIndex(0);
-        setActiveOccurrence(0);
+      setSearchMatches([]);
+      setSearchVisit(null);
+      if (!query || !searchIndex) {
         setSearchIndexingPage(null);
         return;
       }
-
       let cancelled = false;
-      setSearchMatches([]);
-      setActiveSearchIndex(0);
-      setActiveOccurrence(0);
       setSearchIndexingPage(1);
-
-      const indexSearch = async () => {
-        const nextMatches: SearchMatch[] = [];
-        for (let pageNumber = 1; pageNumber <= numPages; pageNumber += 1) {
-          if (cancelled || searchRunRef.current !== runId) return;
-          setSearchIndexingPage(pageNumber);
-
-          try {
-            const response = await fetchPdfPageLayout(
-              pdfiumDocument.docId,
-              pageNumber,
-            );
-            const text = (
-              response.chars && response.chars.length > 0
-                ? charsToText(response.chars)
-                : response.text
-            ).toLowerCase();
-            const matchCount = countMatches(text, normalizedQuery);
-            if (matchCount > 0) {
-              const pageSize = pdfiumDocument.pageSizes[pageNumber - 1];
-              const points =
-                pageSize && response.chars && response.chars.length > 0
-                  ? findMatchCenters(
-                      response.chars,
-                      pageSize.width,
-                      pageSize.height,
-                      debouncedSearchQuery,
-                    ).slice(0, matchCount)
-                  : [];
-              nextMatches.push({ page: pageNumber, matchCount, points });
-              setSearchMatches([...nextMatches]);
-            }
-          } catch {
-            // One unreadable page must not abort indexing the rest of the PDF.
-          }
-
-          await waitForSearchIdle();
+      void searchIndex(query, () => cancelled, (results, progress) => {
+        setSearchMatches(results);
+        setSearchIndexingPage(progress);
+        if (progress === null && pendingSearchStep.current) {
+          const last = results[results.length - 1];
+          if (last) setSearchVisit({
+            hit: pendingSearchStep.current === 1 ? 0 : last.firstHit + last.matchCount - 1,
+          });
+          pendingSearchStep.current = null;
         }
+      });
+      return () => { cancelled = true; };
+    }, [documentGeneration, query, searchIndex]);
 
-        if (!cancelled && searchRunRef.current === runId) {
-          setSearchIndexingPage(null);
-        }
-      };
-
-      void indexSearch();
-      return () => {
-        cancelled = true;
-      };
-    }, [
-      debouncedSearchQuery,
-      documentGeneration,
-      isSearchOpen,
-      numPages,
-      pdfiumDocument,
-    ]);
-
-    const handleZoomIn = useCallback(() => {
-      setScale((s) => Math.min(s + 0.25, 3));
+    const changeZoomBy = useCallback((step: number) => {
+      setZoomMode("custom");
+      setScale((current) => clampScale(current + step));
     }, []);
 
-    const handleZoomOut = useCallback(() => {
-      setScale((s) => Math.max(s - 0.25, 0.5));
-    }, []);
+    const handleZoomIn = useCallback(() => changeZoomBy(0.25), [changeZoomBy]);
+    const handleZoomOut = useCallback(() => changeZoomBy(-0.25), [changeZoomBy]);
 
     const handleScaleChange = useCallback((newScale: number) => {
-      setScale(Math.max(0.25, Math.min(newScale, 3)));
-    }, []);
+      if (!layoutReady) return;
+      setZoomMode(newScale === 1 ? "actual" : "custom");
+      commitScale(newScale);
+    }, [commitScale, layoutReady]);
 
     // Fit modes measure the scroll viewport, so they keep working when the
     // pages column is wider than the container (it centres and overflows).
-    const getFitViewport = useCallback(() => {
+    const fitToViewport = useCallback((mode: FitMode, angle = rotation) => {
       const viewport = containerRef.current;
-      if (!viewport) return null;
-      const { clientWidth, clientHeight } = viewport;
-      if (clientWidth <= 0 || clientHeight <= 0) return null;
-      return { width: clientWidth, height: clientHeight };
-    }, []);
-
-    const getFitPageSize = useCallback(() => {
       const size =
         pdfiumDocument?.pageSizes[currentPage - 1] ?? pageDimensions;
-      if (!size) return null;
-      return {
-        width: isQuarterTurn ? size.height : size.width,
-        height: isQuarterTurn ? size.width : size.height,
-      };
-    }, [currentPage, isQuarterTurn, pageDimensions, pdfiumDocument]);
+      if (!layoutReady || !viewport || !size || viewport.clientWidth <= 0 || viewport.clientHeight <= 0) return;
+      setZoomMode(mode);
+      commitScale(fitScale(mode, viewport, size, angle));
+    }, [commitScale, currentPage, layoutReady, pageDimensions, pdfiumDocument, rotation]);
+
+    const handleRotateClockwise = useCallback(() => {
+      const angle = (rotation + 90) % 360;
+      setRotation(angle);
+      if (isFitMode(zoomMode)) fitToViewport(zoomMode, angle);
+    }, [fitToViewport, rotation, zoomMode]);
 
     const handleFitToWidth = useCallback(() => {
-      const viewport = getFitViewport();
-      const pageSize = getFitPageSize();
-      if (viewport && pageSize) {
-        const containerWidth = viewport.width - 40; // padding
-        const newScale = containerWidth / pageSize.width;
-        setScale(Math.max(0.25, Math.min(newScale, 3)));
-      }
-    }, [getFitPageSize, getFitViewport]);
+      fitToViewport("fit-width");
+    }, [fitToViewport]);
 
     const handleFitToPage = useCallback(() => {
-      const viewport = getFitViewport();
-      const pageSize = getFitPageSize();
-      if (viewport && pageSize) {
-        const containerWidth = viewport.width - 40;
-        const containerHeight = viewport.height - 40;
-        const scaleX = containerWidth / pageSize.width;
-        const scaleY = containerHeight / pageSize.height;
-        const newScale = Math.min(scaleX, scaleY);
-        setScale(Math.max(0.25, Math.min(newScale, 3)));
-      }
-    }, [getFitPageSize, getFitViewport]);
+      fitToViewport("fit-page");
+    }, [fitToViewport]);
 
     const handleDownload = useCallback(() => {
       // Local documents are opened through the PDFium path, so `pdfUrl` may be
@@ -1664,7 +1676,10 @@ export const PdfViewerContainer = memo(
 
     // Remember the last viewed page for each PDF path.
     useEffect(() => {
-      if (!pdfPath || numPages <= 0 || currentPage < 1) return;
+      if (
+        !pdfPath || numPages <= 0 || currentPage < 1 ||
+        loadedDocumentGenerationRef.current !== documentGeneration
+      ) return;
       try {
         window.localStorage.setItem(
           lastPageStorageKey(pdfPath),
@@ -1673,7 +1688,7 @@ export const PdfViewerContainer = memo(
       } catch {
         // Storage can be unavailable; remembering the page is optional.
       }
-    }, [currentPage, numPages, pdfPath]);
+    }, [currentPage, documentGeneration, numPages, pdfPath]);
 
     const notifyClipboard = useCallback(
       (message: string) => {
@@ -1697,6 +1712,7 @@ export const PdfViewerContainer = memo(
           pdfiumDocument.docId,
           currentPage,
         );
+        if (activeDocIdRef.current !== pdfiumDocument.docId) return;
         const text = response.text;
         if (!text.trim()) {
           notifyClipboard(
@@ -1709,6 +1725,7 @@ export const PdfViewerContainer = memo(
           t("pdfViewer.notifications.pageTextCopied", { page: currentPage }),
         );
       } catch (copyError) {
+        if (activeDocIdRef.current !== pdfiumDocument.docId) return;
         debugLog("error", "PDF_UI", "copy-page-text-failed", {
           page: currentPage,
           error: copyError,
@@ -1726,7 +1743,7 @@ export const PdfViewerContainer = memo(
             request: {
               docId: pdfiumDocument.docId,
               pageNumber: currentPage,
-              scale: debouncedScale,
+              scale: renderScale,
               rotation,
               devicePixelRatio: getPdfiumDevicePixelRatio(),
             },
@@ -1752,7 +1769,7 @@ export const PdfViewerContainer = memo(
       }
     }, [
       currentPage,
-      debouncedScale,
+      renderScale,
       documentTitle,
       notifyClipboard,
       numPages,
@@ -1870,33 +1887,35 @@ export const PdfViewerContainer = memo(
       const handleWheel = (event: WheelEvent) => {
         if (!event.ctrlKey && !event.metaKey) return;
         event.preventDefault();
-        const direction = event.deltaY < 0 ? 1 : -1;
-        setScale((current) =>
-          Math.max(0.25, Math.min(3, current + direction * 0.1)),
-        );
+        if (event.deltaY !== 0) changeZoomBy(event.deltaY < 0 ? 0.1 : -0.1);
       };
       node.addEventListener("wheel", handleWheel, { passive: false });
       return () => node.removeEventListener("wheel", handleWheel);
-    }, [pdfUrl, error, loading]);
+    }, [changeZoomBy, pdfUrl, error, loading]);
 
     const handlePageClick = useCallback(
       (e: React.MouseEvent) => {
-        if (e.ctrlKey && onSyncTexInverse) {
+        if (onSyncTexInverse && (e.ctrlKey || e.metaKey || (scrollSync && !window.getSelection()?.toString()))) {
           const target = e.target as HTMLElement;
           const pageElement = target.closest("[data-page-number]");
           if (pageElement) {
             const rect = pageElement.getBoundingClientRect();
-            const x = (e.clientX - rect.left) / debouncedScale;
-            const y = (e.clientY - rect.top) / debouncedScale;
             const pageNum = parseInt(
               pageElement.getAttribute("data-page-number") || "1",
               10,
             );
+            const size = pdfiumDocument?.pageSizes[pageNum - 1];
+            if (!size || !rect.width || !rect.height) return;
+            const display = rotation % 180 ? { width: size.height, height: size.width } : size;
+            const { x, y } = rotatePagePoint({
+              x: (e.clientX - rect.left) / rect.width * display.width,
+              y: (e.clientY - rect.top) / rect.height * display.height,
+            }, display, -rotation);
             onSyncTexInverse(pageNum, x, y);
           }
         }
       },
-      [debouncedScale, onSyncTexInverse],
+      [pdfiumDocument, rotation, scrollSync, onSyncTexInverse],
     );
 
     const visiblePages = useMemo(
@@ -1907,14 +1926,6 @@ export const PdfViewerContainer = memo(
         ),
       [visibleRange.end, visibleRange.start],
     );
-    const searchMatchTotal = useMemo(
-      () =>
-        searchMatches.reduce(
-          (total, match) => total + match.matchCount,
-          0,
-        ),
-      [searchMatches],
-    );
     const topSpacerHeight =
       PAGE_PADDING + Math.max(0, visibleRange.start - 1) * rowStride;
     const bottomSpacerHeight =
@@ -1924,9 +1935,11 @@ export const PdfViewerContainer = memo(
       return <EmptyState message={t("database.inspector.noPdf")} />;
     }
 
+    const refreshFailed = isPdfiumActive && error?.key === "pdfViewer.errors.openFailed";
     const viewerBody = (
       <Box
         style={{
+          position: "relative",
           flex: 1,
           minHeight: 0,
           display: "flex",
@@ -1963,7 +1976,7 @@ export const PdfViewerContainer = memo(
             </Group>
             <Divider />
             {sidePanel === "thumbnails" ? (
-              pdfiumDocument ? (
+              pdfiumDocument && canRender ? (
                 <StackPdfiumThumbnailList
                   docId={pdfiumDocument.docId}
                   currentPage={currentPage}
@@ -2017,6 +2030,30 @@ export const PdfViewerContainer = memo(
           </Box>
         )}
 
+        {refreshFailed && (
+          <Group
+            role="alert"
+            pos="absolute"
+            top={4}
+            left={4}
+            right={4}
+            p="xs"
+            gap="xs"
+            wrap="nowrap"
+            bg="var(--mantine-color-body)"
+            style={{ zIndex: 3 }}
+          >
+            <Text size="xs" c="orange" lineClamp={2} style={{ flex: 1 }}>
+              {t(error.key, { message: error.message ?? "" })}
+            </Text>
+            <Button size="xs" variant="light" onClick={() => {
+              setError(null);
+              setOpenRetryKey((key) => key + 1);
+            }}>
+              {t("pdfViewer.errors.retry")}
+            </Button>
+          </Group>
+        )}
         <Box
           ref={containerRef}
           style={{
@@ -2028,13 +2065,14 @@ export const PdfViewerContainer = memo(
             backgroundColor: "var(--mantine-color-default)",
           }}
           className="pdf-viewer-scroll"
+          data-pdf-fit={canRender && isFitMode(zoomMode) ? zoomMode : undefined}
           tabIndex={0}
           onClick={handlePageClick}
           onKeyDown={handleViewerKeyDown}
           onScroll={handleScroll}
         >
           {loading && <LoadingState message={t("common.loading")} />}
-          {error && (
+          {error && !refreshFailed && (
             <Box>
               <EmptyState
                 message={t(error.key, {
@@ -2066,7 +2104,7 @@ export const PdfViewerContainer = memo(
               </Text>
             </Box>
           )}
-          {numPages > 0 && (
+          {layoutReady && numPages > 0 && (
             <Box
               className="pdf-viewer-page-window"
               style={{
@@ -2092,11 +2130,13 @@ export const PdfViewerContainer = memo(
                     ? basePageSize.width
                     : basePageSize.height
                   : maxPageSize.height;
-                const pageWidth = pageBaseWidth * debouncedScale;
-                const pageHeight = pageBaseHeight * debouncedScale;
+                const pageWidth = pageBaseWidth * renderScale;
+                const pageHeight = pageBaseHeight * renderScale;
                 // Each slot still occupies one rowStride so the virtual scroll
                 // math stays exact for mixed-size documents.
                 const pageBottomGap = Math.max(PAGE_GAP, rowStride - pageHeight);
+                const marker = syncTexHighlight && syncTexCoords?.page === pageNum && basePageSize
+                  ? rotatePagePoint(syncTexCoords, basePageSize, rotation) : null;
                 return (
                   <Box
                     key={pageNum}
@@ -2116,12 +2156,12 @@ export const PdfViewerContainer = memo(
                       background: "white",
                     }}
                   >
-                    {pdfiumDocument ? (
+                    {pdfiumDocument && canRender ? (
                       <PdfiumRenderedPage
-                        key={`${pdfiumDocument.docId}:${visiblePageRenderEpoch}:${rotation}:${debouncedScale}:${pageNum}`}
+                        key={`${pdfiumDocument.docId}:${rotation}:${pageNum}`}
                         docId={pdfiumDocument.docId}
                         pageNumber={pageNum}
-                        scale={debouncedScale}
+                        scale={renderScale}
                         rotation={rotation}
                         width={pageWidth}
                         height={pageHeight}
@@ -2135,19 +2175,18 @@ export const PdfViewerContainer = memo(
                         animate={pageNum === currentPage}
                       />
                     )}
-                    {pdfiumDocument && (
+                    {pdfiumDocument && canRender && pageNum >= visibleRange.firstVisible &&
+                      pageNum <= visibleRange.lastVisible && (
                       <PdfPageOverlay
+                        key={pdfiumDocument.docId}
                         docId={pdfiumDocument.docId}
                         pageNumber={pageNum}
-                        pageWidth={pageBaseWidth}
-                        pageHeight={pageBaseHeight}
-                        scale={debouncedScale}
+                        pageWidth={basePageSize?.width ?? pageBaseWidth}
+                        pageHeight={basePageSize?.height ?? pageBaseHeight}
+                        scale={renderScale}
                         rotation={rotation}
-                        searchQuery={
-                          isSearchOpen && debouncedSearchQuery.length >= 2
-                            ? debouncedSearchQuery
-                            : ""
-                        }
+                        searchQuery={query}
+                        activeOccurrence={activeMatch?.page === pageNum ? activeHit - activeMatch.firstHit : -1}
                       />
                     )}
                     {annotations
@@ -2155,8 +2194,8 @@ export const PdfViewerContainer = memo(
                       .flatMap((annotation) =>
                         parseAnnotationRects(
                           annotation.rects,
-                          pageBaseWidth,
-                          pageBaseHeight,
+                          basePageSize?.width ?? pageBaseWidth,
+                          basePageSize?.height ?? pageBaseHeight,
                           rotation,
                         ).map((rect, index) => (
                           <span
@@ -2179,15 +2218,13 @@ export const PdfViewerContainer = memo(
                           />
                         )),
                       )}
-                    {syncTexHighlight &&
-                      syncTexCoords &&
-                      syncTexCoords.page === pageNum && (
+                    {marker && syncTexCoords && (
                         <span
                           key={`synctex-${syncTexCoords.requestId ?? 0}-${syncTexCoords.page}`}
                           className="pdf-viewer-synctex-marker"
                           style={{
-                            left: syncTexCoords.x * debouncedScale - 8,
-                            top: syncTexCoords.y * debouncedScale - 8,
+                            left: marker.x * renderScale - 8,
+                            top: marker.y * renderScale - 8,
                           }}
                         />
                       )}
@@ -2232,7 +2269,8 @@ export const PdfViewerContainer = memo(
             currentPage={currentPage}
             numPages={numPages}
             scale={scale}
-            renderMetric={renderMetric}
+            zoomMode={zoomMode}
+            renderMetric={renderMetric?.pageNumber === currentPage ? renderMetric : null}
             isSearchOpen={isSearchOpen}
             isFullscreen={isFullscreen}
             sidePanel={sidePanel}
@@ -2273,11 +2311,15 @@ export const PdfViewerContainer = memo(
           >
             <TextInput
               ref={searchInputRef}
+              data-perf-target="pdf-search"
               size="xs"
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.currentTarget.value)}
+              onChange={(event) => {
+                pendingSearchStep.current = null;
+                setSearchQuery(event.currentTarget.value);
+              }}
               onKeyDown={(event) => {
-                if (event.key === "Enter") handleSearchStep(1);
+                if (event.key === "Enter") handleSearchStep(event.shiftKey ? -1 : 1);
                 if (event.key === "Escape") setSearchOpen(false);
               }}
               placeholder={t("pdfViewer.search.placeholder")}
@@ -2291,18 +2333,18 @@ export const PdfViewerContainer = memo(
               style={{ whiteSpace: "nowrap" }}
               aria-live="polite"
             >
-              {searchIndexingPage
+              {searchIndexingPage || (searchQuery.trim().length >= 2 && !query)
                 ? t("pdfViewer.search.indexing", {
-                    current: searchIndexingPage,
+                    current: searchIndexingPage ?? 1,
                     total: numPages,
                   })
                 : searchMatches.length > 0
                   ? t("pdfViewer.search.summary", {
-                      current: activeSearchIndex + 1,
+                      current: activeHit === -1 ? "–" : activeHit + 1,
                       pages: searchMatches.length,
                       hits: searchMatchTotal,
                     })
-                  : debouncedSearchQuery.length >= 2
+                  : query
                     ? t("pdfViewer.search.noHits")
                     : t("pdfViewer.search.minChars")}
             </Text>
@@ -2358,6 +2400,7 @@ interface PdfPageOverlayProps {
   scale: number;
   rotation: number;
   searchQuery: string;
+  activeOccurrence: number;
 }
 
 const PdfPageOverlay = memo(function PdfPageOverlay({
@@ -2368,6 +2411,7 @@ const PdfPageOverlay = memo(function PdfPageOverlay({
   scale,
   rotation,
   searchQuery,
+  activeOccurrence,
 }: PdfPageOverlayProps) {
   const [layout, setLayout] = useState<PdfiumPageTextResponse | null>(null);
 
@@ -2390,24 +2434,36 @@ const PdfPageOverlay = memo(function PdfPageOverlay({
     };
   }, [docId, pageNumber]);
 
-  if (!layout || pageWidth <= 0 || pageHeight <= 0) return null;
-  const chars = layout.chars ?? [];
-  if (chars.length === 0) return null;
-
-  const highlights = findMatchRects(
-    chars,
-    pageWidth,
-    pageHeight,
-    searchQuery,
-  ).map((rect) => rotateNormalizedRect(rect, rotation));
-  const lines = rotation === 0 ? buildTextLines(chars) : [];
+  const highlights = useMemo(() => layout && searchQuery
+    ? pageTextMatches(layout, pageWidth, pageHeight, searchQuery)
+    : [], [layout, pageWidth, pageHeight, searchQuery]);
+  const lines = useMemo(() => {
+    if (!layout?.chars?.length) return [];
+    // Measure once per layout, independent of zoom, without forcing a DOM
+    // layout for each line. Fit the transparent selection to the PDF run.
+    const context = typeof CanvasRenderingContext2D === "undefined"
+      ? null : document.createElement("canvas").getContext("2d");
+    if (context) context.font = "100px sans-serif";
+    return buildTextLines(layout.chars).map((line) => {
+      const natural = (context?.measureText(line.text).width ?? 0) * line.height / 100;
+      return { ...line, stretch: natural > 0 ? line.width / natural : 1 };
+    });
+  }, [layout]);
+  if (!lines.length || pageWidth <= 0 || pageHeight <= 0) return null;
+  const origin = rotatePagePoint({ x: 0, y: 0 }, { width: pageWidth, height: pageHeight }, rotation);
 
   return (
-    <div className="pdf-viewer-page-overlay">
-      {highlights.map((rect, index) => (
+    <div className="pdf-viewer-page-overlay" style={{
+      width: pageWidth * scale,
+      height: pageHeight * scale,
+      transformOrigin: "top left",
+      transform: `translate(${origin.x * scale}px, ${origin.y * scale}px) rotate(${rotation}deg)`,
+    }}>
+      {highlights.flatMap((rects, occurrence) => rects.map((rect, index) => (
         <span
-          key={`highlight-${index}`}
+          key={`highlight-${occurrence}-${index}`}
           className="pdf-viewer-search-highlight"
+          data-active={occurrence === activeOccurrence || undefined}
           style={{
             left: `${rect.x * 100}%`,
             top: `${rect.y * 100}%`,
@@ -2415,26 +2471,20 @@ const PdfPageOverlay = memo(function PdfPageOverlay({
             height: `${rect.height * 100}%`,
           }}
         />
-      ))}
-      {lines.length > 0 && (
+      )))}
         <div className="pdf-viewer-text-layer">
           {lines.map((line, index) => {
-            const rect = normalizeTextLine(
-              line,
-              pageWidth,
-              pageHeight,
-              rotation,
-            );
             const fontSize = Math.max(1, line.height * scale);
             return (
               <span
                 key={`text-${index}`}
                 className="pdf-viewer-text-line"
                 style={{
-                  left: `${rect.x * 100}%`,
-                  top: `${rect.y * 100}%`,
-                  width: `${rect.width * 100}%`,
-                  height: `${rect.height * 100}%`,
+                  left: line.x * scale,
+                  top: line.y * scale,
+                  width: "max-content",
+                  height: fontSize,
+                  transform: `scaleX(${line.stretch})`,
                   fontSize: `${fontSize}px`,
                   lineHeight: `${fontSize}px`,
                 }}
@@ -2444,10 +2494,75 @@ const PdfPageOverlay = memo(function PdfPageOverlay({
             );
           })}
         </div>
-      )}
     </div>
   );
 });
+
+function usePdfiumRender(
+  { docId, pageNumber, rotation, scale, devicePixelRatio }: PdfiumRenderPageRequest,
+  isActive: boolean,
+  thumbnail: boolean,
+  attempt = 0,
+) {
+  const [result, setResult] = useState<{
+    response: PdfiumRenderPageResponse;
+    startedAt: number;
+    reused: boolean;
+  } | null>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const subscription = useRef<CancellableRender<PdfiumRenderPageResponse> | null>(null);
+
+  // Only a new image identity (or retry) ends the subscription. Keep the
+  // previous full-size image visible while replacing it at a different zoom.
+  useEffect(() => {
+    if (thumbnail) setResult(null);
+    setRenderError(null);
+    return () => {
+      subscription.current?.cancel();
+      subscription.current = null;
+    };
+  }, [docId, pageNumber, rotation, scale, devicePixelRatio, thumbnail, attempt]);
+
+  useEffect(() => {
+    const priority = thumbnail ? RENDER_PRIORITY_THUMBNAIL
+      : isActive ? RENDER_PRIORITY_ACTIVE : RENDER_PRIORITY_BUFFER;
+    if (subscription.current) {
+      subscription.current.setPriority(priority);
+      return;
+    }
+
+    const start = () => {
+      const request = { docId, pageNumber, rotation, scale, devicePixelRatio };
+      const startedAt = performance.now();
+      const job = pdfRenderQueue.enqueue(request, priority);
+      subscription.current = job;
+      void job.promise.then(
+        (response) => {
+          if (subscription.current === job) {
+            setResult({ response, startedAt, reused: job.reused });
+          }
+        },
+        (error) => {
+          if (subscription.current !== job) return;
+          debugLog("error", "PDFIUM_UI", thumbnail ? "thumbnail-render-failed" : "page-render-failed", {
+            ...request, error,
+          });
+          setRenderError(String(error));
+        },
+      );
+    };
+
+    // Let the active page enter the queue before even its own thumbnail.
+    if (isActive && !thumbnail) {
+      start();
+      return;
+    }
+    const timer = window.setTimeout(start, isActive ? 0 : thumbnail ? 80 : 40);
+    return () => window.clearTimeout(timer);
+  }, [docId, pageNumber, rotation, scale, devicePixelRatio, thumbnail, attempt, isActive]);
+
+  return { result, renderError };
+}
 
 interface PdfiumRenderedPageProps {
   docId: string;
@@ -2471,72 +2586,20 @@ const PdfiumRenderedPage = memo(function PdfiumRenderedPage({
   onRenderComplete,
 }: PdfiumRenderedPageProps) {
   const { t } = useTranslation();
-  const [renderedPage, setRenderedPage] =
-    useState<PdfiumRenderPageResponse | null>(null);
-  const [renderError, setRenderError] = useState<string | null>(null);
   const [renderAttempt, setRenderAttempt] = useState(0);
-  const startedAtRef = useRef(0);
-  const requestKey = `${docId}:${pageNumber}:${rotation}:${scale}`;
-  const lastRequestKeyRef = useRef<string | null>(null);
+  const { result, renderError } = usePdfiumRender(
+    { docId, pageNumber, scale, rotation, devicePixelRatio: getPdfiumDevicePixelRatio() },
+    isActive, false, renderAttempt,
+  );
+  const loadedMetric = useRef<PdfRenderMetric | null>(null);
 
+  // Promoting a preloaded page doesn't fire another image load. Display its
+  // existing metric without reporting a second load for the original IPC.
   useEffect(() => {
-    let cancelled = false;
-    let deferredRenderTimer: number | null = null;
-    if (lastRequestKeyRef.current !== requestKey) {
-      lastRequestKeyRef.current = requestKey;
-      setRenderedPage(null);
+    if (isActive && loadedMetric.current) {
+      onRenderComplete(loadedMetric.current);
     }
-    setRenderError(null);
-
-    let pendingRender: CancellableRender<PdfiumRenderPageResponse> | null = null;
-    const renderPage = () => {
-      startedAtRef.current = performance.now();
-      pendingRender = pdfRenderQueue.enqueue(
-        {
-          docId,
-          pageNumber,
-          scale,
-          rotation,
-          devicePixelRatio: getPdfiumDevicePixelRatio(),
-        },
-        isActive ? RENDER_PRIORITY_ACTIVE : RENDER_PRIORITY_BUFFER,
-      );
-      pendingRender.promise
-        .then((response) => {
-          if (!cancelled) {
-            setRenderedPage(response);
-          }
-        })
-        .catch((error) => {
-          if (!cancelled) {
-            debugLog("error", "PDFIUM_UI", "page-render-failed", {
-              docId,
-              pageNumber,
-              scale,
-              rotation,
-              error,
-            });
-            setRenderError(String(error));
-          }
-        });
-    };
-
-    if (isActive) {
-      renderPage();
-    } else {
-      // Give the active page first access to the scheduler before queueing
-      // viewport buffer pages.
-      deferredRenderTimer = window.setTimeout(renderPage, 40);
-    }
-
-    return () => {
-      cancelled = true;
-      if (deferredRenderTimer !== null) {
-        window.clearTimeout(deferredRenderTimer);
-      }
-      pendingRender?.cancel();
-    };
-  }, [isActive, renderAttempt, requestKey]);
+  }, [isActive, onRenderComplete]);
 
   if (renderError) {
     return (
@@ -2563,7 +2626,7 @@ const PdfiumRenderedPage = memo(function PdfiumRenderedPage({
     );
   }
 
-  if (!renderedPage) {
+  if (!result) {
     return (
       <Skeleton
         height={height}
@@ -2573,29 +2636,29 @@ const PdfiumRenderedPage = memo(function PdfiumRenderedPage({
     );
   }
 
+  const { response: renderedPage, startedAt, reused } = result;
   return (
     <img
       src={convertFileSrc(renderedPage.imagePath)}
       alt={t("pdfViewer.pageAlt", { page: pageNumber })}
       draggable={false}
       className="pdf-viewer-rust-page-image"
-      data-cache-hit={renderedPage.cacheHit || undefined}
+      data-cache-hit={reused || renderedPage.cacheHit || undefined}
       data-perf-target="pdf-page"
       onLoad={() => {
         markPerf("pdf:image-loaded");
-        onRenderComplete({
+        const metric: PdfRenderMetric = {
           backend: "pdfium",
           pageNumber,
-          totalTimeMs: Math.max(
-            0,
-            Math.round(performance.now() - startedAtRef.current),
-          ),
-          nativeTimeMs: renderedPage.renderTimeMs,
-          pageLoadTimeMs: renderedPage.pageLoadTimeMs,
-          rasterTimeMs: renderedPage.rasterTimeMs,
-          encodeTimeMs: renderedPage.encodeTimeMs,
-          cacheHit: renderedPage.cacheHit,
-        });
+          totalTimeMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          nativeTimeMs: reused ? 0 : renderedPage.renderTimeMs,
+          pageLoadTimeMs: reused ? 0 : renderedPage.pageLoadTimeMs,
+          rasterTimeMs: reused ? 0 : renderedPage.rasterTimeMs,
+          encodeTimeMs: reused ? 0 : renderedPage.encodeTimeMs,
+          cacheHit: reused || renderedPage.cacheHit,
+        };
+        loadedMetric.current = metric;
+        onRenderComplete(reused ? metric : { ...metric, probe: renderedPage.probe });
       }}
       style={{
         display: "block",
@@ -2771,64 +2834,13 @@ const PdfiumThumbnailPreview = memo(function PdfiumThumbnailPreview({
   isActive,
 }: PdfiumThumbnailPreviewProps) {
   const { t } = useTranslation();
-  const [renderedPage, setRenderedPage] =
-    useState<PdfiumRenderPageResponse | null>(null);
-  const [renderError, setRenderError] = useState<string | null>(null);
-
   const isQuarterTurn = rotation % 180 !== 0;
   const displayWidth = isQuarterTurn ? pageSize.height : pageSize.width;
   const scale = thumbnailWidth / Math.max(1, displayWidth);
-
-  useEffect(() => {
-    let cancelled = false;
-    let deferredRenderTimer: number | null = null;
-    setRenderedPage(null);
-    setRenderError(null);
-
-    let pendingRender: CancellableRender<PdfiumRenderPageResponse> | null = null;
-    const renderThumbnail = () => {
-      pendingRender = pdfRenderQueue.enqueue(
-        {
-          docId,
-          pageNumber,
-          scale,
-          rotation,
-          devicePixelRatio: 1,
-        },
-        RENDER_PRIORITY_THUMBNAIL,
-      );
-      pendingRender.promise
-        .then((response) => {
-          if (!cancelled) setRenderedPage(response);
-        })
-        .catch((error) => {
-          if (!cancelled) {
-            debugLog("error", "PDFIUM_UI", "thumbnail-render-failed", {
-              docId,
-              pageNumber,
-              scale,
-              rotation,
-              error,
-            });
-            setRenderError(String(error));
-          }
-        });
-    };
-
-    if (isActive) {
-      renderThumbnail();
-    } else {
-      deferredRenderTimer = window.setTimeout(renderThumbnail, 80);
-    }
-
-    return () => {
-      cancelled = true;
-      if (deferredRenderTimer !== null) {
-        window.clearTimeout(deferredRenderTimer);
-      }
-      pendingRender?.cancel();
-    };
-  }, [docId, isActive, pageNumber, rotation, scale]);
+  const { result, renderError } = usePdfiumRender(
+    { docId, pageNumber, scale, rotation, devicePixelRatio: 1 },
+    isActive, true,
+  );
 
   if (renderError) {
     return (
@@ -2838,13 +2850,13 @@ const PdfiumThumbnailPreview = memo(function PdfiumThumbnailPreview({
     );
   }
 
-  if (!renderedPage) {
+  if (!result) {
     return <Skeleton height="100%" width="100%" animate={isActive} />;
   }
 
   return (
     <img
-      src={convertFileSrc(renderedPage.imagePath)}
+      src={convertFileSrc(result.response.imagePath)}
       alt={t("pdfViewer.thumbnailAlt", { page: pageNumber })}
       draggable={false}
       className="pdf-viewer-rust-thumbnail-image"

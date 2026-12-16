@@ -223,11 +223,17 @@
   pointer-events: none;
 }
 
+.pdf-viewer-search-highlight[data-active] {
+  background: rgba(255, 139, 0, 0.55);
+  outline: 1px solid #ba5200;
+}
+
 .pdf-viewer-text-layer {
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: auto;
+  -webkit-user-select: text;
   user-select: text;
 }
 
@@ -238,6 +244,7 @@
   font-family: sans-serif;
   white-space: pre;
   cursor: text;
+  -webkit-user-select: text;
   user-select: text;
   transform-origin: top left;
 }

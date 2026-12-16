@@ -1320,10 +1320,13 @@ export default function App() {
       onRequirePanelOpen: () => setShowRightSidebar(true),
     });
 
+  const inverseNavigation = useRef(0);
+  useEffect(() => () => { inverseNavigation.current++; }, [pdfRefreshTrigger]);
   const onSyncTexInverse = useCallback(
     async (page: number, x: number, y: number) => {
+      const request = ++inverseNavigation.current;
       const result = await handleSyncTexInverse(page, x, y);
-      if (result) {
+      if (result && request === inverseNavigation.current) {
         // Check if file is already open
         const { file, line } = result;
 
@@ -1350,6 +1353,8 @@ export default function App() {
             try {
               const { readTextFile } = await import("@tauri-apps/plugin-fs");
               const content = await readTextFile(result.file); // Use original path from OS
+              if (request !== inverseNavigation.current ||
+                  useTabsStore.getState().activeTabId !== tabsState.activeTabId) return;
               tabsState.openTab({
                 id: result.file,
                 title: result.file.split(/[/\\]/).pop() || "Untitled",
@@ -1360,6 +1365,7 @@ export default function App() {
               });
             } catch (e) {
               console.error("Failed to open file from SyncTeX:", e);
+              return;
             }
           }
         }
@@ -1367,7 +1373,9 @@ export default function App() {
         // Jump to line
         // We need a small delay to allow editor to mount/focus if we just switched tabs
         setTimeout(() => {
-          if (editorRef.current) {
+          if (request === inverseNavigation.current &&
+              useTabsStore.getState().activeTabId.replace(/\\/g, "/") === normalizedPath &&
+              editorRef.current) {
             editorRef.current.revealLineInCenter(line);
             editorRef.current.setPosition({ lineNumber: line, column: 1 });
             editorRef.current.focus();
@@ -2077,15 +2085,6 @@ export default function App() {
     ((line: number, column: number) => Promise<void>) | null
   >(null);
   const syncTexTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (syncTexTimerRef.current !== null) {
-        window.clearTimeout(syncTexTimerRef.current);
-      }
-    },
-    [],
-  );
-
   // Throttled cursor position update - uses store directly, no App re-render
   const handleCursorChange = useCallback(
     throttle((line: number, column: number) => {
@@ -2103,6 +2102,13 @@ export default function App() {
     [],
   );
   syncTexForwardRef.current = handleSyncTexForward;
+  useEffect(() => () => {
+    handleCursorChange.cancel();
+    if (syncTexTimerRef.current !== null) {
+      window.clearTimeout(syncTexTimerRef.current);
+      syncTexTimerRef.current = null;
+    }
+  }, [activeTab?.id, pdfRefreshTrigger, settings.pdfViewer.scrollSync, handleCursorChange]);
 
   const handleRevealLine = useCallback((line: number) => {
     if (editorRef.current) {

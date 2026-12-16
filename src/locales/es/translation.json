@@ -41,7 +41,7 @@
       "noHits": "No se encontraron coincidencias.",
       "placeholder": "Buscar en el PDF",
       "previous": "Coincidencia anterior",
-      "summary": "Coincidencia {{current}} de {{pages}} páginas ({{hits}} resultados)"
+      "summary": "{{current}} / {{hits}} · Páginas: {{pages}}"
     },
     "toolbar": {
       "actualSize": "Tamaño real",

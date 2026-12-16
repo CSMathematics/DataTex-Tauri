@@ -41,7 +41,7 @@
       "noHits": "一致が見つかりません。",
       "placeholder": "PDF 内を検索",
       "previous": "前の一致",
-      "summary": "{{pages}} ページ中の一致 {{current}}（{{hits}} 件）"
+      "summary": "{{current}} / {{hits}} · {{pages}} ページ"
     },
     "toolbar": {
       "actualSize": "実際のサイズ",

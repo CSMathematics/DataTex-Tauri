@@ -15,6 +15,11 @@
  *   pnpm run perf:tauri -- --runs=6
  *   pnpm run perf:tauri -- --skip-build      # reuse last build
  *   pnpm run perf:tauri -- --cold-cache      # fresh XDG_CACHE_HOME per run
+ *   pnpm run perf:tauri -- --require-pdf     # fail on missing target image
+ *   pnpm run perf:tauri -- --pdf-resize      # drag the fit-width PDF splitter
+ *   pnpm run perf:tauri -- --pdf-recompile   # compile a disposable six-page fixture
+ *   pnpm run perf:tauri -- --pdf-scroll      # scroll the same fixture forward and back
+ *   pnpm run perf:tauri -- --pdf-search      # two queries in a 100-page fixture
  *   pnpm run perf:tauri -- --wayland
  *   pnpm run perf:tauri -- --collection=testLatex --file=file_1.tex
  *   pnpm run perf:tauri -- --pause=700
@@ -70,6 +75,7 @@ const runs = Number(args.runs ?? 4);
 const pauseMs = Number(args.pause ?? 3500);
 const collection = args.collection ?? "testLatex";
 const file = args.file ?? "file_1.tex";
+const usePdfFixture = Boolean(args["pdf-recompile"] || args["pdf-scroll"] || args["pdf-search"]);
 // open2 answers "what does the second file cost?" — the ceiling a persistent
 // editor host can save, since `monaco.editor.create` only runs on first mount.
 const secondOpen = Boolean(args["second-open"]);
@@ -129,8 +135,12 @@ function build() {
   fs.mkdirSync(WORK_DIR, { recursive: true });
   runStep(
     "Build probe frontend (dist-perf)",
-    path.join(ROOT, "node_modules", ".bin", "vite"),
-    ["build", "--outDir", "dist-perf", "--emptyOutDir"],
+    process.execPath,
+    [
+      "--max-old-space-size=4096",
+      path.join(ROOT, "node_modules", "vite", "bin", "vite.js"),
+      "build", "--outDir", "dist-perf", "--emptyOutDir",
+    ],
     { VITE_PERF_PROBE: "1" },
   );
   runStep(
@@ -152,6 +162,9 @@ function build() {
 }
 
 function prepareDataParent() {
+  if (usePdfFixture && args.data) {
+    throw new Error("The generated PDF fixture requires a temporary database copy");
+  }
   const explicit = args.data;
   if (explicit) {
     const dataDir = path.join(explicit, "datatex");
@@ -167,9 +180,43 @@ function prepareDataParent() {
       `no app data at ${source}; pass --data=<parent containing datatex/>`,
     );
   }
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "datatex-perf-data-"));
+  // The Tauri filesystem scope permits non-hidden paths under HOME.
+  const parent = fs.mkdtempSync(path.join(usePdfFixture ? os.homedir() : os.tmpdir(), "datatex-perf-data-"));
   fs.cpSync(source, path.join(parent, "datatex"), { recursive: true });
   return { parent, temporary: true };
+}
+
+// Never compile an existing source: point one row in the disposable database
+// at a generated, self-contained TeX document in the same throwaway directory.
+async function preparePdfFixture(parent) {
+  if (args["pdf-search"] && (args["pdf-scroll"] || args["pdf-recompile"])) {
+    throw new Error("--pdf-search requires its own 100-page fixture");
+  }
+  const { DatabaseSync } = await import("node:sqlite");
+  const source = path.join(parent, "refresh-fixture.tex");
+  const pages = args["pdf-search"]
+    ? Array.from({ length: 100 }, (_, index) => [
+        `Page ${index + 1}. ${index % 10 === 0 ? "quartz quartz" : "granite"}`,
+        ...Array(12).fill("\\par A short paragraph with text, numbers 12345 and a formula $x^2+y^2=z^2$."),
+      ].join("\n"))
+    : Array.from({ length: 6 }, (_, index) => `Page ${index + 1}: $x^2 + y^2 = z^2$`);
+  fs.writeFileSync(source, [
+    "\\documentclass{article}", "\\begin{document}",
+    pages.join("\n\\newpage\n"), "\\end{document}",
+  ].join("\n"));
+  runStep("Prepare PDF fixture", "pdflatex", [
+    "-no-shell-escape", "-interaction=batchmode", `-output-directory=${parent}`, source,
+  ]);
+  const db = new DatabaseSync(path.join(parent, "datatex", "project.db"));
+  try {
+    const row = db.prepare("SELECT id, path FROM resources WHERE collection = ? AND type = 'file'")
+      .all(collection).find((row) => path.basename(row.path) === file);
+    if (!row) throw new Error(`Missing fixture row ${collection}/${file}`);
+    db.prepare("UPDATE resources SET path = ?, metadata = NULL WHERE id = ?").run(source, row.id);
+  } finally {
+    db.close();
+  }
+  return source;
 }
 
 function startServer() {
@@ -243,15 +290,16 @@ function waitForPayload(state, timeoutMs) {
   });
 }
 
-/**
- * Resident memory of the app and its WebKit children, read from /proc right
- * before the app is killed. The plan's gate includes RSS (≤ +120 MB for a
- * persistent editor), and a webview cannot report that itself.
- */
-function processTreeRssKb(rootPid) {
-  if (!rootPid || !fs.existsSync("/proc")) return null;
+const getconf = (key) =>
+  Number(spawnSync("getconf", [key], { encoding: "utf8" }).stdout);
+const ticksPerSecond = getconf("CLK_TCK");
+const pageBytes = getconf("PAGESIZE");
+
+// Snapshot of the live app + WebKit children, not PDF-only or peak usage.
+function processTreeUsage(rootPid) {
+  if (!rootPid || !fs.existsSync("/proc")) return {};
   const parentOf = new Map();
-  const rssOf = new Map();
+  const usage = new Map();
   for (const entry of fs.readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     const pid = Number(entry);
@@ -259,25 +307,68 @@ function processTreeRssKb(rootPid) {
       const stat = fs.readFileSync(`/proc/${entry}/stat`, "utf8");
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       parentOf.set(pid, Number(fields[1]));
-      const pages = Number(fs.readFileSync(`/proc/${entry}/statm`, "utf8").split(" ")[1]);
-      if (Number.isFinite(pages)) rssOf.set(pid, (pages * 4096) / 1024);
+      // fields starts at field 3 (state); utime, stime and rss are 14,15,24.
+      usage.set(pid, {
+        ticks: Number(fields[11]) + Number(fields[12]),
+        pages: Number(fields[21]),
+      });
     } catch {
       // process exited while reading
     }
   }
-  let total = 0;
+  if (!usage.has(rootPid)) return {};
+  let pages = 0;
+  let ticks = 0;
   const queue = [rootPid];
   const seen = new Set();
   while (queue.length > 0) {
     const pid = queue.pop();
     if (seen.has(pid)) continue;
     seen.add(pid);
-    total += rssOf.get(pid) ?? 0;
+    pages += usage.get(pid)?.pages ?? 0;
+    ticks += usage.get(pid)?.ticks ?? 0;
     for (const [candidate, parent] of parentOf) {
       if (parent === pid) queue.push(candidate);
     }
   }
-  return Math.round(total);
+  return {
+    rssKb: pageBytes ? Math.round((pages * pageBytes) / 1024) : null,
+    cpuMs: ticksPerSecond ? Math.round((ticks * 1000) / ticksPerSecond) : null,
+  };
+}
+
+function pdfCacheBytes(cacheDir) {
+  const root = path.join(cacheDir, "datatex", "pdfium-render-cache");
+  if (!fs.existsSync(root)) return 0;
+  let bytes = 0;
+  for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) bytes += fs.statSync(path.join(entry.parentPath, entry.name)).size;
+  }
+  return bytes;
+}
+
+function pdfSummary(payload) {
+  const events = payload.pdfEvents ?? [];
+  const starts = events.filter((event) => event.name === "pdf:render-start");
+  const ends = events.filter((event) => event.name === "pdf:render-end");
+  const errors = events.filter((event) => event.name === "pdf:render-error");
+  const target = events.find((event) => event.name === "pdf:target-loaded");
+  const firstImage = events.find((event) => event.name === "pdf:image-loaded");
+  const byPage = {};
+  for (const { data } of starts) {
+    const key = `${data.docId}:${data.pageNumber}`;
+    (byPage[key] ??= []).push(data.scale);
+  }
+  return {
+    requests: starts.length,
+    rasters: ends.filter(({ data }) => data.cacheHit === false).length,
+    cacheHits: ends.filter(({ data }) => data.cacheHit === true).length,
+    errors: errors.length,
+    pending: starts.length - ends.length - errors.length,
+    byPage,
+    target: target?.data,
+    firstToTargetMs: target && firstImage ? target.at - firstImage.at : null,
+  };
 }
 
 function killTree(child) {
@@ -615,6 +706,33 @@ const STAGES = [
     to: "pdf:image",
   },
   {
+    label: "row click → PDF target loaded",
+    from: "db:row-click",
+    to: "pdf:target-loaded",
+  },
+  {
+    label: "document opened → PDF target loaded",
+    from: "pdf:document-opened",
+    to: "pdf:target-loaded",
+  },
+  {
+    label: "PDF target response → image load",
+    compute: (payload) => markMap(payload).get("pdf:target-loaded")?.data?.imageLoadMs,
+  },
+  {
+    label: "PDF first loaded → target loaded",
+    compute: (payload) => pdfSummary(payload).firstToTargetMs,
+  },
+  ...["pageLoadTimeMs", "rasterTimeMs", "encodeTimeMs", "renderTimeMs"].map((key) => ({
+    label: `PDF total ${key} (all requests)`,
+    compute: (payload) => {
+      const results = payload.pdfEvents?.filter((event) => event.name === "pdf:render-end");
+      return results?.length
+        ? results.reduce((sum, event) => sum + event.data[key], 0)
+        : null;
+    },
+  })),
+  {
     label: "pdf url → PDF image",
     from: "pdf:url-ready",
     to: "pdf:image",
@@ -752,7 +870,7 @@ function formatMs(value) {
 
 function printSummary(samples, failures) {
   log("\n══════════════════════════════════════════════════════════════════════");
-  log(`  ${samples.length} επιτυχημένα runs` + (failures ? `, ${failures} αποτυχίες` : ""));
+  log(`  ${samples.filter(({ payload }) => payload.ok).length} επιτυχημένα runs` + (failures ? `, ${failures} αποτυχίες` : ""));
   log("══════════════════════════════════════════════════════════════════════");
   log(
     `${"Στάδιο".padEnd(38)}${"median".padStart(9)}${"p75".padStart(8)}${"min".padStart(8)}${"max".padStart(8)}${"n".padStart(4)}`,
@@ -768,6 +886,15 @@ function printSummary(samples, failures) {
   }
 
   printOpenComparison(samples);
+
+  for (const { runLabel, pdf, cpuMs, cacheBytesBefore, cacheBytesAfter } of samples) {
+    if (!pdf.requests) continue;
+    log(`\n${runLabel} PDF: ${pdf.requests} requests · ${pdf.rasters} rasters · ${pdf.cacheHits} cache hits · ${pdf.errors} errors · ${pdf.pending} pending`);
+    for (const [page, scales] of Object.entries(pdf.byPage)) {
+      log(`  ${page} · ${scales.map((scale) => `${(scale * 100).toFixed(1)}%`).join(" → ")}`);
+    }
+    log(`  PDF cache: ${cacheBytesBefore} → ${cacheBytesAfter} bytes · CPU (live process tree): ${cpuMs ?? "—"} ms`);
+  }
 
   const rss = samples
     .map((sample) => sample.rssKb)
@@ -809,6 +936,7 @@ function printSummary(samples, failures) {
       "pdf:document-opened",
       "pdf:image",
       "pdf:image-loaded",
+      "pdf:target-loaded",
     ];
     const rowClick = marks.get("db:row-click");
     log("\nΛεπτομέρειες Monaco (run 1, ms από το row click):");
@@ -870,6 +998,7 @@ async function main() {
   const failures = [];
 
   try {
+    const fixturePath = usePdfFixture ? await preparePdfFixture(dataParent) : undefined;
     for (let index = 0; index < runs; index += 1) {
       const runLabel = `${args.label ?? "run"}-${index + 1}`;
       state.config = {
@@ -877,7 +1006,12 @@ async function main() {
         label: runLabel,
         pauseMs,
         collection,
-        file,
+        file: fixturePath ? path.basename(fixturePath) : file,
+        recompilePath: args["pdf-recompile"] ? fixturePath : undefined,
+        pdfScroll: Boolean(args["pdf-scroll"]),
+        pdfSearch: Boolean(args["pdf-search"]),
+        requirePdf: Boolean(args["require-pdf"] || args["pdf-resize"] || usePdfFixture),
+        pdfResize: Boolean(args["pdf-resize"]),
         secondOpen,
         secondFile,
         secondPanel,
@@ -904,6 +1038,7 @@ async function main() {
       log(
         `\n▸ run ${index + 1}/${runs} (${runLabel}, cache ${args["cold-cache"] ? "cold" : "warm"}${alternateDmabuf ? ((index % 2 === 1) !== dmabufStartOff ? ", dmabuf off" : ", dmabuf on") : ""}${alternateCompositing ? ((index % 2 === 1) !== compositingStartOff ? ", compositing off" : ", compositing on") : ""})`,
       );
+      const cacheBytesBefore = pdfCacheBytes(cacheDir);
       const spawnEpoch = Date.now();
       const child = spawn(binary, [], {
         cwd: ROOT,
@@ -933,9 +1068,10 @@ async function main() {
       const payload = await waitForPayload(state, Number(args.timeout ?? 60000) + 15000);
       // Sample while the window is still open: the probe closes it right after
       // posting, so this is the only moment the full process tree exists.
-      const rssKb = processTreeRssKb(child.pid);
+      const usage = processTreeUsage(child.pid);
       await killTree(child);
       await new Promise((resolve) => logStream.end(resolve));
+      const cacheBytesAfter = pdfCacheBytes(cacheDir);
       if (args["cold-cache"]) {
         fs.rmSync(cacheDir, { recursive: true, force: true });
       }
@@ -945,18 +1081,54 @@ async function main() {
         log(`  ✗ no payload (log: ${path.relative(ROOT, logPath)})`);
         continue;
       }
+      const pdf = pdfSummary(payload);
+      if (state.config.requirePdf && payload.ok && (!pdf.target || pdf.errors || pdf.pending)) {
+        payload.ok = false;
+        payload.error = "Missing PDF target image or incomplete PDF render trace";
+      }
+      if (args["pdf-resize"] && payload.ok) {
+        const resize = payload.marks.find((entry) => entry.name === "pdf:resize-complete");
+        if (!resize) {
+          payload.ok = false;
+          payload.error = "Missing PDF resize probe; rebuild without --skip-build";
+        } else {
+          log(`  PDF resize: ${JSON.stringify(resize.data)}`);
+        }
+      }
+      if (args["pdf-search"] && payload.ok) {
+        const search = payload.marks.find((entry) => entry.name === "pdf:search-complete");
+        if (!search) {
+          payload.ok = false;
+          payload.error = "Missing PDF search probe; rebuild without --skip-build";
+        } else {
+          log(`  PDF search: ${JSON.stringify(search.data)}`);
+        }
+      }
+      if (args["pdf-scroll"] && payload.ok) {
+        const scroll = payload.marks.find((entry) => entry.name === "pdf:scroll-complete");
+        if (!scroll) {
+          payload.ok = false;
+          payload.error = "Missing PDF scroll probe; rebuild without --skip-build";
+        } else {
+          log(`  PDF scroll: ${JSON.stringify(scroll.data)}`);
+        }
+      }
+      if (args["pdf-recompile"] && payload.ok) {
+        const refresh = payload.marks.find((entry) => entry.name === "pdf:refresh-complete");
+        if (!refresh) {
+          payload.ok = false;
+          payload.error = "Missing PDF recompile probe; rebuild without --skip-build";
+        } else {
+          log(`  PDF refresh: ${JSON.stringify(refresh.data)}`);
+        }
+      }
       if (!payload.ok) {
         failures.push({ runLabel, error: payload.error, logPath });
         log(`  ✗ ${payload.error ?? "probe failed"}`);
-        if (payload.error === "timeout waiting for mark pdf:image") {
-          log("    (PDF mark missing; the rest of the stages are still reported)");
-        }
       }
       const nativeCount = attachNativeMarks(payload, logPath);
-      samples.push({ runLabel, spawnEpoch, payload, rssKb });
-      log(
-        `  ✓ ${Math.round((payload.timeOriginEpoch - spawnEpoch) * 10) / 10} ms native · ${payload.marks.length} marks (${nativeCount} from Rust)`,
-      );
+      samples.push({ runLabel, spawnEpoch, payload, ...usage, cacheBytesBefore, cacheBytesAfter, pdf });
+      log(`  ${payload.ok ? "✓" : "·"} ${Math.round((payload.timeOriginEpoch - spawnEpoch) * 10) / 10} ms native · ${payload.marks.length} marks (${nativeCount} from Rust)`);
     }
   } finally {
     if (temporary) fs.rmSync(dataParent, { recursive: true, force: true });

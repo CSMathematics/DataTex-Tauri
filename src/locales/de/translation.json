@@ -41,7 +41,7 @@
       "noHits": "Keine Treffer gefunden.",
       "placeholder": "Im PDF suchen",
       "previous": "Vorheriger Treffer",
-      "summary": "Treffer {{current}} von {{pages}} Seiten ({{hits}} Funde)"
+      "summary": "{{current}} / {{hits}} · Seiten: {{pages}}"
     },
     "toolbar": {
       "actualSize": "Originalgröße",

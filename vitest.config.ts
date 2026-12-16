@@ -12,6 +12,7 @@ export default defineConfig({
     include: [
       "src/features/stoicheia/**/*.test.{ts,tsx}",
       "src/components/history/**/*.test.{ts,tsx}",
+      "src/hooks/**/*.test.{ts,tsx}",
       "src/components/database/**/*.test.{ts,tsx}",
       "src/components/layout/**/*.test.{ts,tsx}",
       "src/components/preambles/**/*.test.{ts,tsx}",

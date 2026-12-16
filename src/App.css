@@ -124,7 +124,9 @@ body[data-resizing="row-resize"]::after {
   contain: layout paint;
 }
 
-.right-panel[data-resizing] .right-panel__content {
+/* Fitted PDF pages preview the new size with a CSS transform and defer
+   native rendering until the splitter is released. */
+.right-panel[data-resizing] .right-panel__content:not(:has(.pdf-viewer-scroll[data-pdf-fit])) {
   position: absolute;
   inset: 0 0 0 auto;
   width: var(--right-panel-frozen-width);
@@ -428,7 +430,7 @@ body[data-resizing="row-resize"]::after {
   contain: strict;
 }
 
-.app-split-area[data-right-vertical-resizing] .right-panel__content {
+.app-split-area[data-right-vertical-resizing] .right-panel__content:not(:has(.pdf-viewer-scroll[data-pdf-fit="fit-page"])) {
   position: absolute;
   inset: 0 auto auto 0;
   height: var(--right-panel-frozen-height);

@@ -41,7 +41,7 @@
       "noHits": "No matches found.",
       "placeholder": "Search in PDF",
       "previous": "Previous match",
-      "summary": "Match {{current}} of {{pages}} pages ({{hits}} hits)"
+      "summary": "{{current}} / {{hits}} · Pages: {{pages}}"
     },
     "toolbar": {
       "actualSize": "Actual size",

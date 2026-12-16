@@ -41,7 +41,7 @@
       "noHits": "未找到匹配项。",
       "placeholder": "在 PDF 中搜索",
       "previous": "上一个匹配项",
-      "summary": "第 {{current}} 个匹配，共 {{pages}} 页（{{hits}} 处）"
+      "summary": "{{current}} / {{hits}} · {{pages}} 页"
     },
     "toolbar": {
       "actualSize": "实际大小",

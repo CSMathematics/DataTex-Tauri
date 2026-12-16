@@ -20,6 +20,11 @@ type ProbeConfig = {
   pauseMs?: number;
   collection?: string;
   file?: string;
+  requirePdf?: boolean;
+  pdfResize?: boolean;
+  pdfScroll?: boolean;
+  pdfSearch?: boolean;
+  recompilePath?: string;
   /** Also click a second .tex row and measure it (harness `--second-open`). */
   secondOpen?: boolean;
   secondFile?: string | null;
@@ -438,6 +443,75 @@ export const runTauriOpenPathProbe = async (): Promise<void> => {
   const timeout = config.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT;
   const pauseMs = config.pauseMs ?? 3500;
   let error: string | null = null;
+  let pdfStart = -1;
+  let pdfEvents: ProbeMark[] = [];
+  let pdfResizeEvents: ProbeMark[] | undefined;
+  let pdfScrollEvents: ProbeMark[] | undefined;
+  let pdfRefreshEvents: ProbeMark[] | undefined;
+  const firstOpenPdfEvents = () =>
+    events.slice(pdfStart).filter((entry) => entry.name.startsWith("pdf:"));
+
+  const waitForPdfIdle = (since: number) => waitFor(() => {
+    const renders = firstOpenPdfEvents().filter((entry) => entry.name.startsWith("pdf:render-"));
+    const last = renders[renders.length - 1];
+    return last && last.name !== "pdf:render-start" &&
+      performance.now() - Math.max(since, last.at) >= 200 ? true : null;
+  }, timeout, "PDF render queue to settle");
+
+  const dragPdfSplitter = async (target: ProbeMark) => {
+    const opening = pdfEvents.filter((entry) => entry.name === "pdf:render-start");
+    if (new Set(opening.map((entry) => entry.data?.pageNumber)).size !== opening.length ||
+        opening.some((entry) => entry.data?.scale !== target.data?.scale)) {
+      throw new Error("Duplicate or intermediate-scale PDF requests before splitter drag");
+    }
+    const viewport = document.querySelector<HTMLElement>('.right-panel .pdf-viewer-scroll[data-pdf-fit="fit-width"]');
+    const handle = viewport?.closest(".right-panel")?.previousElementSibling;
+    const page = viewport?.querySelector<HTMLElement>(`[data-page-number="${target.data?.pageNumber}"]`);
+    if (!viewport || !page || !handle?.matches(".resize-handle--vertical")) {
+      throw new Error("PDF resize requires a visible fit-width PDF in a right-hand split");
+    }
+    const start = events.length;
+    const initialWidth = viewport.offsetWidth;
+    const initialPageWidth = page.getBoundingClientRect().width;
+    const startX = handle.getBoundingClientRect().left;
+    const pointer = (type: string, delta: number) => handle.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, isPrimary: true, pointerId: 7,
+      pointerType: "mouse", button: 0, clientX: startX + delta,
+    }));
+    pointer("pointerdown", 0);
+    for (const delta of [30, 60, 90, 120]) {
+      pointer("pointermove", delta);
+      await afterPaint();
+    }
+    // Pause longer than the debounce with the pointer still held.
+    await sleep(180);
+    const previewWidth = page.getBoundingClientRect().width;
+    const duringDrag = events.slice(start).filter((e) => e.name === "pdf:render-start").length;
+    const released = performance.now();
+    pointer("pointerup", 120);
+    if (duringDrag || previewWidth >= initialPageWidth || Math.abs(previewWidth - (viewport.offsetWidth - 40)) > 1) {
+      throw new Error(`Unexpected PDF preview: ${initialPageWidth} → ${previewWidth} in ${viewport.offsetWidth}px, ${duringDrag} requests`);
+    }
+    const loaded = await waitEvent(
+      (entry) => entry.name === "pdf:target-loaded" && entry.at >= released,
+      timeout, "resized PDF image",
+    );
+    await waitForPdfIdle(loaded.at);
+    pdfResizeEvents = events.slice(start).filter((entry) => entry.name.startsWith("pdf:"));
+    const requests = pdfResizeEvents.filter((entry) => entry.name === "pdf:render-start");
+    const completed = pdfResizeEvents.filter((entry) => entry.name === "pdf:render-end");
+    if (!requests.length || requests.length !== completed.length ||
+        new Set(requests.map((entry) => entry.data?.pageNumber)).size !== requests.length ||
+        requests.some((entry) => entry.data?.scale !== loaded.data?.scale) ||
+        Math.abs(page.getBoundingClientRect().width - previewWidth) > 1) {
+      throw new Error("PDF resize did not settle at the preview size with one request per page");
+    }
+    mark("pdf:resize-complete", {
+      initialWidth, finalWidth: viewport.offsetWidth, previewWidth, duringDrag,
+      requests: requests.length, rasters: completed.filter((entry) => !entry.data?.cacheHit).length,
+      releaseToLoadMs: loaded.at - released,
+    });
+  };
 
   try {
     await waitFor(
@@ -541,6 +615,7 @@ export const runTauriOpenPathProbe = async (): Promise<void> => {
     const editorText = () =>
       document.querySelector(".monaco-editor .view-lines")?.textContent ?? "";
     const textBeforeOpen = editorText();
+    pdfStart = events.length;
     mark("db:row-click", { path });
     clickElement(preferred);
     const domFirstLine = (async () => {
@@ -573,8 +648,166 @@ export const runTauriOpenPathProbe = async (): Promise<void> => {
       }
     }
 
-    await waitMark("pdf:image", 15000).catch(() => null);
-    await waitMark("pdf:image-loaded", 5000).catch(() => null);
+    // Keep repeated requests for this open only. Allow the initial zoom
+    // debounce and buffer timers to fire, and drain work already sent to Rust.
+    const target = await waitFor(
+      () => firstOpenPdfEvents().find((entry) => entry.name === "pdf:target-loaded") ?? null,
+      timeout,
+      "active PDF image at target zoom",
+    ).catch((reason) => {
+      if (config.requirePdf) throw reason;
+      return null;
+    });
+    if (target) await waitForPdfIdle(target.at);
+    pdfEvents = firstOpenPdfEvents();
+    if (config.pdfResize && target) await dragPdfSplitter(target);
+
+    if (config.pdfSearch) {
+      const viewport = document.querySelector<HTMLElement>(".right-panel .pdf-viewer-scroll");
+      if (!viewport || pdfEvents.find((e) => e.name === "pdf:document-opened")?.data?.numPages !== 100) {
+        throw new Error("Expected the 100-page search fixture");
+      }
+      viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+      const input = await waitFor(() => document.querySelector<HTMLInputElement>('[data-perf-target="pdf-search"]'),
+        timeout, "PDF search input");
+      const steps = [];
+      for (const [query, pages, hits] of [["quartz", 10, 20], ["granite", 90, 90]] as const) {
+        const from = events.length;
+        const typed = performance.now();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        const end = await waitEvent((e) => e.name === "pdf:search-end" && e.at >= typed, timeout, "PDF search results");
+        const trace = events.slice(from);
+        const start = trace.find((e) => e.name === "pdf:search-start");
+        if (!start || end.data?.pages !== pages || end.data?.hits !== hits) {
+          throw new Error(`Incorrect PDF search results: ${JSON.stringify(end.data)}`);
+        }
+        await afterPaint();
+        const layouts = trace.filter((e) => e.name === "pdf:layout");
+        const batches = trace.filter((e) => e.name === "pdf:text-batch").length;
+        if (layouts.length || batches !== (query === "quartz" ? 13 : 0)) {
+          throw new Error(`Unexpected PDF search work: ${layouts.length} layouts, ${batches} batches`);
+        }
+        if (query === "quartz") {
+          const highlights = viewport.querySelectorAll(".pdf-viewer-search-highlight");
+          if (highlights.length !== 2) throw new Error("Expected two highlights on page one");
+          for (const [index, shiftKey] of [[0, false], [1, false], [0, true]] as const) {
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true }));
+            await waitFor(() => highlights[index].hasAttribute("data-active") || null, timeout, "active hit");
+          }
+          const line = Array.from(viewport.querySelectorAll(".pdf-viewer-text-line"))
+            .find((node) => node.textContent?.includes("quartz"));
+          if (!line) throw new Error("Missing selectable PDF text");
+          const range = document.createRange();
+          range.selectNodeContents(line);
+          const selection = window.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          if (!selection?.toString().includes("quartz")) throw new Error("Cannot select PDF text");
+          selection.removeAllRanges();
+        }
+        steps.push({ pages, hits, indexMs: end.at - start.at, inputMs: end.at - typed,
+          layouts: layouts.length, chars: layouts.reduce((n, e) => n + Number(e.data?.chars), 0),
+          batches });
+      }
+      mark("pdf:search-complete", { steps });
+    }
+
+    if (config.pdfScroll) {
+      const viewport = document.querySelector<HTMLElement>(".right-panel .pdf-viewer-scroll");
+      const slot = viewport?.querySelector<HTMLElement>(".pdf-viewer-page");
+      if (!viewport || !slot || !path.endsWith("/refresh-fixture.tex")) {
+        throw new Error("Scroll probe requires the six-page fixture");
+      }
+      const stride = slot.offsetHeight + parseFloat(getComputedStyle(slot).marginBottom);
+      const start = events.length;
+      const steps: number[][] = [];
+      for (const page of [2, 3, 4, 5, 6, 5, 4, 3, 2, 1]) {
+        const from = events.length;
+        const started = performance.now();
+        viewport.scrollTop = page === 1 ? 0 : (page - 1) * stride + 40;
+        await afterPaint();
+        await waitForPdfIdle(started);
+        const image = viewport.querySelector<HTMLImageElement>(`[data-page-number="${page}"] img`);
+        const centre = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
+        const bounds = image?.getBoundingClientRect();
+        if (!image?.complete || !image.naturalWidth || !bounds || bounds.top > centre || bounds.bottom < centre) {
+          throw new Error(`Missing visible image for page ${page}`);
+        }
+        steps.push(events.slice(from).filter((e) => e.name === "pdf:render-start")
+          .map((e) => Number(e.data?.pageNumber)));
+      }
+      pdfScrollEvents = events.slice(start).filter((e) => e.name.startsWith("pdf:"));
+      const starts = new Map(pdfScrollEvents.filter((e) => e.name === "pdf:render-start")
+        .map((e) => [e.data?.id, e.at]));
+      const completed = pdfScrollEvents.filter((e) => e.name === "pdf:render-end");
+      if (completed.length !== starts.size || completed.some((e) => !starts.has(e.data?.id)) ||
+          pdfScrollEvents.some((e) => e.name.endsWith("-error"))) {
+        throw new Error("Incomplete PDF scroll trace");
+      }
+      const initialPages = (pdfResizeEvents ?? pdfEvents)
+        .filter((e) => e.name === "pdf:render-start")
+        .map((e) => Number(e.data?.pageNumber));
+      const requested = [...initialPages, ...steps.flat()];
+      if (requested.length !== 6 || new Set(requested).size !== 6 || steps.slice(5).some((step) => step.length)) {
+        throw new Error(`Repeated PDF scroll requests: ${JSON.stringify(steps)}`);
+      }
+      mark("pdf:scroll-complete", {
+        steps, requests: completed.length,
+        rasters: completed.filter((e) => !e.data?.cacheHit).length,
+        hits: completed.filter((e) => e.data?.cacheHit).length,
+        ipcRoundTripMs: completed.reduce((sum, e) => sum + (e.at - starts.get(e.data?.id)!), 0),
+        nativeMs: completed.reduce((sum, e) => sum + Number(e.data?.renderTimeMs), 0),
+      });
+    }
+
+    if (config.recompilePath) {
+      const viewport = document.querySelector<HTMLElement>(".right-panel .pdf-viewer-scroll");
+      const compile = document.querySelector<HTMLButtonElement>('[data-perf-target="compile-document"]');
+      const selected = events.filter((entry) => entry.name === "editor:file-selected").pop();
+      if (!viewport || !compile || compile.disabled || path !== config.recompilePath ||
+          selected?.data?.id !== path || !path.endsWith("/refresh-fixture.tex")) {
+        throw new Error("Cannot verify active disposable TeX fixture");
+      }
+      const zoomAt = performance.now();
+      viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+      const zoomed = await waitEvent((e) => e.name === "pdf:target-loaded" && e.at >= zoomAt,
+        timeout, "custom zoom before recompile");
+      await waitForPdfIdle(zoomed.at);
+      const slot = viewport.querySelector<HTMLElement>(".pdf-viewer-page")!;
+      viewport.scrollTop = 2 * (slot.offsetHeight + parseFloat(getComputedStyle(slot).marginBottom)) + 117;
+      viewport.scrollLeft = 46;
+      await afterPaint();
+      await waitForPdfIdle(performance.now());
+      const { scrollTop, scrollLeft } = viewport;
+      const start = events.length;
+      const clicked = performance.now();
+      clickElement(compile);
+      const opened = await waitEvent((e) => e.name === "pdf:document-opened" && e.at >= clicked,
+        timeout, "recompiled PDF");
+      const loaded = await waitEvent((e) => e.name === "pdf:target-loaded" && e.at >= opened.at,
+        timeout, "recompiled active image");
+      // Include a watcher debounce and a fallback polling interval.
+      await sleep(1250);
+      pdfRefreshEvents = events.slice(start).filter((e) => e.name.startsWith("pdf:"));
+      const opens = pdfRefreshEvents.filter((e) => e.name === "pdf:open-invoke").length;
+      const renders = pdfRefreshEvents.filter((e) => e.name === "pdf:render-start");
+      const completed = pdfRefreshEvents.filter((e) => e.name === "pdf:render-end");
+      const initialDoc = pdfEvents.find((e) => e.name === "pdf:document-opened")?.data?.docId;
+      if (opens !== 1 || opened.data?.docId === initialDoc ||
+          loaded.data?.pageNumber !== 3 || loaded.data.scale !== zoomed.data?.scale ||
+          renders[0]?.data?.pageNumber !== 3 || renders.length !== completed.length ||
+          renders.some((e) => e.data?.docId !== opened.data?.docId || e.data?.scale !== zoomed.data?.scale) ||
+          new Set(renders.map((e) => e.data?.pageNumber)).size !== renders.length ||
+          scrollLeft <= 0 || viewport.scrollLeft !== scrollLeft || viewport.scrollTop !== scrollTop ||
+          pdfRefreshEvents.some((e) => e.name.endsWith("-error"))) {
+        throw new Error(`PDF refresh failed: ${opens} opens, page ${loaded.data?.pageNumber}, scroll ${scrollLeft},${scrollTop} → ${viewport.scrollLeft},${viewport.scrollTop}`);
+      }
+      mark("pdf:refresh-complete", {
+        opens, requests: renders.length, scrollTop, scrollLeft, page: loaded.data.pageNumber, scale: loaded.data.scale,
+        compileToLoadMs: loaded.at - clicked, readyToLoadMs: loaded.at - opened.at,
+      });
+    }
 
     // open2 goes last so the first open's editor/PDF stages stay untouched.
     if (config.secondOpen) {
@@ -589,6 +822,7 @@ export const runTauriOpenPathProbe = async (): Promise<void> => {
       await runTogglePanel(timeout);
     }
   } catch (caught) {
+    if (pdfStart >= 0 && !pdfEvents.length) pdfEvents = firstOpenPdfEvents();
     error = caught instanceof Error ? caught.message : String(caught);
     mark("probe:error", { message: error });
   }
@@ -613,6 +847,10 @@ export const runTauriOpenPathProbe = async (): Promise<void> => {
     timeOriginEpoch: performance.timeOrigin,
     finishedAtEpoch: Date.now(),
     marks,
+    pdfEvents,
+    pdfResizeEvents,
+    pdfScrollEvents,
+    pdfRefreshEvents,
     diagnostics: {
       // The persistent host moves the editor's DOM node; these two fields say
       // whether the editor is really on screen and has rendered a line.

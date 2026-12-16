@@ -7834,6 +7834,7 @@ pub fn run() {
             pdf_renderer::pdfium_open_document_cmd,
             pdf_renderer::pdfium_render_page_cmd,
             pdf_renderer::pdfium_extract_page_text_cmd,
+            pdf_renderer::pdfium_extract_text_batch_cmd,
             pdf_renderer::pdfium_extract_outline_cmd,
             pdf_renderer::pdfium_close_document_cmd,
             pdf_renderer::pdfium_clear_documents_cmd,

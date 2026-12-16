@@ -41,7 +41,7 @@
       "noHits": "Совпадений не найдено.",
       "placeholder": "Поиск в PDF",
       "previous": "Предыдущее совпадение",
-      "summary": "Совпадение {{current}} из {{pages}} страниц ({{hits}} результатов)"
+      "summary": "{{current}} / {{hits}} · {{pages}} стр."
     },
     "toolbar": {
       "actualSize": "Реальный размер",

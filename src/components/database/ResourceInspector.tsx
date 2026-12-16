@@ -280,10 +280,15 @@ const ResourceInspectorComponent = ({
     activeEditorTab?.isDtexFile,
     activeResourceId,
   ]);
+  // A standalone editor can still have a previously selected database row.
+  // Its compiled PDF and revisions belong to the editor, not that fallback.
+  const editorSource = activeEditorTab?.id;
   const mainEditorOwnsPdf = Boolean(
-    isActiveEditorResource &&
-      activeEditorTab?.id &&
-      PDF_SOURCE_EXTENSION.test(activeEditorTab.id),
+    editorSource &&
+      PDF_SOURCE_EXTENSION.test(editorSource) &&
+      (isActiveEditorResource ||
+        (mainEditorPdfPath && normalizePath(mainEditorPdfPath) ===
+          normalizePath(editorSource.replace(PDF_SOURCE_EXTENSION, ".pdf")))),
   );
   const canScanResourceCitations = Boolean(
     resource &&

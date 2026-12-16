@@ -41,7 +41,7 @@
       "noHits": "Aucune occurrence trouvée.",
       "placeholder": "Rechercher dans le PDF",
       "previous": "Occurrence précédente",
-      "summary": "Occurrence {{current}} sur {{pages}} pages ({{hits}} résultats)"
+      "summary": "{{current}} / {{hits}} · Pages : {{pages}}"
     },
     "toolbar": {
       "actualSize": "Taille réelle",

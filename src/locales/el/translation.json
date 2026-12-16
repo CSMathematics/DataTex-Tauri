@@ -41,7 +41,7 @@
       "noHits": "Δεν βρέθηκαν αντιστοιχίες.",
       "placeholder": "Αναζήτηση στο PDF",
       "previous": "Προηγούμενη αντιστοιχία",
-      "summary": "Αντιστοιχία {{current}} από {{pages}} σελίδες ({{hits}} ευρήματα)"
+      "summary": "{{current}} / {{hits}} · {{pages}} σελ."
     },
     "toolbar": {
       "actualSize": "Πραγματικό μέγεθος",

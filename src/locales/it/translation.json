@@ -41,7 +41,7 @@
       "noHits": "Nessun risultato trovato.",
       "placeholder": "Cerca nel PDF",
       "previous": "Risultato precedente",
-      "summary": "Risultato {{current}} di {{pages}} pagine ({{hits}} risultati)"
+      "summary": "{{current}} / {{hits}} · Pagine: {{pages}}"
     },
     "toolbar": {
       "actualSize": "Dimensione reale",

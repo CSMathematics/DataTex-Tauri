@@ -147,6 +147,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
             <button
               type="button"
               className={classes.main}
+              data-perf-target="compile-document"
               onClick={isStoppable ? onStopCompile : onCompile}
               disabled={compileDisabled}
               aria-label={t("editorActionBar.compileAria", {

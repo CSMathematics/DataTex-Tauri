@@ -9,106 +9,75 @@ import { latexEngineName, resolveLatexEngine } from "../data/preambles";
 const PDF_SOURCE_EXTENSION = /\.(?:tex|sty|cls|bib|dtx|ins)$/i;
 
 interface UsePdfAutoRefreshOptions {
-  /** Source file of the most recent compilation (a ref, read once). */
-  targetPath: React.MutableRefObject<string | null>;
-  /** Called when the compiled PDF has been rebuilt on disk. */
+  sourcePath: string | null;
   onPdfChanged: (sourcePath: string) => void;
-  /** When false, nothing is watched and the viewer is never reloaded. */
-  enabled: boolean;
 }
 
-/**
- * Reloads the compiled PDF as soon as it is rewritten on disk, i.e. the moment
- * the compiler finishes, even before the compile command returns. Supports a
- * Tauri backend that watches the file (`watch_compiled_pdf_cmd` emitting
- * "compiled-pdf-changed") and falls back to polling the PDF's mtime otherwise.
- */
+interface CompiledPdfChange {
+  sourcePath: string;
+  pdfPath: string;
+}
+
+// The compile command owns its final refresh. Between builds, observe external
+// rewrites of that output. Watcher notices can also be directory/log changes.
 function usePdfAutoRefresh({
-  targetPath,
+  sourcePath,
   onPdfChanged,
-  enabled,
 }: UsePdfAutoRefreshOptions) {
-  const onPdfChangedRef = useRef(onPdfChanged);
-  onPdfChangedRef.current = onPdfChanged;
-
   useEffect(() => {
-    if (!enabled) {
-      void invoke("unwatch_compiled_pdf_cmd").catch(() => {});
-      return;
-    }
+    if (!sourcePath || !PDF_SOURCE_EXTENSION.test(sourcePath)) return;
+    const pdfPath = sourcePath.replace(PDF_SOURCE_EXTENSION, ".pdf");
     let disposed = false;
-    let unlisten: (() => void) | null = null;
-    let watchedSource: string | null = null;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let lastMtime: number | null = null;
-    let lastPolledSource: string | null = null;
-
-    const currentSource = () => targetPath.current;
-
-    const watchSource = (sourcePath: string | null) => {
-      if (disposed || watchedSource === sourcePath) return;
-      watchedSource = sourcePath;
-      lastPolledSource = null;
-      lastMtime = null;
-      if (unlisten) {
-        unlisten();
-        unlisten = null;
-      }
-      const token = sourcePath;
-      void listen<string>("compiled-pdf-changed", (event) => {
-        if (disposed || !token || event.payload !== token) return;
-        onPdfChangedRef.current(token);
-      })
-        .then((stop) => {
-          if (disposed || watchedSource !== token) stop();
-          else unlisten = stop;
-        })
-        .catch(() => {
-          // Event bridge unavailable outside Tauri; polling covers it.
-        });
-      void invoke("watch_compiled_pdf_cmd", { sourcePath })
-        .catch(() => {
-          // Older backend without the watcher: polling covers it.
-        });
-    };
-
-    const poll = async () => {
-      const sourcePath = currentSource();
-      if (!sourcePath || !PDF_SOURCE_EXTENSION.test(sourcePath)) return;
-      watchSource(sourcePath);
-      const pdfPath = sourcePath.replace(PDF_SOURCE_EXTENSION, ".pdf");
+    let watching = false;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    const unlisten: (() => void)[] = [];
+    let lastStamp: string | null = null;
+    let checkId = 0;
+    const check = async (baseline = false) => {
+      const id = ++checkId;
       try {
         const { stat } = await import("@tauri-apps/plugin-fs");
         const info = await stat(pdfPath);
-        const mtime = info.mtime instanceof Date ? info.mtime.getTime() : null;
-        if (currentSource() !== sourcePath || mtime === null) return;
-        if (lastPolledSource !== sourcePath) {
-          // First observation of this PDF: record it, never reload for it.
-          lastPolledSource = sourcePath;
-          lastMtime = mtime;
-          return;
-        }
-        if (lastMtime !== null && mtime <= lastMtime) return;
-        lastMtime = mtime;
-        onPdfChangedRef.current(sourcePath);
+        if (disposed || id !== checkId || !info.isFile || info.size <= 0) return;
+        const stamp = `${info.mtime?.getTime()}:${info.size}`;
+        if (stamp === lastStamp) return;
+        lastStamp = stamp;
+        if (!baseline) onPdfChanged(sourcePath);
       } catch {
-        // No PDF yet (or it is mid-write); the next tick retries.
+        // A compiler can temporarily remove or truncate its output.
       }
     };
 
-    // The watcher is bound to the latest compiled source, which is only known
-    // after a compile; the poll tick binds it without an extra subscription.
-    watchSource(currentSource());
-    void poll();
-    pollTimer = setInterval(() => void poll(), 1000);
+    const startPolling = () => {
+      if (!disposed && !pollTimer) pollTimer = setInterval(() => void check(), 1000);
+    };
+    const subscribe = async () => {
+      await check(true);
+      if (disposed) return;
+      const stopChanges = await listen<CompiledPdfChange>("compiled-pdf-changed", ({ payload }) => {
+        if (!disposed && payload.sourcePath === sourcePath && payload.pdfPath === pdfPath) {
+          void check();
+        }
+      });
+      if (disposed) return stopChanges();
+      unlisten.push(stopChanges);
+      const stopErrors = await listen("compiled-pdf-watch-error", startPolling);
+      if (disposed) return stopErrors();
+      unlisten.push(stopErrors);
+      watching = true;
+      await invoke("watch_compiled_pdf_cmd", { sourcePath });
+      // Catch a replacement between reading the baseline and attaching notify.
+      if (!disposed) await check();
+    };
+    void subscribe().catch(startPolling);
 
     return () => {
       disposed = true;
-      if (pollTimer) clearInterval(pollTimer);
-      unlisten?.();
-      void invoke("unwatch_compiled_pdf_cmd").catch(() => {});
+      clearInterval(pollTimer);
+      unlisten.forEach((stop) => stop());
+      if (watching) void invoke("unwatch_compiled_pdf_cmd").catch(() => {});
     };
-  }, [enabled, targetPath]);
+  }, [sourcePath, onPdfChanged]);
 }
 
 interface UseCompilationOptions {
@@ -147,9 +116,7 @@ export function useCompilation({
     : 0;
   const compilationBusyRef = useRef(false);
   const activeCompilationIdRef = useRef<string | null>(null);
-  // Kept in a ref so the compile callback below stays stable; the PDF hook
-  // uses it to reload the viewer as soon as the compiled file changes on disk.
-  const pdfChangeTargetRef = useRef<string | null>(null);
+  const [compiledSource, setCompiledSource] = useState<string | null>(null);
 
   // Settings > PDF Viewer > "Auto Refresh PDF" governs whether a finished
   // compile reloads the viewer.
@@ -162,19 +129,20 @@ export function useCompilation({
 
   const refreshPdfForSource = useCallback(
     (sourcePath: string) => {
-      if (!autoRefreshPdf) return;
+      if (!useSettingsStore.getState().settings.pdfViewer.autoRefresh) return;
       setPdfRefreshVersions((previous) => ({
         ...previous,
         [sourcePath]: (previous[sourcePath] ?? 0) + 1,
       }));
     },
-    [autoRefreshPdf],
+    [],
   );
 
   usePdfAutoRefresh({
-    targetPath: pdfChangeTargetRef,
+    // Ignore intermediate passes, failed compiles and notifications for the
+    // same write that the successful command already reported.
+    sourcePath: autoRefreshPdf && !isCompiling ? compiledSource : null,
     onPdfChanged: refreshPdfForSource,
-    enabled: autoRefreshPdf,
   });
 
   const handleCompile = useCallback(
@@ -198,7 +166,6 @@ export function useCompilation({
       }
 
       const filePath = activeTab.id;
-      pdfChangeTargetRef.current = filePath;
       const compilationId =
         globalThis.crypto?.randomUUID?.() ??
         `compile-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -246,9 +213,7 @@ export function useCompilation({
           });
         }
 
-        // Watched-PDF fallback: the viewer reloads the moment the PDF file
-        // changes on disk; this covers the case where the watcher missed the
-        // event (e.g. the PDF was rewritten too fast) or is unavailable.
+        setCompiledSource(filePath);
         refreshPdfForSource(filePath);
       } catch (error: any) {
         setCompileError(String(error));

@@ -243,9 +243,7 @@ pub struct CompiledPdfChange {
     pub pdf_path: String,
 }
 
-/// Watches the PDF produced by the most recently compiled document so the
-/// viewer can reload it the moment the compiler writes it, instead of waiting
-/// for the (possibly multi-run) compile command to return.
+/// Watches for external rewrites of the most recently compiled PDF.
 pub struct CompiledPdfWatcher {
     watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
     pending: Arc<Mutex<HashMap<PathBuf, Instant>>>,
@@ -293,6 +291,11 @@ impl CompiledPdfWatcher {
             for result in rx {
                 match result {
                     Ok(event) => {
+                        // Reading the PDF for validation (or opening it in
+                        // PDFium) must not schedule another validation.
+                        if event.kind.is_access() {
+                            continue;
+                        }
                         // Renames and removes can report only the temporary name
                         // TeX writers use, so any directory event is debounced
                         // and then verified against the actual PDF file.

@@ -1,16 +1,30 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useLayoutEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { exists, stat } from "@tauri-apps/plugin-fs";
 import { debugLog } from "../utils/debugLogger";
 
 const PDF_SOURCE_EXTENSION = /\.(?:tex|sty|cls|bib|dtx|ins)$/i;
+
+function syncSourcePath(input: string, cwd: string) {
+  const path = input.replace(/\\/g, "/");
+  const absolute = /^(?:\/|[a-z]:\/)/i.test(path) ? path : `${cwd.replace(/\\/g, "/")}/${path}`;
+  const root = absolute.match(/^(?:[a-z]:\/|\/\/|\/)/i)?.[0] ?? "";
+  const parts: string[] = [];
+  for (const part of absolute.slice(root.length).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return root + parts.join("/");
+}
 
 const toPdfPath = (path: string) =>
   PDF_SOURCE_EXTENSION.test(path)
     ? path.replace(PDF_SOURCE_EXTENSION, ".pdf")
     : null;
 
-/** Local marker URL: the viewer renders through pdfium with the file path. */
-export const localPdfUrl = (path: string) => `datatex-local-pdf:${path}`;
+/** The marker identifies an editor revision. PDFium always receives the raw path. */
+export const localPdfUrl = (path: string, revision = 0) =>
+  `datatex-local-pdf:${revision}:${path}`;
 
 interface UsePdfStateOptions {
   activeTab: any;
@@ -85,14 +99,10 @@ export function usePdfState({
     requestId?: number;
   } | null>(null);
   const syncTexRequestIdRef = useRef(0);
-
-  // Object URLs are revoked only after React has committed their replacement.
-  // This keeps the current document visible while a freshly compiled PDF is
-  // being read, without leaking the previous Blob URL.
-  useEffect(() => {
-    if (!loadedPdf || !loadedPdf.url.startsWith("blob:")) return;
-    return () => URL.revokeObjectURL(loadedPdf.url);
-  }, [loadedPdf]);
+  useLayoutEffect(() => {
+    setSyncTexCoords(null);
+    return () => { syncTexRequestIdRef.current++; };
+  }, [activeTab?.id, isTexFile, pdfRefreshTrigger]);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,8 +121,7 @@ export function usePdfState({
         version: pdfRefreshTrigger,
         status: "loading",
       });
-      // The derived pdfUrl already hides a PDF owned by another tab before
-      // this effect runs. Dropping it here releases its Blob after commit.
+      // Keep the current revision mounted while the compiler replaces the file.
       setLoadedPdf((current) =>
         current?.path === pdfPath ? current : null,
       );
@@ -121,7 +130,6 @@ export function usePdfState({
         // Only check that the file exists and is non-empty. The viewer opens
         // the path directly in pdfium, so reading the whole PDF into a Blob
         // here would duplicate the native read.
-        const { stat } = await import("@tauri-apps/plugin-fs");
         const retryDelays = [0, 40, 80, 160, 240];
         let ready = false;
         let readError: unknown;
@@ -150,7 +158,7 @@ export function usePdfState({
         if (!ready) throw readError;
         if (cancelled) return;
 
-        setLoadedPdf({ path: pdfPath, url: localPdfUrl(pdfPath) });
+        setLoadedPdf({ path: pdfPath, url: localPdfUrl(pdfPath, pdfRefreshTrigger) });
       } catch (e) {
         // Missing PDFs are expected before the first compilation. Reading
         // directly avoids a separate `exists` IPC round-trip on every load.
@@ -186,6 +194,7 @@ export function usePdfState({
   const handleSyncTexForward = useCallback(
     async (line: number, column: number) => {
       if (!activeTab || !activeTab.id || !isTexFile) return;
+      const requestId = ++syncTexRequestIdRef.current;
 
       try {
         const texPath = activeTab.id;
@@ -196,9 +205,8 @@ export function usePdfState({
         );
         const cwd = texPath.substring(0, lastSlash);
 
-        // Check if PDF file actually exists on disk
-        const { exists } = await import("@tauri-apps/plugin-fs");
-        const pdfExists = await exists(pdfPath);
+        const pdfExists = loadedPdfRef.current?.path === pdfPath || await exists(pdfPath);
+        if (requestId !== syncTexRequestIdRef.current) return;
 
         if (!pdfExists) {
           setCompileError(
@@ -220,27 +228,14 @@ export function usePdfState({
           cwd,
         });
 
-        // Validate regex matches
-        const pageMatch = result.match(/Page:(\d+)/);
-        const xMatch = result.match(/x:([\d\.]+)/);
-        const yMatch = result.match(/y:([\d\.]+)/);
-
-        if (pageMatch) {
-          const page = parseInt(pageMatch[1], 10);
-          const x = xMatch ? parseFloat(xMatch[1]) : 0;
-          const y = yMatch ? parseFloat(yMatch[1]) : 0;
-
-          if (isNaN(page) || page < 1) {
-            setCompileError("SyncTeX returned invalid page number.");
-            return;
-          }
-
-          setSyncTexCoords({
-            page,
-            x,
-            y,
-            requestId: ++syncTexRequestIdRef.current,
-          });
+        if (requestId !== syncTexRequestIdRef.current) return;
+        // Never combine coordinates from different SyncTeX result blocks.
+        const block = result.split(/^\s*Page:\s*/m)[1] ?? "";
+        const page = Number(block.match(/^\d+/)?.[0]);
+        const x = Number(block.match(/^\s*x:\s*([^\s]+)/m)?.[1]);
+        const y = Number(block.match(/^\s*y:\s*([^\s]+)/m)?.[1]);
+        if (Number.isInteger(page) && page >= 1 && Number.isFinite(x) && Number.isFinite(y)) {
+          setSyncTexCoords({ page, x, y, requestId });
           onRequirePanelOpen?.();
         } else {
           setCompileError(
@@ -248,6 +243,7 @@ export function usePdfState({
           );
         }
       } catch (e) {
+        if (requestId !== syncTexRequestIdRef.current) return;
         console.error("SyncTeX Forward Failed:", e);
         const errorMsg = String(e);
         if (errorMsg.includes("synctex.gz")) {
@@ -269,6 +265,7 @@ export function usePdfState({
       y: number,
     ): Promise<{ file: string; line: number } | null> => {
       if (!activeTab || !activeTab.id || !isTexFile) return null;
+      const requestId = ++syncTexRequestIdRef.current;
 
       try {
         const texPath = activeTab.id;
@@ -290,19 +287,11 @@ export function usePdfState({
         // Output format (synctex prints `Input:`, some builds `File:`):
         // Line:10
         // Input:/path/to/file.tex
-        const lineMatch = result.match(/Line:(\d+)/);
-        const fileMatch = result.match(/^\s*(?:Input|File):(.+)$/m);
-
-        if (lineMatch && fileMatch) {
-          // synctex emits paths with `/./` segments (e.g. `dir/./main.tex`).
-          // Collapse them so the path matches the open tab id.
-          const file = fileMatch[1]
-            .trim()
-            .replace(/(^|\/)\.\//g, "$1");
-          return {
-            line: parseInt(lineMatch[1], 10),
-            file,
-          };
+        if (requestId !== syncTexRequestIdRef.current) return null;
+        const line = Number(result.match(/^\s*Line:\s*(\d+)/m)?.[1]);
+        const file = result.match(/^\s*(?:Input|File):(.+)$/m)?.[1].trim();
+        if (file && Number.isInteger(line) && line > 0) {
+          return { line, file: syncSourcePath(file, cwd) };
         }
         return null;
       } catch (e) {
