@@ -43,6 +43,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         ]}
         value={settings.startupBehavior}
         onChange={(val) => val && onUpdate("startupBehavior", val as any)}
+        disabled
       />
 
       <Switch

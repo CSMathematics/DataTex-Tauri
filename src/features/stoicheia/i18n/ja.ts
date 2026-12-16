@@ -93,7 +93,7 @@ export const JA_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `${compilerLabel} 実行ファイルのパス`,
     autoDetectPlaceholder: 'PATH から自動検出',
     selectExecutableTitle: compilerLabel => `${compilerLabel} 実行ファイルを選択`,
-    browse: '参照...',
+    browse: '参照',
     clearPath: compilerLabel => `${compilerLabel} 実行ファイルのパスを消去`,
   },
   export: {

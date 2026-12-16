@@ -21,11 +21,7 @@ import {
   faBookOpen,
   faBroom,
   faCirclePlus,
-  faDatabase,
-  faFileLines,
-  faFilter,
   faMagnifyingGlass,
-  faTags,
 } from "@fortawesome/free-solid-svg-icons";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
@@ -162,10 +158,10 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
         const reparsedCount = resourceIds.length - failed.length;
         setMessage(
           resourceIds.length === 0
-            ? "This project has no bibliography sources to reparse."
+            ? "No bibliography sources to reparse"
             : failed.length
-              ? `Reparsing is complete. The app reparsed ${reparsedCount} of ${resourceIds.length} sources.`
-              : `The app reparsed all ${resourceIds.length} sources.`,
+              ? `Reparsed ${reparsedCount} of ${resourceIds.length} sources`
+              : `Reparsed all ${resourceIds.length} sources`,
         );
         requestRefresh();
         await loadPanelData();
@@ -203,11 +199,11 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
         const skippedLabel =
           result.skipped_invalid === 1 ? "entry" : "entries";
         setMessage(
-          `The import added ${result.entries_imported} ${importedLabel}${
+          `Imported ${result.entries_imported} ${importedLabel}${
             result.skipped_invalid
-              ? ` and skipped ${result.skipped_invalid} invalid ${skippedLabel}`
+              ? `; skipped ${result.skipped_invalid} invalid ${skippedLabel}`
               : ""
-          }.`,
+          }`,
         );
         requestRefresh();
         await loadPanelData();
@@ -231,7 +227,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
           <Box style={{ minWidth: 0 }}>
             <Group gap={6}>
               <FontAwesomeIcon icon={faBookOpen} />
-              <Text fw={700} size="sm">
+              <Text fw={500} size="sm">
                 {t("sidebar.bibliography", { defaultValue: "Bibliography" })}
               </Text>
             </Group>
@@ -253,7 +249,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
           size="xs"
           leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} />}
           placeholder={t("sidebar.bibliographyPanel.searchPlaceholder", {
-            defaultValue: "Search bibliography...",
+            defaultValue: "Search",
           })}
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
@@ -315,8 +311,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
 
         <Stack gap={6}>
           <Group gap={6}>
-            <FontAwesomeIcon icon={faFilter} />
-            <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+            <Text size="xs" fw={500} c="dimmed">
               {t("sidebar.bibliographyPanel.smartViews", {
                 defaultValue: "Quick filters",
               })}
@@ -342,8 +337,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
 
         <Stack gap={6}>
           <Group gap={6}>
-            <FontAwesomeIcon icon={faTags} />
-            <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+            <Text size="xs" fw={500} c="dimmed">
               {t("sidebar.bibliographyPanel.tags", {
                 defaultValue: "Tags",
               })}
@@ -352,7 +346,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
           {topTags.length === 0 ? (
             <Text size="xs" c="dimmed">
               {t("sidebar.bibliographyPanel.noTags", {
-                defaultValue: "There are no tags yet.",
+                defaultValue: "No tags yet",
               })}
             </Text>
           ) : (
@@ -378,8 +372,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
         <Card withBorder p="xs" radius="md">
           <Group justify="space-between" gap="xs" mb={6}>
             <Group gap={6}>
-              <FontAwesomeIcon icon={faFileLines} />
-              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+              <Text size="xs" fw={500} c="dimmed">
                 {t("sidebar.bibliographyPanel.currentDocument", {
                   defaultValue: "Current document",
                 })}
@@ -389,7 +382,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
               {activeDocument.citationCount}
             </Badge>
           </Group>
-          <Text size="sm" fw={600} truncate>
+          <Text size="sm" fw={500} truncate>
             {activeDocument.fileName ||
               t("sidebar.bibliographyPanel.noActiveDocument", {
                 defaultValue: "No active document",
@@ -401,11 +394,11 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
               : activeDocument.fileName
                 ? t("sidebar.bibliographyPanel.noDeclarations", {
                     defaultValue:
-                      "No bibliography declarations are present in this document.",
+                      "No bibliography declarations in this document",
                   })
                 : t("sidebar.bibliographyPanel.openTexContext", {
                     defaultValue:
-                      "Open a LaTeX document to view its citations.",
+                      "Open a LaTeX document to view its citations",
                   })}
           </Text>
         </Card>
@@ -413,19 +406,22 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
         <Divider />
 
         <Group gap={6}>
-          <FontAwesomeIcon icon={faDatabase} />
-          <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+          <Text size="xs" fw={500} c="dimmed">
             {t("sidebar.bibliographyPanel.sourcesHeading", {
               defaultValue: "Sources",
             })}
           </Text>
         </Group>
-        <ScrollArea type="auto" style={{ flex: 1, minHeight: 0 }}>
+        <ScrollArea
+          type="auto"
+          overscrollBehavior="contain"
+          style={{ flex: 1, minHeight: 0 }}
+        >
           <Stack gap={6}>
             {sources.length === 0 ? (
               <Text size="xs" c="dimmed">
                 {t("sidebar.bibliographyPanel.noSources", {
-                  defaultValue: "No bibliography sources have been parsed.",
+                  defaultValue: "No bibliography sources have been parsed"
                 })}
               </Text>
             ) : (
@@ -446,7 +442,7 @@ export const BibliographySidebarPanel: React.FC<BibliographySidebarPanelProps> =
                 >
                   <Group justify="space-between" gap="xs" wrap="nowrap">
                     <Box style={{ minWidth: 0 }}>
-                      <Text size="sm" fw={600} truncate>
+                      <Text size="sm" fw={500} truncate>
                         {source.title || fileNameFromPath(source.path)}
                       </Text>
                       <Text size="xs" c="dimmed" truncate>

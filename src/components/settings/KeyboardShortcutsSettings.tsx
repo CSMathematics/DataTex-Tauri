@@ -115,12 +115,13 @@ export const KeyboardShortcutsSettings: React.FC = () => {
     }, {} as Record<string, ShortcutDef[]>);
   }, [t]);
 
-  // Handle key recording
+  // Handle key recording. Listen in the capture phase so the app-wide
+  // shortcut handler does not run the action being recorded.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!editingId) return;
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
 
       // Ignore single modifier presses
       if (["Control", "Shift", "Alt", "Meta", "CapsLock"].includes(e.key)) {
@@ -132,11 +133,11 @@ export const KeyboardShortcutsSettings: React.FC = () => {
     };
 
     if (editingId) {
-      window.addEventListener("keydown", handleKeyDown);
+      window.addEventListener("keydown", handleKeyDown, true);
     }
 
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [editingId]);
 
@@ -168,7 +169,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
 
   const activeDefinition = SHORTCUT_DEFINITIONS.find((d) => d.id === editingId);
   const activeDescription = activeDefinition
-    ? t(`settings.shortcuts.actions.${activeDefinition.id}`, {
+    ? t(`settings.shortcuts.actions.${activeDefinition.id}.description`, {
         defaultValue: activeDefinition.description,
       })
     : "";
@@ -204,7 +205,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
                 const currentKeys =
                   settings.shortcuts?.[def.id] || def.defaultKeys;
                 const isCustom = currentKeys !== def.defaultKeys;
-                const description = t(`settings.shortcuts.actions.${def.id}`, {
+                const description = t(`settings.shortcuts.actions.${def.id}.description`, {
                   defaultValue: def.description,
                 });
 

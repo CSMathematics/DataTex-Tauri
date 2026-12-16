@@ -93,7 +93,7 @@ export const TR_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `${compilerLabel} çalıştırılabilir yolu`,
     autoDetectPlaceholder: "PATH'ten otomatik algıla",
     selectExecutableTitle: compilerLabel => `${compilerLabel} çalıştırılabilir dosyasını seç`,
-    browse: 'Gözat...',
+    browse: 'Gözat',
     clearPath: compilerLabel => `${compilerLabel} çalıştırılabilir yolunu temizle`,
   },
   export: {

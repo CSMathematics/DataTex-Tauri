@@ -363,6 +363,7 @@ body[data-resizing="row-resize"]::after {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: scroll;
+  overscroll-behavior: contain;
   scrollbar-color: var(--mantine-color-default-border) var(--mantine-color-default-hover);
   scrollbar-width: auto;
 }
@@ -388,9 +389,11 @@ body[data-resizing="row-resize"]::after {
   background-clip: padding-box;
 }
 
-.bibliography-entry-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--mantine-color-dimmed);
-  background-clip: padding-box;
+@media (hover: hover) {
+  .bibliography-entry-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--mantine-color-dimmed);
+    background-clip: padding-box;
+  }
 }
 
 .app-split-area {
@@ -496,13 +499,13 @@ select {
 }
 
 /* Links */
-a {
+a:not(.mantine-NavLink-root) {
   font-weight: 500;
   color: var(--mantine-primary-color-filled);
   text-decoration: inherit;
 }
-a:hover {
-  color: var(--mantine-primary-color-light);
+a:not(.mantine-NavLink-root):hover {
+  color: var(--mantine-primary-color-filled-hover);
 }
 
 /* Scrollbars - Theme Aware */

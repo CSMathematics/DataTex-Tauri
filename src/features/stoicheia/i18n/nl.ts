@@ -93,7 +93,7 @@ export const NL_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `Pad naar uitvoerbaar bestand ${compilerLabel}`,
     autoDetectPlaceholder: 'Automatisch detecteren via PATH',
     selectExecutableTitle: compilerLabel => `Uitvoerbaar bestand ${compilerLabel} selecteren`,
-    browse: 'Bladeren...',
+    browse: 'Bladeren',
     clearPath: compilerLabel => `Pad naar uitvoerbaar bestand ${compilerLabel} wissen`,
   },
   export: {

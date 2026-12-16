@@ -38,7 +38,11 @@ export const EditorSettings: React.FC<EditorSettingsProps> = ({
         label={t("settings.editor.fontSize.label")}
         description={t("settings.editor.fontSize.description")}
         value={settings.fontSize}
-        onChange={(val) => onUpdate("fontSize", Number(val))}
+        onChange={(val) => {
+          const parsed = typeof val === "number" ? val : Number(val);
+          if (val === "" || Number.isNaN(parsed)) return;
+          onUpdate("fontSize", parsed);
+        }}
         min={8}
         max={32}
       />

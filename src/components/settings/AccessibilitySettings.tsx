@@ -38,6 +38,7 @@ export const AccessibilitySettings: React.FC<AccessibilitySettingsProps> = ({
           onChange={(e) =>
             onUpdate("highContrastMode", e.currentTarget.checked)
           }
+          disabled
         />
 
         <Switch
@@ -55,7 +56,11 @@ export const AccessibilitySettings: React.FC<AccessibilitySettingsProps> = ({
             "settings.accessibility.visual.letterSpacing.description"
           )}
           value={settings.letterSpacing}
-          onChange={(val) => onUpdate("letterSpacing", Number(val))}
+          onChange={(val) => {
+            const parsed = typeof val === "number" ? val : Number(val);
+            if (val === "" || Number.isNaN(parsed)) return;
+            onUpdate("letterSpacing", parsed);
+          }}
           min={0}
           max={2}
           step={0.1}
@@ -69,7 +74,11 @@ export const AccessibilitySettings: React.FC<AccessibilitySettingsProps> = ({
             "settings.accessibility.visual.lineHeight.description"
           )}
           value={settings.lineHeight}
-          onChange={(val) => onUpdate("lineHeight", Number(val))}
+          onChange={(val) => {
+            const parsed = typeof val === "number" ? val : Number(val);
+            if (val === "" || Number.isNaN(parsed)) return;
+            onUpdate("lineHeight", parsed);
+          }}
           min={1.0}
           max={2.0}
           step={0.1}
@@ -146,6 +155,7 @@ export const AccessibilitySettings: React.FC<AccessibilitySettingsProps> = ({
           ]}
           value={settings.animationSpeed}
           onChange={(val) => val && onUpdate("animationSpeed", val as any)}
+          disabled
         />
 
         <Switch
@@ -155,6 +165,7 @@ export const AccessibilitySettings: React.FC<AccessibilitySettingsProps> = ({
           )}
           checked={settings.reduceMotion}
           onChange={(e) => onUpdate("reduceMotion", e.currentTarget.checked)}
+          disabled
         />
       </SettingGroup>
     </Stack>

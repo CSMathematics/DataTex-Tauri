@@ -93,7 +93,7 @@ export const PL_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `Ścieżka pliku wykonywalnego ${compilerLabel}`,
     autoDetectPlaceholder: 'Wykryj automatycznie z PATH',
     selectExecutableTitle: compilerLabel => `Wybierz plik wykonywalny ${compilerLabel}`,
-    browse: 'Przeglądaj...',
+    browse: 'Przeglądaj',
     clearPath: compilerLabel => `Wyczyść ścieżkę pliku wykonywalnego ${compilerLabel}`,
   },
   export: {

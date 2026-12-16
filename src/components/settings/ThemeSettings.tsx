@@ -38,6 +38,7 @@ export const ThemeSettings: React.FC<ThemeSettingsProps> = ({
     onRemoveCustomTheme(id);
     if (settings.uiTheme === id) {
       onUpdateUi("dark-blue");
+      onUpdateCustomThemeOverride(undefined);
     }
   };
 
@@ -75,7 +76,11 @@ export const ThemeSettings: React.FC<ThemeSettingsProps> = ({
           },
         ]}
         value={settings.uiTheme}
-        onChange={(val) => val && onUpdateUi(val)}
+        onChange={(val) => {
+          if (!val) return;
+          onUpdateUi(val);
+          onUpdateCustomThemeOverride(undefined);
+        }}
         renderOption={({ option }) => {
           const isCustom = settings.customThemes?.some(
             (t) => t.id === option.value
@@ -102,6 +107,7 @@ export const ThemeSettings: React.FC<ThemeSettingsProps> = ({
         settings={settings}
         onUpdateOverride={onUpdateCustomThemeOverride}
         onSaveTheme={onAddCustomTheme}
+        onUpdateUi={onUpdateUi}
       />
     </Stack>
   );

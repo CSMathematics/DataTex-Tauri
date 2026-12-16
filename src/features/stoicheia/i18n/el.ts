@@ -93,7 +93,7 @@ export const EL_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `Διαδρομή εκτελέσιμου ${compilerLabel}`,
     autoDetectPlaceholder: 'Αυτόματος εντοπισμός από PATH',
     selectExecutableTitle: compilerLabel => `Επιλογή εκτελέσιμου ${compilerLabel}`,
-    browse: 'Αναζήτηση…',
+    browse: 'Αναζήτηση',
     clearPath: compilerLabel => `Καθαρισμός διαδρομής εκτελέσιμου ${compilerLabel}`,
   },
   export: {

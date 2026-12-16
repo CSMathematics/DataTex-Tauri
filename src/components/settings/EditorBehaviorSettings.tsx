@@ -35,7 +35,11 @@ export const EditorBehaviorSettings: React.FC<EditorBehaviorSettingsProps> = ({
             "settings.editorBehavior.formatting.tabSize.description"
           )}
           value={settings.tabSize}
-          onChange={(val) => onUpdate("tabSize", Number(val))}
+          onChange={(val) => {
+            const parsed = typeof val === "number" ? val : Number(val);
+            if (val === "" || Number.isNaN(parsed)) return;
+            onUpdate("tabSize", parsed);
+          }}
           min={2}
           max={8}
         />
@@ -78,6 +82,7 @@ export const EditorBehaviorSettings: React.FC<EditorBehaviorSettingsProps> = ({
           onChange={(e) =>
             onUpdate("autoCloseLatexEnv", e.currentTarget.checked)
           }
+          disabled
         />
 
         <Switch

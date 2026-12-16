@@ -1383,17 +1383,20 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
         <Group justify="space-between" align="flex-start" flex="0 0 auto">
           <Box>
             <Group gap="xs">
-              <FontAwesomeIcon icon={faBookOpen} />
+              <FontAwesomeIcon
+                icon={faBookOpen}
+                style={{ fontSize: "var(--mantine-h3-font-size)" }}
+              />
               <Title order={3}>
                 {t("bibliography.workspace.title", {
-                  defaultValue: "Bibliography Workspace",
+                  defaultValue: "Bibliography",
                 })}
               </Title>
             </Group>
             <Text size="sm" c="dimmed">
               {t("bibliography.workspace.subtitle", {
                 defaultValue:
-                  "Manage parsed bibliography entries across all loaded collections.",
+                  "Parsed entries from every loaded collection.",
               })}
             </Text>
           </Box>
@@ -1484,6 +1487,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
           <Paper
             withBorder
             p="sm"
+            radius={21}
             style={{ width: 280, minWidth: 240, overflow: "hidden" }}
           >
             <Stack h="100%" gap="sm">
@@ -1491,7 +1495,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                 size="xs"
                 leftSection={<FontAwesomeIcon icon={faMagnifyingGlass} />}
                 placeholder={t("bibliography.workspace.searchPlaceholder", {
-                  defaultValue: "Search key, author, title, year, DOI…",
+                  defaultValue: "Search key, author, title, year, DOI",
                 })}
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
@@ -1551,7 +1555,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               )}
               <Divider />
               <Stack gap={6}>
-                <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                <Text size="xs" fw={500} c="dimmed">
                   {t("bibliography.workspace.doiLookup", {
                     defaultValue: "DOI lookup",
                   })}
@@ -1560,7 +1564,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                   <TextInput
                     size="xs"
                     style={{ flex: 1 }}
-                    placeholder="10.xxxx/..."
+                    placeholder="10.1234/abcde"
                     value={doiQuery}
                     onChange={(event) => {
                       setDoiQuery(event.currentTarget.value);
@@ -1606,7 +1610,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                   </Button>
                 </Group>
                 {doiLookup && (
-                  <Card withBorder p="xs">
+                  <Card withBorder p="xs" radius="md">
                     <Stack gap={4}>
                       <Group justify="space-between" gap={4}>
                         <Badge size="xs" variant="light" color="blue">
@@ -1616,7 +1620,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                           @{doiLookup.entry_type}
                         </Badge>
                       </Group>
-                      <Text size="xs" fw={600} lineClamp={2}>
+                      <Text size="xs" fw={500} lineClamp={2}>
                         {doiLookup.fields.title || doiLookup.doi}
                       </Text>
                       <Text size="xs" c="dimmed" lineClamp={1}>
@@ -1635,7 +1639,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               </Stack>
               <Divider />
               <Stack gap={4}>
-                <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                <Text size="xs" fw={500} c="dimmed">
                   {t("bibliography.workspace.smartViews", {
                     defaultValue: "Smart views",
                   })}
@@ -1671,7 +1675,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	              <Stack gap="xs">
 	                <Group justify="space-between" gap="xs">
 	                  <Box>
-	                    <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+	                    <Text size="xs" fw={500} c="dimmed">
 	                      Team federation
 	                    </Text>
 	                    <Text size="xs" c="dimmed">
@@ -1732,7 +1736,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                    <TextInput
 	                      size="xs"
 	                      label="Remote URL or path"
-	                      placeholder="file:///shared/refs, Git URL, or Zotero library ID"
+	                      placeholder="file:///shared/refs"
 	                      value={federationRemoteUrl}
 	                      onChange={(event) =>
 	                        setFederationRemoteUrl(event.currentTarget.value)
@@ -1794,14 +1798,14 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	              </Stack>
 	              <Divider />
 	              <Group justify="space-between">
-                <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                <Text size="xs" fw={500} c="dimmed">
                   {t("bibliography.workspace.sourceFiles", {
                     defaultValue: "Source files",
                   })}
                 </Text>
                 {loading && <Loader size="xs" />}
               </Group>
-              <ScrollArea style={{ flex: 1 }}>
+              <ScrollArea overscrollBehavior="contain" style={{ flex: 1 }}>
                 <Stack gap={6}>
                   {sources.length === 0 ? (
                     <Text size="sm" c="dimmed">
@@ -1816,6 +1820,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                         key={source.id}
                         withBorder
                         p="xs"
+                        radius="md"
                         style={{
                           cursor: "pointer",
                           background:
@@ -1827,7 +1832,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                       >
                         <Group justify="space-between" gap="xs" wrap="nowrap">
                           <Box style={{ minWidth: 0 }}>
-                            <Text size="sm" fw={600} truncate>
+                            <Text size="sm" fw={500} truncate>
                               {sourceLabel(source)}
                             </Text>
                             <Text size="xs" c="dimmed" truncate>
@@ -1859,7 +1864,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
           >
             <Group justify="space-between" p="sm">
               <Box>
-                <Text fw={700}>
+                <Text fw={500}>
                   {t("bibliography.workspace.results", {
                     defaultValue: "Entries",
                   })}
@@ -2032,7 +2037,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                           />
                         </Table.Td>
                         <Table.Td>
-                          <Text size="sm" fw={600}>
+                          <Text size="sm" fw={500}>
                             {entry.citation_key}
                           </Text>
                         </Table.Td>
@@ -2074,7 +2079,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               {!loading && entries.length === 0 && (
                 <Text size="sm" c="dimmed" ta="center" py="xl">
                   {t("bibliography.workspace.noEntries", {
-                    defaultValue: "No bibliography entries match the filters.",
+                    defaultValue: "No entries match the filters",
                   })}
                 </Text>
               )}
@@ -2084,6 +2089,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
           <Paper
             withBorder
             p="sm"
+            radius={28}
             style={{
               width: 380,
               minWidth: 320,
@@ -2097,13 +2103,14 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               type="always"
               offsetScrollbars
               scrollbarSize={8}
+              overscrollBehavior="contain"
               style={{ flex: 1, height: "100%", minHeight: 0 }}
             >
               {selectedEntry && draft ? (
                 <Stack gap="sm">
                   <Group gap="xs">
                     <FontAwesomeIcon icon={faDatabase} />
-                    <Text fw={700}>{selectedEntry.citation_key}</Text>
+                    <Text fw={500}>{selectedEntry.citation_key}</Text>
                     <Badge size="xs" variant="light">
                       @{selectedEntry.entry_type}
                     </Badge>
@@ -2118,10 +2125,10 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                         : undefined
                     }
                   />
-                  <Card withBorder p="xs" radius="md">
+                  <Card withBorder p="xs" radius={15}>
                     <Group justify="space-between" align="end" gap="xs">
                       <Box>
-                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                        <Text size="xs" fw={500} c="dimmed">
                           Citation preview
                         </Text>
                         <Text size="xs" c="dimmed">
@@ -2167,10 +2174,10 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                      </Text>
 		                    )}
 		                  </Card>
-		                  <Card withBorder p="xs" radius="md">
+		                  <Card withBorder p="xs" radius={15}>
 		                    <Group justify="space-between" gap="xs">
 		                      <Box>
-		                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+		                        <Text size="xs" fw={500} c="dimmed">
 		                          Citation graph
 		                        </Text>
 		                        <Text size="xs" c="dimmed">
@@ -2199,7 +2206,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                        </Text>
 		                      ) : (
 		                        <>
-		                          <Text size="xs" fw={700} c="dimmed">
+		                          <Text size="xs" fw={500} c="dimmed">
 		                            Used by
 		                          </Text>
 		                          {citationGraph?.used_by.slice(0, 6).map((usage) => (
@@ -2211,7 +2218,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                            >
 		                              <Group justify="space-between" gap="xs" wrap="nowrap">
 		                                <Box style={{ minWidth: 0 }}>
-		                                  <Text size="sm" fw={600} truncate>
+		                                  <Text size="sm" fw={500} truncate>
 		                                    {usage.resource_title ||
 		                                      fileNameFromPath(usage.resource_path)}
 		                                  </Text>
@@ -2252,7 +2259,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                            citationGraph.related_entries.length > 0 && (
 		                              <>
 		                                <Divider />
-		                                <Text size="xs" fw={700} c="dimmed">
+		                                <Text size="xs" fw={500} c="dimmed">
 		                                  Co-cited entries
 		                                </Text>
 		                                {citationGraph.related_entries
@@ -2288,7 +2295,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                                              </Badge>
 		                                            )}
 		                                          </Group>
-		                                          <Text size="sm" fw={600} truncate mt={4}>
+		                                          <Text size="sm" fw={500} truncate mt={4}>
 		                                            {related.citation_key}
 		                                          </Text>
 		                                          <Text size="xs" c="dimmed" lineClamp={1}>
@@ -2308,10 +2315,10 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 		                      )}
 		                    </Stack>
 		                  </Card>
-		                  <Card withBorder p="xs" radius="md">
+		                  <Card withBorder p="xs" radius={15}>
 	                    <Group justify="space-between" gap="xs">
 	                      <Box>
-	                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+	                        <Text size="xs" fw={500} c="dimmed">
 	                          PDF attachments
 	                        </Text>
 	                        <Text size="xs" c="dimmed">
@@ -2332,7 +2339,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                        <Group gap="xs">
 	                          <Loader size="xs" />
 	                          <Text size="xs" c="dimmed">
-	                            Loading attachments...
+	                            Loading attachments
 	                          </Text>
 	                        </Group>
 	                      ) : entryAttachments.length === 0 ? (
@@ -2364,7 +2371,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                                    </Badge>
 	                                  )}
 	                                </Group>
-	                                <Text size="sm" fw={600} truncate mt={4}>
+	                                <Text size="sm" fw={500} truncate mt={4}>
 	                                  {attachment.title ||
 	                                    fileNameFromPath(attachment.path)}
 	                                </Text>
@@ -2423,10 +2430,10 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                      )}
 	                    </Stack>
 	                  </Card>
-	                  <Card withBorder p="xs" radius="md">
+	                  <Card withBorder p="xs" radius={15}>
 	                    <Group justify="space-between" gap="xs">
 	                      <Box>
-	                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+	                        <Text size="xs" fw={500} c="dimmed">
 	                          PDF annotation links
 	                        </Text>
 	                        <Text size="xs" c="dimmed">
@@ -2494,7 +2501,6 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                            {annotation.selected_text && (
 	                              <Text
 	                                size="sm"
-	                                fs="italic"
 	                                style={{
 	                                  whiteSpace: "pre-wrap",
 	                                  overflowWrap: "anywhere",
@@ -2670,10 +2676,10 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                      )}
 	                    </Stack>
 	                  </Card>
-	                  <Card withBorder p="xs" radius="md">
+	                  <Card withBorder p="xs" radius={15}>
 	                    <Group justify="space-between" gap="xs">
 	                      <Box>
-	                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+	                        <Text size="xs" fw={500} c="dimmed">
 	                          Research notes
 	                        </Text>
 	                        <Text size="xs" c="dimmed">
@@ -2756,7 +2762,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
 	                        minRows={3}
 	                        autosize
 	                        label={editingNoteId ? "Edit note" : "New note"}
-	                        placeholder="Add a reading note, quote, idea, or follow-up task..."
+	                        placeholder="Add a reading note, quote, or task"
 	                        value={noteDraft}
 	                        onChange={(event) =>
 	                          setNoteDraft(event.currentTarget.value)
@@ -2824,7 +2830,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                     <TextInput
                       size="xs"
                       label="Add tag"
-                      placeholder="For example, algebra"
+                      placeholder="Algebra"
                       value={entryTagInput}
                       onChange={(event) =>
                         setEntryTagInput(event.currentTarget.value)
@@ -2922,7 +2928,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                           );
                         })}
                         <Divider />
-                        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                        <Text size="xs" fw={500} c="dimmed">
                           Custom fields
                         </Text>
                         {Object.keys(draft.fields)
@@ -2971,7 +2977,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
                           <TextInput
                             size="xs"
                             label="Add field"
-                            placeholder="For example, pages"
+                            placeholder="Pages"
                             value={newFieldName}
                             onChange={(event) =>
                               setNewFieldName(event.currentTarget.value)
@@ -3044,7 +3050,7 @@ export const BibliographyWorkspace: React.FC<BibliographyWorkspaceProps> = ({
               ) : (
                 <Text size="sm" c="dimmed">
                   {t("bibliography.workspace.selectEntry", {
-                    defaultValue: "Select an entry to inspect its metadata.",
+                    defaultValue: "Select an entry to view its metadata",
                   })}
                 </Text>
               )}
@@ -3464,7 +3470,7 @@ function Detail({ label, value }: { label: string; value?: string | null }) {
   if (!value) return null;
   return (
     <Box>
-      <Text size="xs" fw={700} c="dimmed">
+      <Text size="xs" fw={500} c="dimmed">
         {label}
       </Text>
       <Text size="sm" style={{ overflowWrap: "anywhere" }}>

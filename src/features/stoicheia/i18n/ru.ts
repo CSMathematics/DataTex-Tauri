@@ -93,7 +93,7 @@ export const RU_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `Путь к исполняемому файлу ${compilerLabel}`,
     autoDetectPlaceholder: 'Автоопределение из PATH',
     selectExecutableTitle: compilerLabel => `Выбрать исполняемый файл ${compilerLabel}`,
-    browse: 'Обзор...',
+    browse: 'Обзор',
     clearPath: compilerLabel => `Очистить путь к исполняемому файлу ${compilerLabel}`,
   },
   export: {

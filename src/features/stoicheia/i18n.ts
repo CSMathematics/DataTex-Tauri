@@ -576,7 +576,7 @@ export const SETTINGS_PAGE_TRANSLATIONS: Record<AppLanguage, SettingsPageTransla
       executablePath: compilerLabel => `${compilerLabel} executable path`,
       autoDetectPlaceholder: 'Auto-detect from PATH',
       selectExecutableTitle: compilerLabel => `Select ${compilerLabel} executable`,
-      browse: 'Browse…',
+      browse: 'Browse',
       clearPath: compilerLabel => `Clear ${compilerLabel} executable path`,
     },
     export: {

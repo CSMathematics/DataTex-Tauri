@@ -48,6 +48,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { EmptyState } from "../ui";
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { useSettingsStore } from "../../stores/settingsStore";
 import {
   useInsertBasketStore,
   type InsertBasketItem,
@@ -208,7 +209,11 @@ export const DatabaseView = React.memo(
       column: null,
       direction: null,
     });
-    const [viewMode, setViewMode] = useState<"table" | "graph">("table");
+    const [viewMode, setViewMode] = useState<"table" | "graph">(() =>
+      useSettingsStore.getState().settings.database.defaultView === "graph"
+        ? "graph"
+        : "table",
+    );
     const [showColumnFilters, setShowColumnFilters] = useState(false);
     const scrollViewportRef = useRef<HTMLDivElement>(null);
     const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});

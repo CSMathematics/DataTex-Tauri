@@ -155,16 +155,3 @@ const getMonacoKeyCode = (
       return 0;
   }
 };
-
-/**
- * Checks if a KeyboardEvent matches a configured shortcut string.
- */
-export const isShortcutMatch = (
-  e: KeyboardEvent | React.KeyboardEvent,
-  shortcut: string
-): boolean => {
-  if (!shortcut) return false;
-  // Simple comparison of standardized strings
-  // Note: getShortcutFromEvent handles normalizing the current event
-  return getShortcutFromEvent(e) === shortcut;
-};

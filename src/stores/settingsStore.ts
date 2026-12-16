@@ -298,7 +298,6 @@ interface SettingsState {
   resetAllLatexSyntaxColors: () => void;
   updateShortcut: (id: string, keys: string) => void;
   resetShortcuts: () => void;
-  resetSettings: () => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -621,8 +620,6 @@ export const useSettingsStore = create<SettingsState>()(
             shortcuts: DEFAULT_SETTINGS.shortcuts,
           },
         })),
-
-      resetSettings: () => set({ settings: DEFAULT_SETTINGS }),
     }),
     {
       name: "app-settings-store", // unique name
@@ -638,6 +635,18 @@ export const useSettingsStore = create<SettingsState>()(
         const mergedSettings = {
           ...DEFAULT_SETTINGS,
           ...loadedSettings,
+          editor: {
+            ...DEFAULT_SETTINGS.editor,
+            ...(loadedSettings.editor || {}),
+          },
+          editorBehavior: {
+            ...DEFAULT_SETTINGS.editorBehavior,
+            ...(loadedSettings.editorBehavior || {}),
+          },
+          pdfViewer: {
+            ...DEFAULT_SETTINGS.pdfViewer,
+            ...(loadedSettings.pdfViewer || {}),
+          },
           texEngine: {
             ...DEFAULT_SETTINGS.texEngine,
             ...(loadedSettings.texEngine || {}),
@@ -645,6 +654,18 @@ export const useSettingsStore = create<SettingsState>()(
           compilation: {
             ...DEFAULT_SETTINGS.compilation,
             ...(loadedSettings.compilation || {}),
+          },
+          database: {
+            ...DEFAULT_SETTINGS.database,
+            ...(loadedSettings.database || {}),
+          },
+          accessibility: {
+            ...DEFAULT_SETTINGS.accessibility,
+            ...(loadedSettings.accessibility || {}),
+          },
+          general: {
+            ...DEFAULT_SETTINGS.general,
+            ...(loadedSettings.general || {}),
           },
           latexSyntaxHighlighting: sanitizeLatexSyntaxHighlightingSettings(
             loadedSettings.latexSyntaxHighlighting,
@@ -659,6 +680,12 @@ export const useSettingsStore = create<SettingsState>()(
           ...currentState,
           settings: mergedSettings,
         };
+      },
+      onRehydrateStorage: () => (state) => {
+        const language = state?.settings?.general?.language;
+        if (language && i18n.language !== language) {
+          void i18n.changeLanguage(language);
+        }
       },
     }
   )

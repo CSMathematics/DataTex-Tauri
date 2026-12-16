@@ -91,6 +91,9 @@ import {
   configureLatexMonaco,
 } from "./services/latexMonaco";
 import { useSettings } from "./hooks/useSettings";
+import { useSettingsStore } from "./stores/settingsStore";
+import { getShortcutFromEvent } from "./utils/ShortcutUtils";
+import i18n from "./i18n";
 
 import { TexlabLspClient } from "./services/lspClient";
 import {
@@ -358,6 +361,7 @@ export default function App() {
   } | null>(null);
   const fileSaveQueueRef = useRef(new Map<string, Promise<boolean>>());
   const editorRef = useRef<any>(null);
+  const compileActiveFileRef = useRef<(() => Promise<void>) | null>(null);
   const [activeView, applyActiveView] = useState<ViewType>("editor");
   const activeViewRef = useRef<ViewType>(activeView);
   const preambleNavigationGuard = useRef<((next: () => void) => void) | null>(null);
@@ -484,7 +488,9 @@ export default function App() {
   >("bottom");
 
   // --- Right Sidebar (ResourceInspector) State ---
-  const [showRightSidebar, setShowRightSidebar] = useState(false);
+  const [showRightSidebar, setShowRightSidebar] = useState(() =>
+    useSettingsStore.getState().settings.pdfViewer.showByDefault,
+  );
   const [basketPreviewRequest, setBasketPreviewRequest] = useState(0);
 
   // --- Database Logic: Auto-open table when collection checked ---
@@ -513,6 +519,52 @@ export default function App() {
       setShowRightSidebar(false);
     }
   }, [tabs]);
+
+  // Ask before closing the window when there are unsaved changes.
+  useEffect(() => {
+    if (!settings.general.confirmOnExit) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const hasUnsaved = () =>
+      useTabsStore
+        .getState()
+        .tabs.some((tab) => Boolean(tab.isDirty || tab.metadataDirty));
+    const isNative = "__TAURI_INTERNALS__" in window;
+
+    if (isNative) {
+      import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => {
+          if (disposed) return;
+          return getCurrentWindow()
+            .onCloseRequested((event) => {
+              if (!hasUnsaved()) return;
+              const ok = window.confirm(
+                i18n.t("settings.general.confirmOnExit.description"),
+              );
+              if (!ok) event.preventDefault();
+            })
+            .then((stop) => {
+              if (disposed) stop();
+              else unlisten = stop;
+            });
+        })
+        .catch(() => {});
+    } else {
+      const onBeforeUnload = (event: BeforeUnloadEvent) => {
+        if (!hasUnsaved()) return;
+        event.preventDefault();
+        event.returnValue = "";
+      };
+      window.addEventListener("beforeunload", onBeforeUnload);
+      unlisten = () =>
+        window.removeEventListener("beforeunload", onBeforeUnload);
+    }
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [settings.general.confirmOnExit]);
 
   // --- Template Modal State ---
   const [showTemplateModal, setShowTemplateModal] = useState(false);
@@ -552,6 +604,17 @@ export default function App() {
 
   // --- Derived State (UI) ---from Zustand selectors) ---
   const activeTab = useActiveTab();
+
+  // Show the PDF panel by default when a .tex file becomes active.
+  useEffect(() => {
+    if (!settings.pdfViewer.showByDefault) return;
+    if (
+      activeTab?.type === "editor" &&
+      activeTab.id.toLowerCase().endsWith(".tex")
+    ) {
+      setShowRightSidebar(true);
+    }
+  }, [activeTab?.id, activeTab?.type, settings.pdfViewer.showByDefault]);
   const [compileEngineOverride, setCompileEngineOverride] = useState<string>();
   const activeFileBuildCommand = useDatabaseStore((state) => (
     state.resources.find(({ path }) => path === activeTab?.id) ??
@@ -645,7 +708,10 @@ export default function App() {
 
   // --- Helper: Save File ---
   const handleSave = useCallback(
-    async (tabId?: string): Promise<boolean> => {
+    async (
+      tabId?: string,
+      options?: { skipCompileOnSave?: boolean },
+    ): Promise<boolean> => {
       const tabsState = useTabsStore.getState();
       const targetId = tabId || tabsState.activeTabId;
       const tab = tabsState.tabs.find((candidate) => candidate.id === targetId);
@@ -667,7 +733,7 @@ export default function App() {
         updateTabContent(targetId, contentToSave);
       }
 
-      return persistTabSource(targetId, contentToSave, () => {
+      const saved = await persistTabSource(targetId, contentToSave, () => {
         const currentState = useTabsStore.getState();
         const currentTab = currentState.tabs.find(
           (candidate) => candidate.id === targetId,
@@ -682,6 +748,23 @@ export default function App() {
         }
         return currentTab.content ?? "";
       });
+
+      if (saved && !options?.skipCompileOnSave) {
+        const { compilation } = useSettingsStore.getState().settings;
+        const currentState = useTabsStore.getState();
+        const savedTab = currentState.tabs.find(
+          (candidate) => candidate.id === targetId,
+        );
+        if (
+          compilation.compileOnSave &&
+          savedTab?.type === "editor" &&
+          currentState.activeTabId === targetId &&
+          targetId.toLowerCase().endsWith(".tex")
+        ) {
+          void compileActiveFileRef.current?.();
+        }
+      }
+      return saved;
     },
     [persistTabSource, updateTabContent],
   );
@@ -1281,7 +1364,7 @@ export default function App() {
   } = useCompilation({
     activeTab,
     isTexFile,
-    onSave: handleSave,
+    onSave: (id) => handleSave(id, { skipCompileOnSave: true }),
     setCompileError: (msg) => {
       console.error("Compile Error:", msg);
       if (msg) {
@@ -1299,6 +1382,7 @@ export default function App() {
     () => handleCompile(compileEngineOverride),
     [compileEngineOverride, handleCompile],
   );
+  compileActiveFileRef.current = compileActiveFile;
 
   // --- PDF Hook ---
   const handleTogglePdf = useCallback(() => {
@@ -2059,23 +2143,84 @@ export default function App() {
     }
   }, [activeActivity, activeTabId, tabs]);
 
-  // Keyboard shortcut: Ctrl+Shift+N for New from Template
+  // Global keyboard shortcuts configured in Settings.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof Element &&
-        e.target.closest(".stoicheia-scope")
-      ) {
+      // A focused editor, input or dialog may already have handled the key.
+      if (e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest(".stoicheia-scope")) return;
+      const inMonaco = Boolean(target?.closest(".monaco-editor"));
+      const inEditableOrDialog = Boolean(
+        target?.closest(
+          "input, textarea, select, [contenteditable='true'], [role='dialog']",
+        ),
+      );
+      const hasModifier = e.ctrlKey || e.altKey || e.metaKey;
+      // Keep typing intact: inside inputs and dialogs only modifier shortcuts run.
+      if (inEditableOrDialog && !hasModifier) return;
+      const keys = useSettingsStore.getState().settings.shortcuts;
+      const matches = (action: string) => {
+        const configured = keys[action];
+        return Boolean(configured) && getShortcutFromEvent(e) === configured;
+      };
+
+      if (matches("view.openSettings")) {
+        e.preventDefault();
+        handleToggleSidebar("settings");
         return;
       }
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") {
+      if (matches("view.toggleSidebar")) {
+        e.preventDefault();
+        setIsSidebarOpen((previous) => !previous);
+        return;
+      }
+      if (matches("file.newTemplate")) {
         e.preventDefault();
         setShowTemplateModal(true);
+        return;
+      }
+      if (matches("compilation.build")) {
+        e.preventDefault();
+        void compileActiveFile();
+        return;
+      }
+      if (matches("editor.find")) {
+        e.preventDefault();
+        editorRef.current?.getAction?.("actions.find")?.run?.();
+        return;
+      }
+      if (matches("editor.replace")) {
+        e.preventDefault();
+        editorRef.current
+          ?.getAction?.("editor.action.startFindReplaceAction")
+          ?.run?.();
+        return;
+      }
+      if (matches("file.saveAll")) {
+        e.preventDefault();
+        const dirty = useTabsStore
+          .getState()
+          .tabs.filter((tab) => tab.type === "editor" && tab.isDirty);
+        void Promise.all(dirty.map((tab) => handleSave(tab.id)));
+        return;
+      }
+      if (matches("file.closeTab")) {
+        e.preventDefault();
+        const activeId = useTabsStore.getState().activeTabId;
+        void handleCloseTab(activeId);
+        return;
+      }
+      if (matches("file.save")) {
+        // Monaco registers its own save command from the same setting.
+        if (inMonaco) return;
+        e.preventDefault();
+        void handleSave();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [handleToggleSidebar, handleSave, handleCloseTab, compileActiveFile]);
 
   // Auto SyncTeX forward when "scroll sync" is enabled. Cursor moves are
   // throttled, then debounced so typing does not spam synctex commands.
@@ -3491,6 +3636,7 @@ export default function App() {
                           onOpenRecent={handleOpenRecent}
                           onOpenDatabase={handleOpenDatabase}
                                                     editorSettings={editorSettingsMemo}
+                          shortcuts={settings.shortcuts}
                           logEntries={logEntries}
                           showLogPanel={showLogPanel}
                           onCloseLogPanel={handleCloseLogPanel}
@@ -3544,6 +3690,7 @@ export default function App() {
                           onOpenDatabase={handleOpenDatabase}
                                                     onOpenTemplateModal={handleOpenTemplateModal}
                           editorSettings={editorSettingsMemo}
+                          shortcuts={settings.shortcuts}
                           logEntries={logEntries}
                           showLogPanel={showLogPanel}
                           onCloseLogPanel={handleCloseLogPanel}

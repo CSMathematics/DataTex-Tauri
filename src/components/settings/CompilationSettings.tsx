@@ -60,10 +60,15 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
             "settings.compilation.buildBehavior.timeout.description"
           )}
           value={settings.timeout}
-          onChange={(val) => onUpdate("timeout", Number(val))}
+          onChange={(val) => {
+            const parsed = typeof val === "number" ? val : Number(val);
+            if (val === "" || Number.isNaN(parsed)) return;
+            onUpdate("timeout", parsed);
+          }}
           min={30}
           max={300}
           suffix=" sec"
+          disabled
         />
       </SettingGroup>
 
@@ -94,6 +99,7 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
           ]}
           value={settings.buildDirectory}
           onChange={(val) => val && onUpdate("buildDirectory", val as any)}
+          disabled
         />
 
         {settings.buildDirectory === "custom" && (
@@ -107,6 +113,7 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
             value={settings.customBuildPath}
             onChange={(e) => onUpdate("customBuildPath", e.currentTarget.value)}
             placeholder="./custom-build"
+            disabled
           />
         )}
 
@@ -117,6 +124,7 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
           )}
           checked={settings.cleanAuxFiles}
           onChange={(e) => onUpdate("cleanAuxFiles", e.currentTarget.checked)}
+          disabled
         />
       </SettingGroup>
 
@@ -167,7 +175,11 @@ export const CompilationSettings: React.FC<CompilationSettingsProps> = ({
             "settings.compilation.errorHandling.maxErrors.description"
           )}
           value={settings.maxErrors}
-          onChange={(val) => onUpdate("maxErrors", Number(val))}
+          onChange={(val) => {
+            const parsed = typeof val === "number" ? val : Number(val);
+            if (val === "" || Number.isNaN(parsed)) return;
+            onUpdate("maxErrors", parsed);
+          }}
           min={10}
           max={100}
         />

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Code2, Crosshair, Download, FileCode2, FolderOpen, Grid3x3, Monitor, Palette, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Code2, Download, FileCode2, FolderOpen, Grid3x3, Monitor, Palette, RotateCcw, X } from 'lucide-react';
 import { open as showTauriOpenDialog } from '@tauri-apps/plugin-dialog';
 import { useShallow } from 'zustand/react/shallow';
 import { APP_LANGUAGE_OPTIONS, getSettingsPageTranslation, type AppLanguage } from '../i18n';
@@ -22,7 +22,7 @@ const settingsTabItems = [
 
 type SettingsTab = typeof settingsTabItems[number]['id'];
 
-const checkboxClassName = 'mt-0.5 h-4 w-4 accent-indigo-500';
+const checkboxClassName = 'mt-0.5 h-4 w-4';
 const optionBoxClassName = 'flex items-start gap-3 rounded-lg border theme-border bg-[var(--surface)] p-3 text-sm';
 
 const formatPercent = (value: number) => `${Math.round(value * 100)}%`;
@@ -105,25 +105,25 @@ export function SettingsPage({
       <div className="settings-shell mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="theme-muted text-[10px] font-bold uppercase tracking-[0.18em]">{t.header.eyebrow}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight">{t.header.title}</h1>
+            <p className="theme-muted text-xs font-medium">{t.header.eyebrow}</p>
+            <h1 className="mt-1 text-2xl font-medium">{t.header.title}</h1>
             <p className="theme-muted mt-1 text-sm">{t.header.description}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border theme-border px-3 text-xs font-semibold hover:bg-[var(--hover)]"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border theme-border px-3 text-xs font-medium hover:bg-[var(--hover)]"
             >
-              <ArrowLeft size={15} />
+              <ArrowLeft size={16} />
               {t.header.back}
             </button>
             <button
               type="button"
               onClick={resetPreferences}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 text-xs font-semibold text-amber-500 hover:bg-amber-500/15"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border theme-border px-3 text-xs font-medium hover:bg-[var(--hover)]"
             >
-              <RotateCcw size={15} />
+              <RotateCcw size={16} />
               {t.header.reset}
             </button>
           </div>
@@ -145,7 +145,7 @@ export function SettingsPage({
                 >
                   <span className="settings-tab-icon"><Icon size={16} /></span>
                   <span className="min-w-0">
-                    <span className="block text-sm font-semibold">{tab.label}</span>
+                    <span className="block text-sm font-medium">{tab.label}</span>
                     <span className="settings-tab-description">{tab.description}</span>
                   </span>
                 </button>
@@ -157,21 +157,18 @@ export function SettingsPage({
             {activeTab === 'general' && (
               <div className="grid gap-4 lg:grid-cols-2">
                 <section className="property-card space-y-4">
-                  <div className="flex items-center gap-3">
-                    <span className="settings-section-icon text-blue-500"><Palette size={19} /></span>
-                    <div>
-                      <h2 className="text-sm font-semibold">{t.general.appearanceTitle}</h2>
-                      <p className="theme-muted text-xs">{t.general.appearanceDescription}</p>
-                    </div>
+                  <div>
+                    <h2 className="text-sm font-medium">{t.general.appearanceTitle}</h2>
+                    <p className="theme-muted text-xs">{t.general.appearanceDescription}</p>
                   </div>
                   {embedded ? (
                     <div className="rounded-lg border theme-border bg-[var(--surface)] p-3">
-                      <p className="text-sm font-semibold">DataTeX</p>
+                      <p className="text-sm font-medium">DataTeX</p>
                       <p className="theme-muted mt-1 text-xs">{managedByDataTex}</p>
                       {onOpenHostSettings && (
                         <button
                           type="button"
-                          className="mt-3 inline-flex h-8 items-center rounded-lg border theme-border px-3 text-xs font-semibold hover:bg-[var(--hover)]"
+                          className="mt-3 inline-flex h-8 items-center rounded-lg border theme-border px-3 text-xs font-medium hover:bg-[var(--hover)]"
                           onClick={onOpenHostSettings}
                         >
                           {language === 'el' ? 'Άνοιγμα ρυθμίσεων DataTeX' : 'Open DataTeX settings'}
@@ -212,12 +209,9 @@ export function SettingsPage({
                 </section>
 
                 <section className="property-card space-y-3">
-                  <div className="flex items-center gap-3">
-                    <span className="settings-section-icon text-emerald-500"><Monitor size={19} /></span>
-                    <div>
-                      <h2 className="text-sm font-semibold">{t.general.currentDefaultsTitle}</h2>
-                      <p className="theme-muted text-xs">{t.general.currentDefaultsDescription}</p>
-                    </div>
+                  <div>
+                    <h2 className="text-sm font-medium">{t.general.currentDefaultsTitle}</h2>
+                    <p className="theme-muted text-xs">{t.general.currentDefaultsDescription}</p>
                   </div>
                   <div className="settings-readout-grid">
                     <span>{t.general.editorWidth}</span><strong>{editorWidthPercent}%</strong>
@@ -231,12 +225,9 @@ export function SettingsPage({
 
             {activeTab === 'editor' && (
               <section className="property-card space-y-5">
-                <div className="flex items-center gap-3">
-                  <span className="settings-section-icon text-cyan-500"><Code2 size={19} /></span>
-                  <div>
-                    <h2 className="text-sm font-semibold">{t.editor.title}</h2>
-                    <p className="theme-muted text-xs">{t.editor.description}</p>
-                  </div>
+                <div>
+                  <h2 className="text-sm font-medium">{t.editor.title}</h2>
+                  <p className="theme-muted text-xs">{t.editor.description}</p>
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-2">
@@ -255,7 +246,7 @@ export function SettingsPage({
                           onChange={event => updateEditorWidth(event.target.value)}
                         />
                       </label>
-                      <span className="theme-muted pb-2 text-xs font-semibold">{editorWidthPercent}%</span>
+                      <span className="theme-muted pb-2 text-xs font-medium tabular-nums">{editorWidthPercent}%</span>
                     </div>
                     <input
                       aria-label={t.editor.defaultWidthSlider}
@@ -265,7 +256,7 @@ export function SettingsPage({
                       step={1}
                       value={editorWidthPercent}
                       onChange={event => updateEditorWidth(event.target.value)}
-                      className="w-full accent-indigo-500"
+                      className="w-full"
                     />
                   </div>
 
@@ -284,7 +275,7 @@ export function SettingsPage({
                           onChange={event => updateSettings({ editorFontSize: Number(event.target.value) })}
                         />
                       </label>
-                      <span className="theme-muted pb-2 text-xs font-semibold">{settings.editorFontSize}px</span>
+                      <span className="theme-muted pb-2 text-xs font-medium tabular-nums">{settings.editorFontSize}px</span>
                     </div>
                     <input
                       aria-label={t.editor.fontSizeSlider}
@@ -294,7 +285,7 @@ export function SettingsPage({
                       step={1}
                       value={settings.editorFontSize}
                       onChange={event => updateSettings({ editorFontSize: Number(event.target.value) })}
-                      className="w-full accent-indigo-500"
+                      className="w-full"
                     />
                   </div>
                 </div>
@@ -309,7 +300,7 @@ export function SettingsPage({
                       className={checkboxClassName}
                     />
                     <span>
-                      <span className="block font-semibold">{t.editor.minimapTitle}</span>
+                      <span className="block font-medium">{t.editor.minimapTitle}</span>
                       <span className="theme-muted block text-xs">{t.editor.minimapDescription}</span>
                     </span>
                   </label>
@@ -322,7 +313,7 @@ export function SettingsPage({
                       className={checkboxClassName}
                     />
                     <span>
-                      <span className="block font-semibold">{t.editor.wordWrapTitle}</span>
+                      <span className="block font-medium">{t.editor.wordWrapTitle}</span>
                       <span className="theme-muted block text-xs">{t.editor.wordWrapDescription}</span>
                     </span>
                   </label>
@@ -335,15 +326,15 @@ export function SettingsPage({
                       className={checkboxClassName}
                     />
                     <span>
-                      <span className="block font-semibold">{t.editor.lineNumbersTitle}</span>
+                      <span className="block font-medium">{t.editor.lineNumbersTitle}</span>
                       <span className="theme-muted block text-xs">{t.editor.lineNumbersDescription}</span>
                     </span>
                   </label>
                   {embedded ? (
                     <div className={optionBoxClassName}>
-                      <Monitor size={16} className="mt-0.5 shrink-0 text-blue-500" />
+                      <Monitor size={16} className="theme-muted mt-0.5 shrink-0" />
                       <span>
-                        <span className="block font-semibold">{t.editor.autosaveTitle}</span>
+                        <span className="block font-medium">{t.editor.autosaveTitle}</span>
                         <span className="theme-muted block text-xs">{managedByDataTex}</span>
                       </span>
                     </div>
@@ -357,7 +348,7 @@ export function SettingsPage({
                         className={checkboxClassName}
                       />
                       <span>
-                        <span className="block font-semibold">{t.editor.autosaveTitle}</span>
+                        <span className="block font-medium">{t.editor.autosaveTitle}</span>
                         <span className="theme-muted block text-xs">{t.editor.autosaveDescription}</span>
                       </span>
                     </label>
@@ -368,12 +359,9 @@ export function SettingsPage({
 
             {activeTab === 'canvas' && (
               <section className="property-card space-y-5">
-                <div className="flex items-center gap-3">
-                  <span className="settings-section-icon text-emerald-500"><Grid3x3 size={19} /></span>
-                  <div>
-                    <h2 className="text-sm font-semibold">{t.canvas.title}</h2>
-                    <p className="theme-muted text-xs">{t.canvas.description}</p>
-                  </div>
+                <div>
+                  <h2 className="text-sm font-medium">{t.canvas.title}</h2>
+                  <p className="theme-muted text-xs">{t.canvas.description}</p>
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-2">
@@ -392,7 +380,7 @@ export function SettingsPage({
                           onChange={event => updateDefaultZoom(event.target.value)}
                         />
                       </label>
-                      <span className="theme-muted pb-2 text-xs font-semibold">{defaultZoomPercent}%</span>
+                      <span className="theme-muted pb-2 text-xs font-medium tabular-nums">{defaultZoomPercent}%</span>
                     </div>
                     <input
                       aria-label={t.canvas.defaultZoomSlider}
@@ -402,7 +390,7 @@ export function SettingsPage({
                       step={5}
                       value={defaultZoomPercent}
                       onChange={event => updateDefaultZoom(event.target.value)}
-                      className="w-full accent-indigo-500"
+                      className="w-full"
                     />
                   </div>
 
@@ -435,7 +423,7 @@ export function SettingsPage({
                         className={checkboxClassName}
                       />
                       <span>
-                        <span className="block font-semibold">{t.canvas.showGridTitle}</span>
+                        <span className="block font-medium">{t.canvas.showGridTitle}</span>
                         <span className="theme-muted block text-xs">{t.canvas.showGridDescription}</span>
                       </span>
                     </label>
@@ -464,7 +452,7 @@ export function SettingsPage({
                         className={checkboxClassName}
                       />
                       <span>
-                        <span className="block font-semibold">{t.canvas.snapTitle}</span>
+                        <span className="block font-medium">{t.canvas.snapTitle}</span>
                         <span className="theme-muted block text-xs">{t.canvas.snapDescription}</span>
                       </span>
                     </label>
@@ -485,12 +473,9 @@ export function SettingsPage({
                 </div>
 
                 <div className="space-y-4 border-t theme-border pt-5">
-                  <div className="flex items-center gap-3">
-                    <span className="settings-section-icon text-blue-500"><Crosshair size={18} /></span>
-                    <div>
-                      <h3 className="text-sm font-semibold">{t.canvas.axesTitle}</h3>
-                      <p className="theme-muted text-xs">{t.canvas.axesDescription}</p>
-                    </div>
+                  <div>
+                    <h3 className="text-sm font-medium">{t.canvas.axesTitle}</h3>
+                    <p className="theme-muted text-xs">{t.canvas.axesDescription}</p>
                   </div>
 
                   <label className={optionBoxClassName}>
@@ -502,7 +487,7 @@ export function SettingsPage({
                       className={checkboxClassName}
                     />
                     <span>
-                      <span className="block font-semibold">{t.canvas.showAxesTitle}</span>
+                      <span className="block font-medium">{t.canvas.showAxesTitle}</span>
                       <span className="theme-muted block text-xs">{t.canvas.showAxesDescription}</span>
                     </span>
                   </label>
@@ -518,7 +503,7 @@ export function SettingsPage({
                         className={checkboxClassName}
                       />
                       <span>
-                        <span className="block font-semibold">{t.canvas.showAxisTicksTitle}</span>
+                        <span className="block font-medium">{t.canvas.showAxisTicksTitle}</span>
                         <span className="theme-muted block text-xs">{t.canvas.showAxisTicksDescription}</span>
                       </span>
                     </label>
@@ -532,7 +517,7 @@ export function SettingsPage({
                         className={checkboxClassName}
                       />
                       <span>
-                        <span className="block font-semibold">{t.canvas.showAxisLabelsTitle}</span>
+                        <span className="block font-medium">{t.canvas.showAxisLabelsTitle}</span>
                         <span className="theme-muted block text-xs">{t.canvas.showAxisLabelsDescription}</span>
                       </span>
                     </label>
@@ -603,12 +588,9 @@ export function SettingsPage({
             {!embedded && activeTab === 'latex' && (
               <div className="grid gap-4">
                 <section className="property-card space-y-4">
-                  <div className="flex items-center gap-3">
-                    <span className="settings-section-icon text-violet-500"><FileCode2 size={19} /></span>
-                    <div>
-                      <h2 className="text-sm font-semibold">{t.latex.compilerTitle}</h2>
-                      <p className="theme-muted text-xs">{t.latex.compilerDescription}</p>
-                    </div>
+                  <div>
+                    <h2 className="text-sm font-medium">{t.latex.compilerTitle}</h2>
+                    <p className="theme-muted text-xs">{t.latex.compilerDescription}</p>
                   </div>
                   <label className="property-field-label">
                     {t.latex.compiler}
@@ -628,7 +610,7 @@ export function SettingsPage({
 
                 <section className="property-card space-y-4">
                   <div>
-                    <h2 className="text-sm font-semibold">{t.latex.pathsTitle}</h2>
+                    <h2 className="text-sm font-medium">{t.latex.pathsTitle}</h2>
                     <p className="theme-muted mt-1 text-xs">{t.latex.pathsDescription}</p>
                   </div>
                   <div className="grid gap-3">
@@ -647,9 +629,9 @@ export function SettingsPage({
                         <button
                           type="button"
                           onClick={() => void browseLatexEnginePath(option.value)}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border theme-border px-2 text-xs font-semibold hover:bg-[var(--hover)]"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border theme-border px-2 text-xs font-medium hover:bg-[var(--hover)]"
                         >
-                          <FolderOpen size={13} />
+                          <FolderOpen size={16} />
                           {t.latex.browse}
                         </button>
                         <button
@@ -657,9 +639,9 @@ export function SettingsPage({
                           aria-label={t.latex.clearPath(option.label)}
                           onClick={() => updateLatexEnginePath(option.value, '')}
                           disabled={!settings.latexEnginePaths[option.value]}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border theme-border text-xs font-semibold hover:bg-[var(--hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border theme-border text-xs font-medium hover:bg-[var(--hover)] disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <X size={13} />
+                          <X size={16} />
                         </button>
                       </div>
                     ))}
@@ -670,12 +652,9 @@ export function SettingsPage({
 
             {activeTab === 'export' && (
               <section className="property-card space-y-4">
-                <div className="flex items-center gap-3">
-                  <span className="settings-section-icon text-rose-500"><Download size={19} /></span>
-                  <div>
-                    <h2 className="text-sm font-semibold">{t.export.title}</h2>
-                    <p className="theme-muted text-xs">{t.export.description}</p>
-                  </div>
+                <div>
+                  <h2 className="text-sm font-medium">{t.export.title}</h2>
+                  <p className="theme-muted text-xs">{t.export.description}</p>
                 </div>
                 <label className="property-field-label">
                   {t.export.filename}

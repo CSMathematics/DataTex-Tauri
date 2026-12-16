@@ -59,15 +59,21 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
           onChange={(e) =>
             onUpdate("showMetadataPanel", e.currentTarget.checked)
           }
+          disabled
         />
 
         <NumberInput
           label={t("settings.database.view.tablePageSize.label")}
           description={t("settings.database.view.tablePageSize.description")}
           value={settings.tablePageSize}
-          onChange={(val) => onUpdate("tablePageSize", Number(val))}
+          onChange={(val) => {
+            const parsed = typeof val === "number" ? val : Number(val);
+            if (val === "" || Number.isNaN(parsed)) return;
+            onUpdate("tablePageSize", parsed);
+          }}
           min={10}
           max={100}
+          disabled
         />
       </SettingGroup>
 
@@ -80,6 +86,7 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
           description={t("settings.database.graph.physics.description")}
           checked={settings.graphPhysics}
           onChange={(e) => onUpdate("graphPhysics", e.currentTarget.checked)}
+          disabled
         />
 
         <Switch
@@ -87,6 +94,7 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
           description={t("settings.database.graph.animation.description")}
           checked={settings.graphAnimation}
           onChange={(e) => onUpdate("graphAnimation", e.currentTarget.checked)}
+          disabled
         />
       </SettingGroup>
 
@@ -101,6 +109,7 @@ export const DatabaseSettings: React.FC<DatabaseSettingsProps> = ({
           )}
           checked={settings.showFilePreview}
           onChange={(e) => onUpdate("showFilePreview", e.currentTarget.checked)}
+          disabled
         />
       </SettingGroup>
     </Stack>

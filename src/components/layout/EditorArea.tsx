@@ -59,6 +59,7 @@ import { LogPanel } from "../ui/LogPanel";
 import { LogEntry } from "../../utils/logParser";
 import { TexlabLspClient } from "../../services/lspClient";
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { useSettingsStore } from "../../stores/settingsStore";
 import { getMonacoKeyBinding } from "../../utils/ShortcutUtils";
 import { loadLocalMonaco } from "../../services/monacoLoader";
 import {
@@ -440,6 +441,12 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const { t } = useTranslation();
     const activeFile = files.find((f) => f.id === activeFileId);
     const [editorInstance, setEditorInstance] = React.useState<any>(null);
+    const editorBehavior = useSettingsStore(
+      (state) => state.settings.editorBehavior,
+    );
+    const accessibility = useSettingsStore(
+      (state) => state.settings.accessibility,
+    );
 
     // --- Persistent editor host -------------------------------------------
     // Monaco pays `editor.create` once per mount, so it now lives for the whole
@@ -571,7 +578,20 @@ export const EditorArea = React.memo<EditorAreaProps>(
       (code: string) => onInsertText?.(code),
       [onInsertText],
     );
-    const handleSaveClick = useCallback(() => onSave?.(), [onSave]);
+    const onSaveRef = React.useRef(onSave);
+    onSaveRef.current = onSave;
+    const handleSaveClick = useCallback(async () => {
+      const { formatOnSave } = useSettingsStore.getState().settings.editorBehavior;
+      if (formatOnSave && editorInstance) {
+        try {
+          const action = editorInstance.getAction?.("editor.action.formatDocument");
+          if (action?.isSupported?.()) await action.run();
+        } catch {
+          // Formatting is best-effort; the save still runs.
+        }
+      }
+      onSaveRef.current?.();
+    }, [editorInstance]);
 
     // Collection Status
     const allResources = useDatabaseStore((state) => state.allLoadedResources);
@@ -642,9 +662,20 @@ export const EditorArea = React.memo<EditorAreaProps>(
 
       if (saveBinding) {
         editor.addCommand(saveBinding, () => {
-          if (onSave) {
-            onSave();
-          }
+          const run = async () => {
+            const { formatOnSave } =
+              useSettingsStore.getState().settings.editorBehavior;
+            if (formatOnSave) {
+              try {
+                const action = editor.getAction?.("editor.action.formatDocument");
+                if (action?.isSupported?.()) await action.run();
+              } catch {
+                // Formatting is best-effort; the save still runs.
+              }
+            }
+            onSaveRef.current?.();
+          };
+          void run();
         });
       }
 
@@ -871,10 +902,27 @@ export const EditorArea = React.memo<EditorAreaProps>(
           wordWrap: editorSettings.wordWrap,
           minimap: { enabled: editorSettings.minimap, scale: 2 },
           lineNumbers: editorSettings.lineNumbers,
+          tabSize: editorBehavior.tabSize,
+          insertSpaces: editorBehavior.insertSpaces,
+          autoClosingBrackets: editorBehavior.autoCloseBrackets
+            ? "always"
+            : "never",
+          quickSuggestions: editorBehavior.quickSuggestions,
+          suggestOnTriggerCharacters: editorBehavior.suggestOnTrigger,
+          scrollBeyondLastLine: editorBehavior.scrollBeyondLastLine,
+          cursorStyle: editorBehavior.cursorStyle,
+          cursorBlinking: editorBehavior.cursorBlinking,
+          fontLigatures: accessibility.fontLigatures,
+          letterSpacing: accessibility.letterSpacing,
+          lineHeight: Math.round(
+            editorSettings.fontSize * (accessibility.lineHeight || 1.5),
+          ),
+          renderWhitespace: accessibility.renderWhitespace,
+          smoothScrolling: accessibility.smoothScrolling,
         });
         // Theme is set globally in App.tsx via monaco.editor.setTheme
       }
-    }, [editorInstance, editorSettings]);
+    }, [editorInstance, editorSettings, editorBehavior, accessibility]);
 
     // Enable spellcheck on Monaco's hidden textarea.
     React.useEffect(() => {
@@ -943,10 +991,26 @@ export const EditorArea = React.memo<EditorAreaProps>(
         minimap: { enabled: editorSettings?.minimap ?? true, scale: 2 },
         fontSize: editorSettings?.fontSize ?? 14,
         fontFamily: editorSettings?.fontFamily ?? "Consolas, monospace",
-        scrollBeyondLastLine: false,
+        scrollBeyondLastLine: editorBehavior.scrollBeyondLastLine,
         automaticLayout: true,
         wordWrap: editorSettings?.wordWrap ?? "on",
         lineNumbers: editorSettings?.lineNumbers ?? "on",
+        tabSize: editorBehavior.tabSize,
+        insertSpaces: editorBehavior.insertSpaces,
+        autoClosingBrackets: editorBehavior.autoCloseBrackets
+          ? ("always" as const)
+          : ("never" as const),
+        quickSuggestions: editorBehavior.quickSuggestions,
+        suggestOnTriggerCharacters: editorBehavior.suggestOnTrigger,
+        cursorStyle: editorBehavior.cursorStyle,
+        cursorBlinking: editorBehavior.cursorBlinking,
+        fontLigatures: accessibility.fontLigatures,
+        letterSpacing: accessibility.letterSpacing,
+        lineHeight: Math.round(
+          (editorSettings?.fontSize ?? 14) * (accessibility.lineHeight || 1.5),
+        ),
+        renderWhitespace: accessibility.renderWhitespace,
+        smoothScrolling: accessibility.smoothScrolling,
         matchBrackets: "always" as const,
         bracketPairColorization: {
           enabled: true,
@@ -961,7 +1025,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
         // time to attribute `editor.create` cost to individual options.
         ...perfEditorOptionOverrides(),
       }),
-      [editorSettings],
+      [editorSettings, editorBehavior, accessibility],
     );
 
     // Shared by the persistent host (park) and the A/B cold path (slot).

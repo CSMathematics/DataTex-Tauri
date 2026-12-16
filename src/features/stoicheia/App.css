@@ -2129,9 +2129,7 @@ select:focus-visible {
 
 
 .settings-page {
-  background:
-    radial-gradient(circle at 20% -8rem, color-mix(in srgb, var(--accent) 12%, transparent), transparent 28rem),
-    var(--surface-subtle);
+  background: var(--surface-subtle);
 }
 
 .settings-shell {
@@ -2141,10 +2139,10 @@ select:focus-visible {
 .settings-tab-list {
   display: grid;
   align-content: start;
-  gap: 0.35rem;
-  padding: 0.4rem;
+  gap: 0.25rem;
+  padding: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.7rem;
+  border-radius: 1rem;
   background: color-mix(in srgb, var(--surface-raised) 78%, var(--surface-subtle));
 }
 
@@ -2152,11 +2150,11 @@ select:focus-visible {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.625rem;
   min-height: 3.25rem;
-  padding: 0.55rem 0.6rem;
+  padding: 0.5rem;
   border: 1px solid transparent;
-  border-radius: 0.55rem;
+  border-radius: 0.5rem;
   color: var(--text-muted);
   text-align: left;
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
@@ -2173,23 +2171,22 @@ select:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
 }
 
-.settings-tab-icon,
-.settings-section-icon {
+.settings-tab-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.55rem;
+  border-radius: 0.25rem;
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 
 .settings-tab-description {
   display: block;
-  margin-top: 0.05rem;
+  margin-top: 0.125rem;
   overflow: hidden;
-  color: var(--text-faint);
-  font-size: 0.69rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
   line-height: 1rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2198,16 +2195,36 @@ select:focus-visible {
 .settings-readout-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5rem 0.85rem;
-  padding-top: 0.15rem;
+  gap: 0.5rem 1rem;
+  padding-top: 0.125rem;
   color: var(--text-muted);
   font-size: 0.75rem;
 }
 
 .settings-readout-grid strong {
   color: var(--text);
-  font-weight: 700;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.settings-page .property-card {
+  border-radius: 1.25rem;
+}
+
+.settings-page .property-field-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.settings-page .property-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.settings-page input[type="checkbox"],
+.settings-page input[type="range"] {
+  accent-color: var(--accent);
 }
 
 @media (max-width: 1023px) {

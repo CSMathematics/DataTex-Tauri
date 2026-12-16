@@ -93,7 +93,7 @@ export const PT_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `Caminho do executável ${compilerLabel}`,
     autoDetectPlaceholder: 'Detetar automaticamente a partir do PATH',
     selectExecutableTitle: compilerLabel => `Selecionar executável ${compilerLabel}`,
-    browse: 'Procurar...',
+    browse: 'Procurar',
     clearPath: compilerLabel => `Limpar caminho do executável ${compilerLabel}`,
   },
   export: {

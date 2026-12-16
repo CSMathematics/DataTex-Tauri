@@ -123,9 +123,9 @@
     --text-lg--line-height: calc(1.75 / 1.125);
     --text-2xl: 1.5rem;
     --text-2xl--line-height: calc(2 / 1.5);
+    --font-weight-medium: 500;
     --font-weight-semibold: 600;
     --font-weight-bold: 700;
-    --tracking-tight: -0.025em;
     --tracking-normal: 0em;
     --tracking-wider: 0.05em;
     --leading-tight: 1.25;
@@ -810,12 +810,6 @@
   .stoicheia-scope .border-amber-100 {
     border-color: var(--color-amber-100);
   }
-  .stoicheia-scope .border-amber-400\/30 {
-    border-color: color-mix(in srgb, oklch(82.8% 0.189 84.429) 30%, transparent);
-    @supports (color: color-mix(in lab, red, red)) {
-      border-color: color-mix(in oklab, var(--color-amber-400) 30%, transparent);
-    }
-  }
   .stoicheia-scope .border-amber-500\/15 {
     border-color: color-mix(in srgb, oklch(76.9% 0.188 70.08) 15%, transparent);
     @supports (color: color-mix(in lab, red, red)) {
@@ -1438,6 +1432,10 @@
     --stoicheia-tw-font-weight: var(--font-weight-bold);
     font-weight: var(--font-weight-bold);
   }
+  .stoicheia-scope .font-medium {
+    --stoicheia-tw-font-weight: var(--font-weight-medium);
+    font-weight: var(--font-weight-medium);
+  }
   .stoicheia-scope .font-semibold {
     --stoicheia-tw-font-weight: var(--font-weight-semibold);
     font-weight: var(--font-weight-semibold);
@@ -1446,17 +1444,9 @@
     --stoicheia-tw-tracking: 0.1em;
     letter-spacing: 0.1em;
   }
-  .stoicheia-scope .tracking-\[0\.18em\] {
-    --stoicheia-tw-tracking: 0.18em;
-    letter-spacing: 0.18em;
-  }
   .stoicheia-scope .tracking-normal {
     --stoicheia-tw-tracking: var(--tracking-normal);
     letter-spacing: var(--tracking-normal);
-  }
-  .stoicheia-scope .tracking-tight {
-    --stoicheia-tw-tracking: var(--tracking-tight);
-    letter-spacing: var(--tracking-tight);
   }
   .stoicheia-scope .tracking-wider {
     --stoicheia-tw-tracking: var(--tracking-wider);
@@ -1591,9 +1581,6 @@
   .stoicheia-scope .text-rose-400 {
     color: var(--color-rose-400);
   }
-  .stoicheia-scope .text-rose-500 {
-    color: var(--color-rose-500);
-  }
   .stoicheia-scope .text-rose-600 {
     color: var(--color-rose-600);
   }
@@ -1665,6 +1652,10 @@
   }
   .stoicheia-scope .ordinal {
     --stoicheia-tw-ordinal: ordinal;
+    font-variant-numeric: var(--stoicheia-tw-ordinal,) var(--stoicheia-tw-slashed-zero,) var(--stoicheia-tw-numeric-figure,) var(--stoicheia-tw-numeric-spacing,) var(--stoicheia-tw-numeric-fraction,);
+  }
+  .stoicheia-scope .tabular-nums {
+    --stoicheia-tw-numeric-spacing: tabular-nums;
     font-variant-numeric: var(--stoicheia-tw-ordinal,) var(--stoicheia-tw-slashed-zero,) var(--stoicheia-tw-numeric-figure,) var(--stoicheia-tw-numeric-spacing,) var(--stoicheia-tw-numeric-fraction,);
   }
   .stoicheia-scope .accent-\[var\(--accent\)\] {
@@ -1787,14 +1778,6 @@
   @media (hover: hover) {
     .stoicheia-scope .hover\:bg-\[var\(--hover\)\]:hover {
       background-color: var(--hover);
-    }
-    .stoicheia-scope .hover\:bg-amber-500\/15:hover {
-      background-color: color-mix(in srgb, oklch(76.9% 0.188 70.08) 15%, transparent);
-    }
-    @supports (color: color-mix(in lab, red, red)) {
-      .stoicheia-scope .hover\:bg-amber-500\/15:hover {
-        background-color: color-mix(in oklab, var(--color-amber-500) 15%, transparent);
-      }
     }
     .stoicheia-scope .hover\:bg-blue-500:hover {
       background-color: var(--color-blue-500);
@@ -4023,10 +4006,7 @@
   margin-left: auto;
 }
 .stoicheia-scope .settings-page {
-  background: radial-gradient(circle at 20% -8rem, var(--accent), transparent 28rem), var(--surface-subtle);
-  @supports (color: color-mix(in lab, red, red)) {
-    background: radial-gradient(circle at 20% -8rem, color-mix(in srgb, var(--accent) 12%, transparent), transparent 28rem), var(--surface-subtle);
-  }
+  background: var(--surface-subtle);
 }
 .stoicheia-scope .settings-shell {
   color: var(--text);
@@ -4034,10 +4014,10 @@
 .stoicheia-scope .settings-tab-list {
   display: grid;
   align-content: start;
-  gap: 0.35rem;
-  padding: 0.4rem;
+  gap: 0.25rem;
+  padding: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.7rem;
+  border-radius: 1rem;
   background: var(--surface-raised);
   @supports (color: color-mix(in lab, red, red)) {
     background: color-mix(in srgb, var(--surface-raised) 78%, var(--surface-subtle));
@@ -4047,11 +4027,11 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.625rem;
   min-height: 3.25rem;
-  padding: 0.55rem 0.6rem;
+  padding: 0.5rem;
   border: 1px solid transparent;
-  border-radius: 0.55rem;
+  border-radius: 0.5rem;
   color: var(--text-muted);
   text-align: left;
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
@@ -4068,14 +4048,13 @@
     border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
   }
 }
-.stoicheia-scope .settings-tab-icon,
-.stoicheia-scope .settings-section-icon {
+.stoicheia-scope .settings-tab-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.55rem;
+  border-radius: 0.25rem;
   background: currentColor;
   @supports (color: color-mix(in lab, red, red)) {
     background: color-mix(in srgb, currentColor 13%, transparent);
@@ -4083,10 +4062,10 @@
 }
 .stoicheia-scope .settings-tab-description {
   display: block;
-  margin-top: 0.05rem;
+  margin-top: 0.125rem;
   overflow: hidden;
-  color: var(--text-faint);
-  font-size: 0.69rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
   line-height: 1rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4094,15 +4073,34 @@
 .stoicheia-scope .settings-readout-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5rem 0.85rem;
-  padding-top: 0.15rem;
+  gap: 0.5rem 1rem;
+  padding-top: 0.125rem;
   color: var(--text-muted);
   font-size: 0.75rem;
 }
 .stoicheia-scope .settings-readout-grid strong {
   color: var(--text);
-  font-weight: 700;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.stoicheia-scope .settings-page .property-card {
+  border-radius: 1.25rem;
+}
+.stoicheia-scope .settings-page .property-field-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.stoicheia-scope .settings-page .property-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent);
+  @supports (color: color-mix(in lab, red, red)) {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+}
+.stoicheia-scope .settings-page input[type="checkbox"],
+.stoicheia-scope .settings-page input[type="range"] {
+  accent-color: var(--accent);
 }
 @media (max-width: 1023px) {
   .stoicheia-scope .settings-tab-list {

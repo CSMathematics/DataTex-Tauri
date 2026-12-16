@@ -14,6 +14,21 @@ import ptHelpers from "./locales/pt/translation.json";
 import ruHelpers from "./locales/ru/translation.json";
 import jaHelpers from "./locales/ja/translation.json";
 
+const readStoredLanguage = (): string | undefined => {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return undefined;
+    const raw = window.localStorage.getItem("app-settings-store");
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    const language = parsed?.state?.settings?.general?.language;
+    return typeof language === "string" && language ? language : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const storedLanguage = readStoredLanguage();
+
 // Initialize i18next
 i18n
   // detect user language
@@ -25,6 +40,7 @@ i18n
   // for all options read: https://www.i18next.com/overview/configuration-options
   .init({
     debug: true,
+    ...(storedLanguage ? { lng: storedLanguage } : {}),
     fallbackLng: "en",
     // Locale folders use an upper-case region segment ("zh-CN"). i18next lower
     // cases the resource keys on lookup, so declare them as bundled instead of

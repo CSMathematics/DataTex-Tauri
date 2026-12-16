@@ -5461,10 +5461,7 @@ const TableGridRow: React.FC<{
   styles?: readonly TableCellStyle[];
   spans?: readonly TableCellSpan[];
   columnAlignments: readonly string[];
-  activeRow: number;
   activeColumn: number;
-  minRow: number;
-  maxRow: number;
   minColumn: number;
   maxColumn: number;
   onMouseDownCell: (row: number, column: number, shiftKey: boolean) => void;
@@ -5478,10 +5475,7 @@ const TableGridRow: React.FC<{
     styles,
     spans,
     columnAlignments,
-    activeRow,
     activeColumn,
-    minRow,
-    maxRow,
     minColumn,
     maxColumn,
     onMouseDownCell,
@@ -5498,11 +5492,7 @@ const TableGridRow: React.FC<{
         };
         if (span.hidden) return null;
         const cellStyle = styles?.[columnIndex];
-        const selected =
-          rowIndex >= minRow &&
-          rowIndex <= maxRow &&
-          columnIndex >= minColumn &&
-          columnIndex <= maxColumn;
+        const selected = columnIndex >= minColumn && columnIndex <= maxColumn;
         return (
           <TableGridCell
             key={`${rowIndex}-${columnIndex}`}
@@ -5511,9 +5501,7 @@ const TableGridRow: React.FC<{
             value={cell}
             rowSpan={span.rowSpan}
             colSpan={span.colSpan}
-            isActive={
-              activeRow === rowIndex && activeColumn === columnIndex
-            }
+            isActive={activeColumn === columnIndex}
             isSelected={selected}
             bold={Boolean(cellStyle?.bold)}
             italic={Boolean(cellStyle?.italic)}
@@ -5631,7 +5619,8 @@ const TableBuilderPanelBase: React.FC<{
     DEFAULT_TABLE_REQUEST,
   );
   const [activeCell, setActiveCell] = useState({ row: 0, column: 0 });
-  const [isSelectingCells, setIsSelectingCells] = useState(false);
+  // Drag state is read only by event handlers. Keep the cell callbacks stable.
+  const isSelectingCells = useRef(false);
   const [selection, setSelection] = useState({
     startRow: 0,
     startColumn: 0,
@@ -5740,7 +5729,7 @@ const TableBuilderPanelBase: React.FC<{
     }));
   };
 
-  const focusTableCell = (row: number, column: number) => {
+  const focusTableCell = useCallback((row: number, column: number) => {
     setActiveCell({ row, column });
     setSelection({
       startRow: row,
@@ -5748,7 +5737,7 @@ const TableBuilderPanelBase: React.FC<{
       endRow: row,
       endColumn: column,
     });
-  };
+  }, []);
 
   const insertTableRow = () => {
     const insertIndex = Math.min(request.rows, activeCell.row + 1);
@@ -5876,7 +5865,7 @@ const TableBuilderPanelBase: React.FC<{
     focusTableCell(activeCell.row, nextColumn);
   };
 
-  const importDelimitedTable = () => {
+  const importDelimitedTable = useCallback(() => {
     const parsed = parseDelimitedTableText(tableImportText);
     if (parsed.length === 0) {
       setTableImportSummary("Paste CSV or spreadsheet data first.");
@@ -5912,7 +5901,7 @@ const TableBuilderPanelBase: React.FC<{
     }));
     focusTableCell(0, 0);
     setTableImportSummary(`Imported ${nextRows}×${nextColumns} cells.`);
-  };
+  }, [focusTableCell, tableImportText]);
 
   const updateCell = useCallback(
     (rowIndex: number, columnIndex: number, value: string) => {
@@ -5958,50 +5947,31 @@ const TableBuilderPanelBase: React.FC<{
     }));
   };
 
-  const updateActiveCellStyle = (
-    updater: (current: TableCellStyle) => TableCellStyle,
-  ) => {
-    setRequest((current) => ({
-      ...current,
-      cellStyles: current.cellStyles.map((row, rowIndex) =>
-        row.map((style, columnIndex) => {
-          const selected =
-            rowIndex >= selectionRange.minRow &&
-            rowIndex <= selectionRange.maxRow &&
-            columnIndex >= selectionRange.minColumn &&
-            columnIndex <= selectionRange.maxColumn;
-          const hidden = current.cellSpans[rowIndex]?.[columnIndex]?.hidden;
-          return selected && !hidden ? updater(style) : style;
-        }),
-      ),
-    }));
-  };
-
   const updateTableStyles = (
     target: "selection" | "row" | "column",
     updater: (current: TableCellStyle) => TableCellStyle,
   ) => {
     setRequest((current) => ({
       ...current,
-      cellStyles: current.cellStyles.map((row, rowIndex) =>
-        row.map((style, columnIndex) => {
-          const selected =
-            rowIndex >= selectionRange.minRow &&
-            rowIndex <= selectionRange.maxRow &&
-            columnIndex >= selectionRange.minColumn &&
-            columnIndex <= selectionRange.maxColumn;
+      cellStyles: current.cellStyles.map((row, rowIndex) => {
+        if (target === "row" && rowIndex !== activeCell.row) return row;
+        if (target === "selection" && !isSelectedRow(rowIndex)) return row;
+        return row.map((style, columnIndex) => {
           const matches =
-            target === "selection"
-              ? selected
-              : target === "row"
-                ? rowIndex === activeCell.row
-                : columnIndex === activeCell.column;
+            target === "row" ||
+            (target === "column"
+              ? columnIndex === activeCell.column
+              : columnIndex >= selectionRange.minColumn &&
+                columnIndex <= selectionRange.maxColumn);
           const hidden = current.cellSpans[rowIndex]?.[columnIndex]?.hidden;
           return matches && !hidden ? updater(style) : style;
-        }),
-      ),
+        });
+      }),
     }));
   };
+
+  const updateActiveCellStyle = (updater: (style: TableCellStyle) => TableCellStyle) =>
+    updateTableStyles("selection", updater);
 
   const applyTableColor = (
     target: "selection" | "row" | "column",
@@ -6020,7 +5990,7 @@ const TableBuilderPanelBase: React.FC<{
   const beginCellSelection = useCallback(
     (row: number, column: number, extendSelection: boolean) => {
       setActiveCell({ row, column });
-      setIsSelectingCells(true);
+      isSelectingCells.current = true;
       setSelection((current) =>
         extendSelection
           ? { ...current, endRow: row, endColumn: column }
@@ -6037,22 +6007,24 @@ const TableBuilderPanelBase: React.FC<{
 
   const extendCellSelection = useCallback(
     (row: number, column: number) => {
-      if (!isSelectingCells) return;
+      if (!isSelectingCells.current) return;
       setSelection((current) =>
         current.endRow === row && current.endColumn === column
           ? current
           : { ...current, endRow: row, endColumn: column },
       );
     },
-    [isSelectingCells],
+    [],
   );
 
   const focusOnlyTableCell = useCallback((row: number, column: number) => {
-    setActiveCell({ row, column });
+    setActiveCell((current) =>
+      current.row === row && current.column === column ? current : { row, column },
+    );
   }, []);
 
   const endCellSelection = useCallback(() => {
-    setIsSelectingCells(false);
+    isSelectingCells.current = false;
   }, []);
 
   const selectionRange = {
@@ -6061,6 +6033,8 @@ const TableBuilderPanelBase: React.FC<{
     minColumn: Math.min(selection.startColumn, selection.endColumn),
     maxColumn: Math.max(selection.startColumn, selection.endColumn),
   };
+  const isSelectedRow = (row: number) =>
+    row >= selectionRange.minRow && row <= selectionRange.maxRow;
   const selectedRowSpan = selectionRange.maxRow - selectionRange.minRow + 1;
   const selectedColSpan =
     selectionRange.maxColumn - selectionRange.minColumn + 1;
@@ -6657,12 +6631,9 @@ const TableBuilderPanelBase: React.FC<{
                           styles={request.cellStyles[rowIndex]}
                           spans={request.cellSpans[rowIndex]}
                           columnAlignments={request.columnAlignments}
-                          activeRow={activeCell.row}
-                          activeColumn={activeCell.column}
-                          minRow={selectionRange.minRow}
-                          maxRow={selectionRange.maxRow}
-                          minColumn={selectionRange.minColumn}
-                          maxColumn={selectionRange.maxColumn}
+                          activeColumn={activeCell.row === rowIndex ? activeCell.column : -1}
+                          minColumn={isSelectedRow(rowIndex) ? selectionRange.minColumn : -1}
+                          maxColumn={isSelectedRow(rowIndex) ? selectionRange.maxColumn : -1}
                           onMouseDownCell={beginCellSelection}
                           onMouseEnterCell={extendCellSelection}
                           onFocusCell={focusOnlyTableCell}
@@ -6820,6 +6791,58 @@ const TableBuilderPanelBase: React.FC<{
     </Paper>
   );
 };
+
+const MathImportList = React.memo(({
+  snippets,
+  selectedId,
+  onSelect,
+}: {
+  snippets: readonly MathImportedSnippet[];
+  selectedId: string | null;
+  onSelect: (snippet: MathImportedSnippet) => void;
+}) => (
+  <Stack gap={6}>
+    {snippets.map((snippet) => {
+      const selected = snippet.id === selectedId;
+      return (
+        <Button
+          key={snippet.id}
+          size="xs"
+          variant={selected ? "light" : "subtle"}
+          color={selected ? "teal" : "gray"}
+          fullWidth
+          justify="flex-start"
+          styles={{
+            inner: { justifyContent: "flex-start" },
+            label: { display: "block", width: "100%", textAlign: "left" },
+          }}
+          onClick={() => onSelect(snippet)}
+        >
+          <Group justify="space-between" gap={6} wrap="nowrap">
+            <Box style={{ minWidth: 0, flex: 1 }}>
+              <Group gap={6} wrap="nowrap">
+                <Badge size="xs" variant="dot" color="teal">
+                  {snippet.kind}
+                </Badge>
+                <Text size="xs" fw={600} truncate>
+                  {snippet.label}
+                </Text>
+              </Group>
+              {snippet.preview && (
+                <Text size="xs" c="dimmed" truncate mt={2}>
+                  {snippet.preview}
+                </Text>
+              )}
+            </Box>
+            <Badge size="xs" variant="outline" color="gray">
+              L{snippet.line}
+            </Badge>
+          </Group>
+        </Button>
+      );
+    })}
+  </Stack>
+));
 
 const MathBuilderPanelBase: React.FC<{
   activeFilePath?: string;
@@ -6995,8 +7018,13 @@ const MathBuilderPanelBase: React.FC<{
     }));
   };
 
-  const selectedMathImport = mathImports.find(
-    (snippet) => snippet.id === selectedMathImportId,
+  const selectMathImport = useCallback((snippet: MathImportedSnippet) => {
+    setSelectedMathImportId(snippet.id);
+    setRequest((current) => ({ ...current, ...snippet.request }));
+  }, []);
+  const selectedMathImport = useMemo(
+    () => mathImports.find((snippet) => snippet.id === selectedMathImportId),
+    [mathImports, selectedMathImportId],
   );
   const activeMode = MATH_MODES.find((mode) => mode.value === request.mode);
   const activeRequirementSummary =
@@ -7595,57 +7623,11 @@ const MathBuilderPanelBase: React.FC<{
                         paddingRight: 2,
                       }}
                     >
-                      <Stack gap={6}>
-                        {mathImports.map((snippet) => {
-                          const selected = snippet.id === selectedMathImportId;
-                          return (
-                            <Button
-                              key={snippet.id}
-                              size="xs"
-                              variant={selected ? "light" : "subtle"}
-                              color={selected ? "teal" : "gray"}
-                              fullWidth
-                              justify="flex-start"
-                              styles={{
-                                inner: { justifyContent: "flex-start" },
-                                label: {
-                                  display: "block",
-                                  width: "100%",
-                                  textAlign: "left",
-                                },
-                              }}
-                              onClick={() => {
-                                setSelectedMathImportId(snippet.id);
-                                setRequest((current) => ({
-                                  ...current,
-                                  ...snippet.request,
-                                }));
-                              }}
-                            >
-                              <Group justify="space-between" gap={6} wrap="nowrap">
-                                <Box style={{ minWidth: 0, flex: 1 }}>
-                                  <Group gap={6} wrap="nowrap">
-                                    <Badge size="xs" variant="dot" color="teal">
-                                      {snippet.kind}
-                                    </Badge>
-                                    <Text size="xs" fw={600} truncate>
-                                      {snippet.label}
-                                    </Text>
-                                  </Group>
-                                  {snippet.preview && (
-                                    <Text size="xs" c="dimmed" truncate mt={2}>
-                                      {snippet.preview}
-                                    </Text>
-                                  )}
-                                </Box>
-                                <Badge size="xs" variant="outline" color="gray">
-                                  L{snippet.line}
-                                </Badge>
-                              </Group>
-                            </Button>
-                          );
-                        })}
-                      </Stack>
+                      <MathImportList
+                        snippets={mathImports}
+                        selectedId={selectedMathImportId}
+                        onSelect={selectMathImport}
+                      />
                     </Box>
                     <Text size="xs" c="dimmed">
                       Select an imported snippet to edit it and replace the

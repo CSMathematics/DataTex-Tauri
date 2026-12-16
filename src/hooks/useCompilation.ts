@@ -225,9 +225,21 @@ export function useCompilation({
           if (doesLogExist) {
             // Optimization: Pass path to Rust backend to avoid reading large logs in JS
             const entries = await parseLatexLog(logPath);
-            setLogEntries(entries);
-            const hasErrors = entries.some((e: LogEntry) => e.type === "error");
-            if (hasErrors) setShowLogPanel(true);
+            const maxErrors =
+              useSettingsStore.getState().settings.compilation.maxErrors;
+            let shownErrors = 0;
+            const limitedEntries = entries.filter((entry: LogEntry) => {
+              if (entry.type !== "error") return true;
+              shownErrors += 1;
+              return shownErrors <= maxErrors;
+            });
+            setLogEntries(limitedEntries);
+            const hasErrors = limitedEntries.some(
+              (e: LogEntry) => e.type === "error",
+            );
+            const showLogOnError =
+              useSettingsStore.getState().settings.compilation.showLogOnError;
+            if (hasErrors && showLogOnError) setShowLogPanel(true);
           }
         } catch (e) {
           // Failed to read/parse log file

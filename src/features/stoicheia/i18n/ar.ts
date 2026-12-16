@@ -93,7 +93,7 @@ export const AR_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `مسار الملف التنفيذي لـ ${compilerLabel}`,
     autoDetectPlaceholder: 'الكشف التلقائي من PATH',
     selectExecutableTitle: compilerLabel => `اختيار الملف التنفيذي لـ ${compilerLabel}`,
-    browse: 'استعراض...',
+    browse: 'استعراض',
     clearPath: compilerLabel => `مسح مسار الملف التنفيذي لـ ${compilerLabel}`,
   },
   export: {

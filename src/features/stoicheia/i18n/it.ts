@@ -93,7 +93,7 @@ export const IT_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `Percorso eseguibile ${compilerLabel}`,
     autoDetectPlaceholder: 'Rileva automaticamente da PATH',
     selectExecutableTitle: compilerLabel => `Seleziona eseguibile ${compilerLabel}`,
-    browse: 'Sfoglia…',
+    browse: 'Sfoglia',
     clearPath: compilerLabel => `Cancella percorso eseguibile ${compilerLabel}`,
   },
   export: {

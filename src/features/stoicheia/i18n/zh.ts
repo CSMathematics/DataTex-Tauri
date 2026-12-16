@@ -93,7 +93,7 @@ export const ZH_SETTINGS_PAGE_TRANSLATION: SettingsPageTranslation = {
     executablePath: compilerLabel => `${compilerLabel} 可执行文件路径`,
     autoDetectPlaceholder: '从 PATH 自动检测',
     selectExecutableTitle: compilerLabel => `选择 ${compilerLabel} 可执行文件`,
-    browse: '浏览...',
+    browse: '浏览',
     clearPath: compilerLabel => `清除 ${compilerLabel} 可执行文件路径`,
   },
   export: {

@@ -89,6 +89,7 @@ export const TexEngineSettings: React.FC<TexEngineSettingsProps> = ({
         description={t("settings.tex.outputDirectory.description")}
         value={settings.outputDirectory}
         onChange={(e) => handleChange("outputDirectory", e.currentTarget.value)}
+        disabled
       />
 
       <Checkbox
@@ -110,6 +111,7 @@ export const TexEngineSettings: React.FC<TexEngineSettingsProps> = ({
         description={t("settings.tex.bibtex.description")}
         checked={settings.bibtex}
         onChange={(e) => handleChange("bibtex", e.currentTarget.checked)}
+        disabled
       />
     </Stack>
   );
