@@ -650,7 +650,12 @@
       "wordCount": "字数统计",
       "zoomIn": "放大",
       "zoomOut": "缩小",
-      "resetZoom": "重置缩放"
+      "resetZoom": "重置缩放",
+      "spellCheck": "拼写检查",
+      "searchPanel": "搜索",
+      "sourceControl": "源代码管理",
+      "history": "历史记录",
+      "outline": "大纲"
     },
     "database": {
       "label": "数据库",
@@ -666,6 +671,8 @@
       "tikzWizard": "TikZ 向导",
       "fancyhdrWizard": "FancyHDR 向导",
       "pstricksWizard": "PSTricks 向导",
+      "graphicxWizard": "Graphicx 向导",
+      "mathWizard": "数学向导",
       "settings": "设置",
       "preambles": "Preambles"
     },

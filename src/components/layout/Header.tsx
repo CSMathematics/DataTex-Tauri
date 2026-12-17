@@ -61,6 +61,10 @@ interface HeaderProps {
   onPaste?: () => void;
   onFind?: () => void;
   onToggleWordCount?: () => void;
+  spellCheckEnabled?: boolean;
+  onToggleSpellCheck?: () => void;
+  activeSidebarSection?: string;
+  onOpenSidebarSection?: (section: "search" | "git" | "history" | "outline") => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onOpenWizard?: (wizard: string) => void;
@@ -114,6 +118,10 @@ export const HeaderContent: React.FC<HeaderProps> = ({
   onPaste,
   onFind,
   onToggleWordCount,
+  spellCheckEnabled,
+  onToggleSpellCheck,
+  activeSidebarSection,
+  onOpenSidebarSection,
   onZoomIn,
   onZoomOut,
   onOpenWizard,
@@ -168,7 +176,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.file.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item
                 leftSection={
                   <FontAwesomeIcon
@@ -299,7 +307,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                         />
                       </Group>
                     </Menu.Target>
-                    <Menu.Dropdown>
+                    <Menu.Dropdown className={classes.dropdown}>
                       {recentProjects.map((path) => (
                         <Menu.Item
                           key={path}
@@ -375,7 +383,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.edit.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item
                 onClick={onUndo}
                 rightSection={<Text size="xs">Ctrl+Z</Text>}
@@ -457,7 +465,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.insert.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item
                 leftSection={
                   <FontAwesomeIcon
@@ -486,7 +494,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.view.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item
                 leftSection={
                   <FontAwesomeIcon
@@ -533,8 +541,65 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.view.aiAssistant")}
               </Menu.Item>
               <Menu.Divider />
+              <Menu.Item
+                onClick={() => onOpenSidebarSection?.("search")}
+                rightSection={
+                  <Text size="xs">
+                    {activeSidebarSection === "search" && showLeftSidebar
+                      ? "✓"
+                      : ""}
+                  </Text>
+                }
+              >
+                {t("menu.view.searchPanel")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() => onOpenSidebarSection?.("git")}
+                rightSection={
+                  <Text size="xs">
+                    {activeSidebarSection === "git" && showLeftSidebar
+                      ? "✓"
+                      : ""}
+                  </Text>
+                }
+              >
+                {t("menu.view.sourceControl")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() => onOpenSidebarSection?.("history")}
+                rightSection={
+                  <Text size="xs">
+                    {activeSidebarSection === "history" && showLeftSidebar
+                      ? "✓"
+                      : ""}
+                  </Text>
+                }
+              >
+                {t("menu.view.history")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() => onOpenSidebarSection?.("outline")}
+                rightSection={
+                  <Text size="xs">
+                    {activeSidebarSection === "outline" && showLeftSidebar
+                      ? "✓"
+                      : ""}
+                  </Text>
+                }
+              >
+                {t("menu.view.outline")}
+              </Menu.Item>
+              <Menu.Divider />
               <Menu.Item onClick={onToggleWordCount}>
                 {t("menu.view.wordCount")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={onToggleSpellCheck}
+                rightSection={
+                  <Text size="xs">{spellCheckEnabled ? "✓" : ""}</Text>
+                }
+              >
+                {t("menu.view.spellCheck")}
               </Menu.Item>
               <Menu.Divider />
               <Menu.Item
@@ -572,7 +637,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.database.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item onClick={onOpenDatabase}>
                 {t("menu.database.open")}
               </Menu.Item>
@@ -600,7 +665,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.tools.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Label>{t("menu.tools.wizards")}</Menu.Label>
               <Menu.Item onClick={() => onOpenWizard && onOpenWizard("table")}>
                 {t("menu.tools.tableWizard")}
@@ -617,6 +682,16 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 onClick={() => onOpenWizard && onOpenWizard("pstricks")}
               >
                 {t("menu.tools.pstricksWizard")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() => onOpenWizard && onOpenWizard("graphicx")}
+              >
+                {t("menu.tools.graphicxWizard")}
+              </Menu.Item>
+              <Menu.Item
+                onClick={() => onOpenWizard && onOpenWizard("math")}
+              >
+                {t("menu.tools.mathWizard")}
               </Menu.Item>
               <Menu.Divider />
               <Menu.Item onClick={onOpenPreambleLibrary}>
@@ -643,7 +718,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.build.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item
                 onClick={onCompile}
                 rightSection={<Text size="xs">F5</Text>}
@@ -670,7 +745,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                 {t("menu.help.label")}
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown className={classes.dropdown}>
               <Menu.Item>{t("menu.help.about")}</Menu.Item>
             </Menu.Dropdown>
           </Menu>

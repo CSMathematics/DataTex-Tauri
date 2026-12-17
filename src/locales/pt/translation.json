@@ -652,7 +652,12 @@
       "wordCount": "Contagem de Palavras",
       "zoomIn": "Aumentar Zoom",
       "zoomOut": "Diminuir Zoom",
-      "resetZoom": "Redefinir zoom"
+      "resetZoom": "Redefinir zoom",
+      "spellCheck": "Verificação Ortográfica",
+      "searchPanel": "Pesquisar",
+      "sourceControl": "Controle de Código-Fonte",
+      "history": "Histórico",
+      "outline": "Estrutura"
     },
     "database": {
       "label": "Banco de Dados",
@@ -668,6 +673,8 @@
       "tikzWizard": "Assistente TikZ",
       "fancyhdrWizard": "Assistente FancyHDR",
       "pstricksWizard": "Assistente PSTricks",
+      "graphicxWizard": "Assistente Graphicx",
+      "mathWizard": "Assistente de Matemática",
       "settings": "Configurações",
       "preambles": "Preambles"
     },

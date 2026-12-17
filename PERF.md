@@ -3,6 +3,309 @@
 Measurements, kept and reverted attempts, so a discarded idea stays discarded.
 Every entry names the exact command that produced the numbers.
 
+## 2026-12-17 — Package Studio: bound inactive native forms — KEPT
+
+After visiting all nine native builders, eight hidden forms still occupied
+the DOM. `BuilderForm` now retains the active and previous forms, plus Geometry
+and Code Highlighting once visited (their preset controls own asynchronous
+state). The panel hooks stay alive during native navigation, so pending edits,
+validation and generated results survive removal of the controls. Graphics
+still replaces the native branch. The table uses the Mantine `Input` wrapper
+as the grid cell, removing two elements per cell without losing accessible
+names or drag selection.
+
+Step 5 vs step 6, five pairs per size in alternating order. Fresh offscreen
+WebKitGTK 1440 × 900, production React, release Rust over local HTTP/subprocess;
+presets and `parse_tikz` stubbed. No application shell, Monaco or Tauri IPC.
+Start in Geometry, visit the other eight builders, edit Tables, tour all nine
+again, alternate Tables/Math four times, then Graphics → Tables. Times are
+click to the frame after detecting the active form (first canvas commit for
+Graphics). Medians across runs of each run's median. DOM counts cover the
+workspace during the second tour, not peak memory or the active table alone.
+
+| Metric | 3×3 before | 3×3 after | 50×20 before | 50×20 after |
+|---|---:|---:|---:|---:|
+| Second tour, per switch | 80 ms | 63 ms | 149 ms | 60 ms |
+| Tables ↔ Math, per switch | 85.5 ms | 65.5 ms | 231.5 ms | 192.5 ms |
+| Graphics entry | 309 ms | 324 ms | 233 ms | 242 ms |
+| Tables after Graphics | 57 ms | 64 ms | 465 ms | 363 ms |
+| Main DOM elements | 2,985 | 1,315 | 8,931 | 1,345 |
+| Elements in hidden forms | 2,643 | 962 | 8,589 | 962 |
+| Maximum mounted native forms | 9 | 4 | 9 | 4 |
+| Backend calls during second tour and alternating switches | 0 | 0 | 0 | 0 |
+
+Second-tour medians improved in all ten pairs. Individual switches varied:
+small-table Fancyhdr went from 79 to 91 ms; Graphics entry and small-table
+restoration also measured slightly slower. The active 50×20 form itself went
+from 6,293 to 4,293 descendants. In three-run trials, mounting only the active
+panel added two preset reads and one snippet generation per tour, and made
+50×20 Tables/Math switches slower (243 → 276 ms). Keeping Tables permanently
+mounted or detached left large-table tour medians at 133 or 127 ms.
+
+The WebKit exercise verified grid layout, 800 px horizontal scroll, 96 px
+picker scroll, independent cursor/selection and arrow navigation after both
+forms were removed and restored. The production React/jsdom guard also edits
+all nine builders, checks draft isolation, import retries and preview reuse.
+It exposed an Enumitem overwrite on late analysis: the full source import
+now owns inline mode, verified across native switches and Graphics. This last
+guard was added after the timed pairs; the timing fixture has no Enumitem
+declaration.
+
+Local `tabs-*.jsonl` and `tabs-harness.zip` in
+`graphify-out/package-studio/measurements/`. Extract to `/tmp/opencode/ps-load`
+and run from the project root:
+
+```sh
+p=/tmp/opencode/ps-load
+python3 "$p/prepare.py"
+cargo build --locked --release --quiet --bin ps-load --manifest-path "$p/Cargo.toml"
+node --max-old-space-size=4096 "$p/build.mjs" baseline
+node --max-old-space-size=4096 "$p/build.mjs"
+python3 "$p/tabs.py" 5 beforeAB finalAB beforeABlarge finalABlarge
+WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 python3 "$p/web.py" finallarge tabs
+pnpm run perf:package-studio
+pnpm run test:package-studio
+pnpm exec tsc --noEmit --pretty false
+```
+
+## 2026-12-16 — Package Studio: Rust Math parser — KEPT
+
+`list_math_imports_from_source` now looks up the next matching environment
+end and first in-body label in a reverse sweep. Command and delimiter scans
+track comments as they advance. Each delimiter kind has a forward-only closing
+search, so unmatched openers do not repeatedly scan to EOF. Separate position
+cursors track byte offsets, lines and UTF-16 columns for math and paired
+delimiters. Matrix imports count late columns but only allocate the 12 × 12
+grid the builder can keep.
+
+Release Rust 1.100.0, `a4badfc` vs working tree. Median of seven timed calls
+after one warm-up per synthetic document. Includes construction and ordering
+of all returned snippets; excludes result destruction, JSON, IPC and UI.
+
+| Input | Before | After |
+|---|---:|---:|
+| 2,000 `equation` environments with text, quantities and external labels | 50.29 ms | 3.38 ms |
+| 4,000 of the same (296 kB) | 159.50 ms | 7.21 ms |
+| 4,000 labelled `align*` environments | 84.99 ms | 7.35 ms |
+| 2,000 inline `$…$` with Greek, emoji and comments | 144.99 ms | 1.87 ms |
+| 4,000 of the same (164 kB) | 578.21 ms | 3.35 ms |
+| 2,000 paired delimiter declarations | 191.52 ms | 2.03 ms |
+| 2,000 `\(x\)` on one line | 121.72 ms | 1.00 ms |
+| 400 unmatched `\(` openers | 5.17 ms | 0.008 ms |
+| Ragged matrix: 1,000 narrow rows then one 1,000-cell row | 62.98 ms | 0.033 ms |
+
+These scans scaled approximately linearly on the measured inputs. Sorting,
+overlapping environment bodies and parsing malformed groups are separate costs.
+The complete JSON was byte-identical across 5,003 documents (17,442 snippets):
+the Math fixture, its 100-fold repetition, a ragged matrix and 5,000 seeded
+mixed inputs. Rust regressions cover label scope, unmatched delimiters,
+Unicode positions and matrix bounds.
+
+Local traces and `parser-harness.zip`: `graphify-out/package-studio/measurements/`.
+Extract into `/tmp/opencode/ps-load` and run from the project root. The harness
+extracts the same Rust module without Tauri bindings and imports its builders.
+
+```sh
+p=/tmp/opencode/ps-load
+for variant in before final; do
+  python3 "$p/prepare.py" "$variant"
+  cargo build --locked --release --quiet --bin parser --manifest-path "$p/Cargo.toml"
+  cp "$p/target/release/parser" "$p/parser-$variant"
+  "$p/parser-$variant"
+  "$p/parser-$variant" matrix
+done
+python3 "$p/compare.py"
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib package_studio:: --quiet
+pnpm run test:package-studio
+```
+
+## 2026-12-16 — Package Studio: virtualize detected math snippets — KEPT
+
+The 180 px picker now renders a moving window of fixed-height rows with three
+extra rows on either side. A single pinned tab stop keeps keyboard focus when
+scrolling. Arrows, Home/End and Page Up/Down move focus; Enter/Space or click
+select the snippet. The complete import and source ranges remain available.
+
+Offscreen WebKitGTK 2.54, production React, release Rust modules over the local
+bridge, not full Tauri. Geometry → Math → Tables → Math; medians of five fresh
+WebViews for each size and build. List time includes the import and detection
+of the rendered list; return time is the next frame after the active form.
+
+| Metric | 10 before | 10 after | 500 before | 500 after |
+|---|---:|---:|---:|---:|
+| Math list present | 83 ms | 81 ms | 311 ms | 77 ms |
+| Switch to Tables | 84 ms | 82 ms | 184 ms | 82 ms |
+| Return to Math | 56 ms | 52 ms | 372 ms | 52 ms |
+| Main DOM elements after first import | 802 | 786 | 6,682 | 786 |
+| Initially mounted snippet buttons | 10 | 8 | 500 | 8 |
+
+The separate WebKit scroll exercise reached all 500 positions with at most
+12 buttons mounted, retained focus, checked keyboard navigation and activated
+the final item. `pnpm run perf:package-studio` also checks the row budget,
+editing without label reads, selection, the last snippet's replacement range,
+and restoration after Graphics Studio without another import.
+
+Local traces and `snippets-harness.zip`: `graphify-out/package-studio/measurements/`.
+Extract to `/tmp/opencode/ps-load`. Run from the project root using the step 3
+workspace for `before` (snapshot `step3.tsx` in the archive), then rebuild with
+the current workspace and use `final`:
+
+```sh
+python3 /tmp/opencode/ps-load/prepare.py
+cargo build --locked --release --quiet --manifest-path /tmp/opencode/ps-load/Cargo.toml
+node --max-old-space-size=4096 /tmp/opencode/ps-load/build.mjs
+python3 /tmp/opencode/ps-load/snippets.py final
+WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 python3 /tmp/opencode/ps-load/web.py 500 exercise
+```
+
+## 2026-12-16 — Graphics Studio: first canvas — KEPT
+
+The prepared target now mounts a small component that loads the adapter via
+the existing instrumented dynamic import. It uses the same retryable resource
+as the sidebar/workspace instead of waiting for React's Suspense reveal.
+Only the module is cached. The document path and source must still match the
+prepared baseline before the canvas or drawing choices can appear.
+
+Initial step 2 vs prototype medians were 515 → 228 ms. For the final comparison
+the local harness alternated five fresh WebKitGTK views per variant, using one
+production bundle and identical source guards. The control restores React.lazy
+and Suspense only. Geometry → edited Tables → Graphics → Tables → Graphics,
+one `tikzpicture`, 10 equations. Offscreen WebKitGTK 2.54 with a local release
+Rust bridge; `parse_tikz` and presets stubbed. Times are from the sidebar click,
+not full Tauri launch, scene completion or LaTeX compilation.
+
+| Median | Suspense control | Direct loader |
+|---|---:|---:|
+| Target preparation complete | 22 ms | 23 ms |
+| First canvas commit | 338 ms | 66 ms |
+| Next frame after detecting first canvas | 573 ms | 237 ms |
+| Return to Tables | 64 ms | 60 ms |
+| Second Graphics visit | 51 ms | 51 ms |
+
+All runs verified one adapter JS load, none before Graphics, one discovery
+and preparation per visit, and the retained table edit with no return calls.
+Extract `graphify-out/package-studio/measurements/graphics-harness.zip` to
+`/tmp/opencode/ps-load` and run from the project root:
+
+```sh
+python3 /tmp/opencode/ps-load/prepare.py
+cargo build --locked --release --quiet --manifest-path /tmp/opencode/ps-load/Cargo.toml
+node --max-old-space-size=4096 /tmp/opencode/ps-load/build.mjs
+python3 /tmp/opencode/ps-load/graphics.py
+```
+
+`pnpm run test:package-studio` covers target selection, retry without repeating
+preparation, late module resolution, and invalidating stale targets during the
+400 ms debounce. `pnpm run test:stoicheia:lazy` verifies bundle isolation.
+
+## 2026-12-16 — Package Studio: first workspace and sidebar load — KEPT
+
+The old panels started discovery in effects after React revealed their lazy
+boundaries. `PackageStudioEntries.tsx` now starts the dynamic panel imports and
+one shared catalog request at mount. Successful loads are reused; retrying a
+failed catalog from either panel recovers both. The sidebar can still load
+independently. Graphics Studio remains behind its own dynamic import.
+
+WebKitGTK, production React, offscreen, local release Rust bridge, **not** full
+Tauri. Medians of five fresh WebViews per scenario, using the step 1 build as
+baseline. Combined opening ends on the frame after all 10 sidebar choices and
+the default Geometry form appear. The separate sidebar-first scenario times
+the sidebar and then the first click into Geometry independently.
+
+| Metric | Step 1 | Step 2 |
+|---|---:|---:|
+| Combined opening | 507 ms | 254 ms |
+| Start of catalog request, combined | 308 ms | 22 ms |
+| Sidebar alone | 356 ms | 78 ms |
+| First Geometry click after sidebar | 521 ms | 176 ms |
+| Catalog requests per run | 1 | 1 |
+
+Local harness and traces: `graphify-out/package-studio/measurements/opening-*`.
+From the project root, `node --max-old-space-size=4096 /tmp/opencode/ps-load/build.mjs`
+then `python3 /tmp/opencode/ps-load/opening.py before` with the step 1 sources
+and `entry.step1.jsx` as `entry.jsx`. Rebuild with the current sources and
+`entry.jsx`, then `python3 /tmp/opencode/ps-load/opening.py final`.
+
+`pnpm run test:package-studio` checks immediate catalog dispatch, shared retry,
+module-load failure and warm reopening. `pnpm run test:stoicheia:lazy` checks
+the production manifest for dynamic panel entries and isolated Graphics assets.
+`pnpm run perf:package-studio` checks the existing editing and draft budgets.
+
+## 2026-12-16 — Package Studio: keep native drafts across Graphics Studio — KEPT
+
+The full-bleed Graphics branch unmounts the nine native forms. Previously their
+visited flags survived, but the edits did not. The workspace now retains committed
+fields per builder for the current file, reuses imports for identical content and
+previews for identical requests, and mounts only the selected form on return.
+Switching files or leaving the workspace drops those in-memory drafts.
+
+`pnpm run perf:package-studio` reproduced `A` instead of `unsaved` before the
+fix. It now checks table data, formatting and pending CSV text, edited Math and
+Graphicx fields, an interrupted generation, changed source and file isolation.
+
+Additional local WebKitGTK audit (production React, offscreen, local release
+Rust bridge, not full Tauri; see `graphify-out/package-studio/LOAD_AUDIT.md`).
+Run `node --max-old-space-size=4096 /tmp/opencode/ps-load/build.mjs` for each
+variant, then `python3 /tmp/opencode/ps-load/suite.py base:10:3` (before),
+`python3 /tmp/opencode/ps-load/suite.py portal:10:3` (rejected) or
+`python3 /tmp/opencode/ps-load/suite.py final:10:3` (after).
+Visit all nine native builders, edit a table, then Graphics → Tables → Graphics.
+Medians of three runs to the next frame after the form or canvas commit:
+
+| Metric | Before | Detached portal | Drafts |
+|---|---:|---:|---:|
+| Table edit retained | 0/3 | 3/3 | 3/3 |
+| Native forms on return | 9 | 9 | 1 |
+| Backend calls on return to Tables | 12 | 0 | 0 |
+| Return to Tables | 186 ms | 91 ms | 53 ms |
+| First Graphics | 500 ms | 536 ms | 502 ms |
+| Second Graphics | 49 ms | 103 ms | 49 ms |
+| First Geometry after sidebar | 443 ms | 447 ms | 513 ms |
+
+Rejected the detached portal: it retained the whole native tree and slowed
+Graphics entry even though its DOM was detached. First Geometry was slower in
+the final run; the draft fix targets return navigation, not cold startup.
+
+## 2026-12-16 — Package Studio: table selection, math editing and CSV import — KEPT
+
+Reproduce the two runs separately from the project root:
+
+```sh
+git show ca5f394:src/components/packages/PackageStudioWorkspace.tsx | node scripts/perf-package-studio.mjs --stdin
+pnpm run perf:package-studio
+```
+
+Node 22.23.5, production React + Mantine in jsdom, mocked Tauri services,
+KaTeX preview off screen. Median of seven samples after two warm-ups. These are
+synchronous event/React costs or parser-only costs, not WebKit paint, clipboard,
+IPC or full import latency. Run without other CPU-intensive jobs for comparison.
+
+| Action | Before, ms (range) | After, ms (range) |
+|---|---:|---:|
+| Select another cell, 50×20, down + up | 267.39 (166.42–283.30) | 11.75 (10.75–12.81) |
+| Toggle bold on one cell, 50×20 | 32.66 (29.99–33.95) | 12.08 (10.76–13.46) |
+| Edit 2×2 matrix, 5 snippets | 8.30 (7.51–9.10) | 8.67 (8.22–9.59) |
+| Edit 2×2 matrix, 100 snippets | 22.54 (21.07–22.82) | 8.10 (6.78–9.89) |
+| Edit 2×2 matrix, 500 snippets | 81.49 (79.21–82.57) | 6.94 (6.46–8.13) |
+| Parse 50×20 CSV | 0.29 (0.29–0.38) | 0.23 (0.21–0.37) |
+| Parse 50,000×20 CSV | 62.69 (61.77–67.88) | 0.04 (0.04–1.71) |
+
+- Table: a stable drag handler and row-local selection props reduced cell renders
+  from 2,000 to 2. Formatting preserves untouched rows in both grid and preview.
+- Math: isolate the snippet list from keystrokes (500 → 0 label reads). The
+  small-list change is within noise. No virtualization or extra KaTeX debounce
+  needed for this interaction.
+- CSV: stop after 50 nonblank records, keep at most 20 columns, and detect the
+  delimiter without splitting the whole input. Small inputs are within noise.
+- Changing `a.tex` to `b.tex` in Math previously imported A then B and rendered
+  the hidden table twice. Path-aware debouncing and memoized slots now produce
+  only the B import and zero hidden table renders. Only successful current
+  imports and analyses are reused.
+
+`perf:package-studio` gates deterministic work counts instead of machine-specific
+milliseconds. It also checks selection, merge/split, snippet switching, quoted
+CSV/TSV, stale responses, failed-import retry and successful import reuse.
+
 ## 2026-12-03 — Frontend: Package Studio load time (KaTeX preview deferral) — KEPT
 
 Scope: load cost of the Package Studio entry points other than the workspace's

@@ -652,7 +652,12 @@
       "wordCount": "Количество Слов",
       "zoomIn": "Увеличить",
       "zoomOut": "Уменьшить",
-      "resetZoom": "Сбросить масштаб"
+      "resetZoom": "Сбросить масштаб",
+      "spellCheck": "Проверка Орфографии",
+      "searchPanel": "Поиск",
+      "sourceControl": "Контроль Версий",
+      "history": "История",
+      "outline": "Структура"
     },
     "database": {
       "label": "База Данных",
@@ -668,6 +673,8 @@
       "tikzWizard": "Мастер TikZ",
       "fancyhdrWizard": "Мастер FancyHDR",
       "pstricksWizard": "Мастер PSTricks",
+      "graphicxWizard": "Мастер Graphicx",
+      "mathWizard": "Мастер Математики",
       "settings": "Настройки",
       "preambles": "Preambles"
     },

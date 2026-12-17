@@ -1123,7 +1123,7 @@ fn collect_math_command_imports(
 ) {
     for command in commands {
         if let Some(request) = import_math_command(command) {
-            push_math_import_candidate(snippets, request, command.name.clone());
+            push_math_import_candidate(snippets, request);
         }
     }
 }
@@ -1245,54 +1245,57 @@ fn collect_math_environment_imports(
     commands: &[ParsedCommand],
     snippets: &mut Vec<builders::math::MathImportedSnippet>,
 ) {
-    for begin in commands.iter().filter(|command| command.name == "begin") {
-        let Some(request) = import_math_environment_from_begin(source, commands, begin) else {
+    // Walk backwards so each begin sees the nearest following label and the
+    // first matching end. As before, an end immediately adjacent to the
+    // opening command does not qualify (the body must span at least one byte).
+    let mut ends = commands
+        .iter()
+        .rev()
+        .filter(|cmd| cmd.name == "end")
+        .peekable();
+    let mut next_end = BTreeMap::new();
+    let mut next_label = None;
+    for begin in commands.iter().rev() {
+        if begin.name == "label" {
+            next_label = Some(begin);
+            continue;
+        }
+        if begin.name != "begin" {
+            continue;
+        }
+        while let Some(end) = ends.next_if(|end| end.range.start.byte > begin.range.end.byte) {
+            let name = end.required_args[0].trim();
+            if is_supported_math_environment(strip_math_environment_star(name).0) {
+                next_end.insert(name, end);
+            }
+        }
+        let environment = begin.required_args[0].trim();
+        let Some(&end) = next_end.get(environment) else {
             continue;
         };
-        let label = request_label(&request);
-        push_math_import_candidate(
-            snippets,
-            request,
-            if label.is_empty() {
-                begin
-                    .required_args
-                    .first()
-                    .map(|value| value.trim().to_string())
-                    .unwrap_or_else(|| "environment".to_string())
-            } else {
-                label
-            },
-        );
+        let label = next_label.filter(|cmd| cmd.range.end.byte <= end.range.start.byte);
+        let request = import_math_environment(source, begin, end, label);
+        push_math_import_candidate(snippets, request);
     }
 }
 
-fn import_math_environment_from_begin(
+fn import_math_environment(
     source: &str,
-    commands: &[ParsedCommand],
     begin: &ParsedCommand,
-) -> Option<builders::math::MathBuilderRequest> {
-    let environment = begin.required_args.first()?.trim();
+    end: &ParsedCommand,
+    label: Option<&ParsedCommand>,
+) -> builders::math::MathBuilderRequest {
+    let environment = begin.required_args[0].trim();
     let (base_environment, starred) = strip_math_environment_star(environment);
-    if !is_supported_math_environment(base_environment) {
-        return None;
-    }
-    let end = commands.iter().find(|command| {
-        command.name == "end"
-            && command.range.start.byte > begin.range.end.byte
-            && command
-                .required_args
-                .first()
-                .map(|value| value.trim() == environment)
-                .unwrap_or(false)
-    })?;
-
-    let body_start = begin.range.end.byte;
-    let body_end = end.range.start.byte;
-    let body = &source[body_start..body_end];
+    let body = &source[begin.range.end.byte..end.range.start.byte];
+    let range = SourceRange {
+        start: begin.range.start.clone(),
+        end: end.range.end.clone(),
+    };
 
     if is_supported_matrix_environment(base_environment) {
         let (cells, rows, columns) = import_matrix_cells(body);
-        return Some(builders::math::MathBuilderRequest {
+        return builders::math::MathBuilderRequest {
             mode: "matrix".to_string(),
             matrix_type: base_environment.to_string(),
             matrix_starred: starred,
@@ -1305,37 +1308,25 @@ fn import_math_environment_from_begin(
             matrix_rows: rows,
             matrix_columns: columns,
             matrix_cells: cells,
-            imported_source_range: Some(SourceRange {
-                start: begin.range.start.clone(),
-                end: end.range.end.clone(),
-            }),
+            imported_source_range: Some(range),
             ..builders::math::MathBuilderRequest::default()
-        });
+        };
     }
 
-    let label = commands
-        .iter()
-        .find(|command| {
-            command.name == "label"
-                && command.range.start.byte >= body_start
-                && command.range.end.byte <= body_end
-        })
+    let label = label
         .and_then(|command| command.required_args.first())
         .map(|value| value.trim().to_string())
         .unwrap_or_default();
     let content = strip_label_lines(body);
-    Some(builders::math::MathBuilderRequest {
+    builders::math::MathBuilderRequest {
         mode: "environment".to_string(),
         environment_type: base_environment.to_string(),
         starred,
         label,
         content,
-        imported_source_range: Some(SourceRange {
-            start: begin.range.start.clone(),
-            end: end.range.end.clone(),
-        }),
+        imported_source_range: Some(range),
         ..builders::math::MathBuilderRequest::default()
-    })
+    }
 }
 
 fn collect_math_delimiter_imports(
@@ -1343,151 +1334,46 @@ fn collect_math_delimiter_imports(
     snippets: &mut Vec<builders::math::MathImportedSnippet>,
 ) {
     let bytes = source.as_bytes();
-    let mut index = 0;
-
-    while index < bytes.len() {
-        if is_in_comment(source, index) {
-            index = next_utf8_boundary(source, index);
+    let markers =
+        latex_markers(source).filter(|&i| bytes[i] != b'$' || !is_escaped_ascii_marker(source, i));
+    // Independent forward searches preserve the fallback to other delimiters
+    // after an unmatched opener. Each kind reaches EOF at most once.
+    let mut brackets = markers.clone();
+    let mut parens = markers.clone();
+    let mut double_dollars = markers.clone();
+    let mut dollars = markers.clone();
+    let mut positions = PositionCursor::new(source);
+    let mut consumed = 0;
+    for start in markers {
+        if start < consumed {
             continue;
         }
-
-        if bytes[index] == b'\\' && index + 1 < bytes.len() {
-            match bytes[index + 1] {
-                b'[' => {
-                    if let Some(end) = find_math_command_delimiter_end(source, index + 2, "\\]") {
-                        push_math_delimiter_candidate(
-                            source,
-                            snippets,
-                            index,
-                            end + 2,
-                            index + 2,
-                            end,
-                            "display_brackets",
-                            "\\[ … \\]",
-                        );
-                        index = end + 2;
-                        continue;
-                    }
-                }
-                b'(' => {
-                    if let Some(end) = find_math_command_delimiter_end(source, index + 2, "\\)") {
-                        push_math_delimiter_candidate(
-                            source,
-                            snippets,
-                            index,
-                            end + 2,
-                            index + 2,
-                            end,
-                            "inline_parens",
-                            "\\( … \\)",
-                        );
-                        index = end + 2;
-                        continue;
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        if bytes[index] == b'$' && !is_escaped_ascii_marker(source, index) {
-            if index + 1 < bytes.len() && bytes[index + 1] == b'$' {
-                if let Some(end) = find_dollar_delimiter_end(source, index + 2, true) {
-                    push_math_delimiter_candidate(
-                        source,
-                        snippets,
-                        index,
-                        end + 2,
-                        index + 2,
-                        end,
-                        "display_dollars",
-                        "$$ … $$",
-                    );
-                    index = end + 2;
-                    continue;
-                }
-            } else if let Some(end) = find_dollar_delimiter_end(source, index + 1, false) {
-                push_math_delimiter_candidate(
-                    source,
-                    snippets,
-                    index,
-                    end + 1,
-                    index + 1,
-                    end,
-                    "inline_dollar",
-                    "$ … $",
-                );
-                index = end + 1;
-                continue;
-            }
-        }
-
-        index = next_utf8_boundary(source, index);
-    }
-}
-
-fn push_math_delimiter_candidate(
-    source: &str,
-    snippets: &mut Vec<builders::math::MathImportedSnippet>,
-    range_start: usize,
-    range_end: usize,
-    content_start: usize,
-    content_end: usize,
-    delimiter_type: &str,
-    label: &str,
-) {
-    if content_start > content_end || range_start >= range_end || range_end > source.len() {
-        return;
-    }
-    let content = source[content_start..content_end].trim();
-    if content.is_empty() {
-        return;
-    }
-
-    let request = builders::math::MathBuilderRequest {
-        mode: "delimited".to_string(),
-        delimiter_math_type: delimiter_type.to_string(),
-        delimiter_math_content: content.to_string(),
-        imported_source_range: Some(range_for_bytes(source, range_start, range_end)),
-        ..builders::math::MathBuilderRequest::default()
-    };
-    push_math_import_candidate_with_label(snippets, request, label.to_string());
-}
-
-fn find_math_command_delimiter_end(source: &str, start: usize, close: &str) -> Option<usize> {
-    let mut cursor = start;
-    while cursor < source.len() {
-        if is_in_comment(source, cursor) {
-            cursor = next_utf8_boundary(source, cursor);
+        let (closers, close, kind) = match &bytes[start..] {
+            [b'\\', b'[', ..] => (&mut brackets, "\\]", "display_brackets"),
+            [b'\\', b'(', ..] => (&mut parens, "\\)", "inline_parens"),
+            [b'$', b'$', ..] => (&mut double_dollars, "$$", "display_dollars"),
+            [b'$', ..] => (&mut dollars, "$", "inline_dollar"),
+            _ => continue,
+        };
+        let content_start = start + close.len();
+        let Some(end) = closers.find(|&i| i >= content_start && source[i..].starts_with(close))
+        else {
+            continue;
+        };
+        consumed = end + close.len();
+        let content = source[content_start..end].trim();
+        if content.is_empty() {
             continue;
         }
-        if source[cursor..].starts_with(close) {
-            return Some(cursor);
-        }
-        cursor += source[cursor..].chars().next()?.len_utf8();
+        let request = builders::math::MathBuilderRequest {
+            mode: "delimited".to_string(),
+            delimiter_math_type: kind.to_string(),
+            delimiter_math_content: content.to_string(),
+            imported_source_range: Some(positions.range(start, consumed)),
+            ..builders::math::MathBuilderRequest::default()
+        };
+        push_math_import_candidate(snippets, request);
     }
-    None
-}
-
-fn find_dollar_delimiter_end(source: &str, start: usize, double: bool) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut cursor = start;
-    while cursor < bytes.len() {
-        if is_in_comment(source, cursor) {
-            cursor = next_utf8_boundary(source, cursor);
-            continue;
-        }
-        if bytes[cursor] == b'$' && !is_escaped_ascii_marker(source, cursor) {
-            if double {
-                if cursor + 1 < bytes.len() && bytes[cursor + 1] == b'$' {
-                    return Some(cursor);
-                }
-            } else {
-                return Some(cursor);
-            }
-        }
-        cursor = next_utf8_boundary(source, cursor);
-    }
-    None
 }
 
 fn collect_paired_delimiter_imports(
@@ -1495,14 +1381,14 @@ fn collect_paired_delimiter_imports(
     snippets: &mut Vec<builders::math::MathImportedSnippet>,
 ) {
     let marker = "\\DeclarePairedDelimiter";
+    let mut positions = PositionCursor::new(source);
     let mut offset = 0;
     while let Some(relative_start) = source[offset..].find(marker) {
         let range_start = offset + relative_start;
         if let Some((request, next_offset)) =
-            import_paired_delimiter_at_source_offset(source, range_start, marker)
+            import_paired_delimiter_at_source_offset(source, range_start, marker, &mut positions)
         {
-            let label = request_label(&request);
-            push_math_import_candidate(snippets, request, label);
+            push_math_import_candidate(snippets, request);
             offset = next_offset.max(range_start + marker.len());
         } else {
             offset = range_start + marker.len();
@@ -1514,6 +1400,7 @@ fn import_paired_delimiter_at_source_offset(
     source: &str,
     range_start: usize,
     marker: &str,
+    positions: &mut PositionCursor<'_>,
 ) -> Option<(builders::math::MathBuilderRequest, usize)> {
     let mut cursor = skip_horizontal_whitespace(source, range_start + marker.len());
     let (command, next) = if source.as_bytes().get(cursor) == Some(&b'{') {
@@ -1548,7 +1435,7 @@ fn import_paired_delimiter_at_source_offset(
         delimiter_command: command,
         delimiter_left: left.trim().to_string(),
         delimiter_right: right.trim().to_string(),
-        imported_source_range: Some(range_for_bytes(source, range_start, range_end)),
+        imported_source_range: Some(positions.range(range_start, range_end)),
         ..builders::math::MathBuilderRequest::default()
     };
     Some((request, range_end))
@@ -1557,37 +1444,12 @@ fn import_paired_delimiter_at_source_offset(
 fn push_math_import_candidate(
     snippets: &mut Vec<builders::math::MathImportedSnippet>,
     request: builders::math::MathBuilderRequest,
-    fallback_label: String,
 ) {
-    let label = request_label(&request);
-    push_math_import_candidate_inner(
-        snippets,
-        request,
-        if label.is_empty() {
-            fallback_label
-        } else {
-            label
-        },
-    );
-}
-
-fn push_math_import_candidate_with_label(
-    snippets: &mut Vec<builders::math::MathImportedSnippet>,
-    request: builders::math::MathBuilderRequest,
-    label: String,
-) {
-    push_math_import_candidate_inner(snippets, request, label);
-}
-
-fn push_math_import_candidate_inner(
-    snippets: &mut Vec<builders::math::MathImportedSnippet>,
-    request: builders::math::MathBuilderRequest,
-    label: String,
-) {
-    let Some(range) = request.imported_source_range.clone() else {
+    let Some(range) = &request.imported_source_range else {
         return;
     };
     let kind = math_request_kind(&request);
+    let label = request_label(&request);
     let preview = request_preview(&request);
     snippets.push(builders::math::MathImportedSnippet {
         id: format!("math-{}-{}", range.start.byte, range.end.byte),
@@ -1773,32 +1635,38 @@ fn is_mathtools_bracket_name(name: &str) -> bool {
 }
 
 fn import_matrix_cells(body: &str) -> (Vec<Vec<String>>, u32, u32) {
-    let mut rows = body
-        .split("\\\\")
-        .map(|row| {
-            row.split('&')
-                .map(|cell| cell.trim().to_string())
-                .filter(|cell| !cell.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .filter(|row| !row.is_empty())
-        .collect::<Vec<_>>();
+    const LIMIT: usize = 12;
+    let mut rows = Vec::new();
+    let mut columns = 1;
+    for row in body.split("\\\\") {
+        let cells = row
+            .split('&')
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty())
+            .take(LIMIT);
+        // Later rows still determine the width, but never allocate or pad
+        // cells outside the builder's 12 × 12 grid.
+        if rows.len() == LIMIT {
+            columns = columns.max(cells.count());
+            if columns == LIMIT {
+                break;
+            }
+        } else {
+            let cells = cells.map(str::to_owned).collect::<Vec<_>>();
+            if !cells.is_empty() {
+                columns = columns.max(cells.len());
+                rows.push(cells);
+            }
+        }
+    }
     if rows.is_empty() {
         rows.push(vec!["a".to_string()]);
     }
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(1);
     for row in &mut rows {
-        while row.len() < columns {
-            row.push(String::new());
-        }
+        row.resize_with(columns, String::new);
     }
-    let row_count = rows.len().clamp(1, 12) as u32;
-    let column_count = columns.clamp(1, 12) as u32;
-    rows.truncate(row_count as usize);
-    for row in &mut rows {
-        row.truncate(column_count as usize);
-    }
-    (rows, row_count, column_count)
+    let row_count = rows.len() as u32;
+    (rows, row_count, columns as u32)
 }
 
 fn strip_label_lines(body: &str) -> String {
@@ -5181,6 +5049,13 @@ impl<'a> PositionCursor<'a> {
         }
     }
 
+    fn range(&mut self, start: usize, end: usize) -> SourceRange {
+        SourceRange {
+            start: self.advance_to(start),
+            end: self.advance_to(end),
+        }
+    }
+
     fn advance_to(&mut self, target_byte: usize) -> SourcePosition {
         let target = target_byte.min(self.source.len());
         if target < self.byte {
@@ -5206,15 +5081,30 @@ impl<'a> PositionCursor<'a> {
     }
 }
 
+/// Only ASCII markers are emitted, so their byte offsets are UTF-8 boundaries.
+/// Scan through command arguments too: a comment can start inside a group and
+/// still hide markers following its closing brace on the same line.
+fn latex_markers(source: &str) -> impl Iterator<Item = usize> + Clone + '_ {
+    let mut in_comment = false;
+    source.bytes().enumerate().filter_map(move |(i, byte)| {
+        match byte {
+            b'\n' => in_comment = false,
+            b'%' if !in_comment && !is_escaped_percent(source, i) => in_comment = true,
+            b'\\' | b'$' if !in_comment => return Some(i),
+            _ => {}
+        }
+        None
+    })
+}
+
 fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
     let mut commands = Vec::new();
     let bytes = source.as_bytes();
     let mut positions = PositionCursor::new(source);
-    let mut index = 0;
+    let mut consumed = 0;
 
-    while index < bytes.len() {
-        if bytes[index] != b'\\' || is_escaped_backslash(source, index) {
-            index += 1;
+    for index in latex_markers(source) {
+        if index < consumed || bytes[index] != b'\\' {
             continue;
         }
 
@@ -5225,7 +5115,6 @@ fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
         }
 
         if name_end == name_start {
-            index += 1;
             continue;
         }
 
@@ -5295,7 +5184,6 @@ fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
                 | "caption"
                 | "label"
         ) {
-            index = name_end;
             continue;
         }
 
@@ -5351,37 +5239,10 @@ fn find_latex_commands(source: &str) -> Vec<ParsedCommand> {
             });
         }
 
-        index = cursor.max(name_end);
+        consumed = cursor;
     }
 
     commands
-}
-
-fn is_escaped_backslash(source: &str, backslash_index: usize) -> bool {
-    is_in_comment(source, backslash_index)
-}
-
-fn is_in_comment(source: &str, byte_index: usize) -> bool {
-    let line_start = source[..byte_index].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let mut index = line_start;
-    while index < byte_index {
-        let Some(ch) = source[index..].chars().next() else {
-            return false;
-        };
-        if ch == '%' && !is_escaped_percent(source, index) {
-            return true;
-        }
-        index += ch.len_utf8();
-    }
-    false
-}
-
-fn next_utf8_boundary(source: &str, byte_index: usize) -> usize {
-    source
-        .get(byte_index..)
-        .and_then(|remaining| remaining.chars().next())
-        .map(|ch| byte_index + ch.len_utf8())
-        .unwrap_or(source.len())
 }
 
 fn is_escaped_percent(source: &str, percent_index: usize) -> bool {
@@ -7374,6 +7235,84 @@ mod tests {
             &source[range.start.byte..range.end.byte],
             "\\begin{pmatrix*}[r]\n  a & b \\\\\n  c & d\n\\end{pmatrix*}"
         );
+    }
+
+    #[test]
+    fn math_matrix_limits_keep_width_from_rows_beyond_the_grid() {
+        let body = format!("{}{}", r" a & & b \\ ".repeat(1000), "z & ".repeat(1000));
+        let (cells, rows, columns) = import_matrix_cells(&body);
+        assert_eq!((rows, columns), (12, 12));
+        assert_eq!(cells.len(), 12);
+        for row in cells {
+            assert_eq!(row.len(), 12);
+            assert_eq!(row[0], "a");
+            assert_eq!(row[1], "b");
+            assert!(row[2..].iter().all(String::is_empty));
+        }
+    }
+
+    #[test]
+    fn math_environments_match_exact_ends_and_first_in_body_label() {
+        let source = r"\begin{align}
+\label{first}
+\begin{aligned}x\end{aligned}
+\label{second}
+\end{align}
+\begin{align*}y\end{align*}
+\label{outside}
+\begin{align}z\label{last}\end{align}
+\begin{equation}\end{equation}
+\begin{align}unfinished";
+        let snippets = list_math_imports_from_source(source);
+        let labels: Vec<_> = snippets.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["align · first", "aligned", "align*", "align · last"]
+        );
+        assert_eq!(
+            snippets[0].request.content,
+            r"\begin{aligned}x\end{aligned}"
+        );
+        assert_eq!(snippets[2].request.content, "y");
+    }
+
+    #[test]
+    fn math_marker_scan_preserves_utf8_ranges_and_utf16_columns() {
+        let source = concat!(
+            "α🧮 \\% $β$ % \\eqref{hidden} $hidden$\r\n",
+            "🎓 \\DeclarePairedDelimiter{\\abs}{|}{|}\n",
+            "δ \\[a % \\] hidden\n+ 🧮\\] \\\\% \\(hidden\\)\n",
+            "Ω \\DeclarePairedDelimiter\\norm{[}{]} \\(γ\\)"
+        );
+        let snippets = list_math_imports_from_source(source);
+        let expected = [
+            "$β$",
+            r"\DeclarePairedDelimiter{\abs}{|}{|}",
+            "\\[a % \\] hidden\n+ 🧮\\]",
+            r"\DeclarePairedDelimiter\norm{[}{]}",
+            r"\(γ\)",
+        ];
+        assert_eq!(snippets.len(), expected.len());
+        for (snippet, text) in snippets.iter().zip(expected) {
+            let start = source.find(text).unwrap();
+            let range = range_for_bytes(source, start, start + text.len());
+            assert_eq!(snippet.line, range.start.line);
+            assert_eq!(snippet.request.imported_source_range.as_ref(), Some(&range));
+        }
+    }
+
+    #[test]
+    fn math_unclosed_delimiters_do_not_hide_later_snippets() {
+        let source = format!(
+            "{}{}",
+            "\\( \\[ % \\) \\]\n".repeat(2000),
+            r"$a\$b$ $$c$$ \eqref{d}"
+        );
+        let snippets = list_math_imports_from_source(&source);
+        assert_eq!(snippets.len(), 3);
+        assert_eq!(snippets[0].request.delimiter_math_content, r"a\$b");
+        assert_eq!(snippets[1].request.delimiter_math_content, "c");
+        assert_eq!(snippets[2].request.tag_ref_label, "d");
     }
 
     #[test]

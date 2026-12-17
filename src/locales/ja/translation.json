@@ -652,7 +652,12 @@
       "wordCount": "文字数",
       "zoomIn": "拡大",
       "zoomOut": "縮小",
-      "resetZoom": "ズームのリセット"
+      "resetZoom": "ズームのリセット",
+      "spellCheck": "スペルチェック",
+      "searchPanel": "検索",
+      "sourceControl": "ソース管理",
+      "history": "履歴",
+      "outline": "アウトライン"
     },
     "database": {
       "label": "データベース",
@@ -668,6 +673,8 @@
       "tikzWizard": "TikZ ウィザード",
       "fancyhdrWizard": "FancyHDR ウィザード",
       "pstricksWizard": "PSTricks ウィザード",
+      "graphicxWizard": "Graphicx ウィザード",
+      "mathWizard": "数学ウィザード",
       "settings": "設定",
       "preambles": "Preambles"
     },

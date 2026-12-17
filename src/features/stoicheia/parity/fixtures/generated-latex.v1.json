@@ -9,7 +9,7 @@
     "scenarioInputs": "Audited, typed runners in parity/generatedLatexParity.test.ts",
     "sourceManifest": {
       "path": "src/features/stoicheia/SOURCE_MANIFEST.sha256",
-      "sha256": "a35468cc46d9011a6eb4e5cb3aacb49d65865ada2892f15013cbddb3ff6a2cb7"
+      "sha256": "245d5a662f55bbf43c0fdfd0b8136c6511fb8d0588c4cb1dbf0c044da45ebae2"
     },
     "generatorSources": [
       {

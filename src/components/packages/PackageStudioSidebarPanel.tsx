@@ -1,13 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  Alert,
   Badge,
   Box,
   Button,
   Card,
   Divider,
   Group,
-  Loader,
   ScrollArea,
   Stack,
   Text,
@@ -29,13 +27,12 @@ import {
   faWandMagicSparkles,
 } from "@fortawesome/free-solid-svg-icons";
 import { useTranslation } from "react-i18next";
-import {
-  listPackageBuilders,
-  type BuilderCategory,
-  type BuilderDescriptor,
+import type {
+  BuilderCategory,
+  BuilderDescriptor,
 } from "../../services/packageStudioService";
 
-interface PackageStudioSidebarPanelProps {
+export interface PackageStudioSidebarPanelProps {
   activeBuilderId?: string | null;
   onOpenWorkspace: (builderId?: string) => void;
 }
@@ -57,38 +54,10 @@ const CATEGORY_META: Record<BuilderCategory, CategoryMeta> = {
 };
 
 export const PackageStudioSidebarPanel: React.FC<
-PackageStudioSidebarPanelProps
-> = ({ activeBuilderId, onOpenWorkspace }) => {
+  PackageStudioSidebarPanelProps & { builders: BuilderDescriptor[] }
+> = ({ builders, activeBuilderId, onOpenWorkspace }) => {
   const { t } = useTranslation();
-  const [builders, setBuilders] = useState<BuilderDescriptor[]>([]);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-
-    const loadBuilders = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const loaded = await listPackageBuilders();
-        if (mounted) setBuilders(loaded);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to load package builders:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    void loadBuilders();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
   const filteredBuilders = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -174,16 +143,7 @@ PackageStudioSidebarPanelProps
 
     <Divider />
 
-    {loading ? (
-      <Group justify="center" py="lg">
-      <Loader size="sm" />
-      </Group>
-    ) : error ? (
-      <Alert color="red" variant="light">
-      {error}
-      </Alert>
-    ) : (
-      <ScrollArea type="auto" style={{ flex: 1, minHeight: 0 }}>
+    <ScrollArea type="auto" style={{ flex: 1, minHeight: 0 }}>
       <Stack gap={6}>
       {filteredBuilders.length === 0 ? (
         <Text size="xs" c="dimmed" ta="center" py="md">
@@ -238,8 +198,7 @@ PackageStudioSidebarPanelProps
         })
       )}
       </Stack>
-      </ScrollArea>
-    )}
+    </ScrollArea>
     </Stack>
   );
 };

@@ -27,6 +27,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { PackageStudioSidebarPanel } from "../packages/PackageStudioEntries";
 import { ResizerHandle } from "../ui/ResizerHandle";
 
 const DatabaseSidebar = React.lazy(() =>
@@ -50,11 +51,6 @@ const HistoryPanel = React.lazy(() =>
 const BibliographySidebarPanel = React.lazy(() =>
   import("../bibliography/BibliographySidebarPanel").then((module) => ({
     default: module.BibliographySidebarPanel,
-  })),
-);
-const PackageStudioSidebarPanel = React.lazy(() =>
-  import("../packages/PackageStudioSidebarPanel").then((module) => ({
-    default: module.PackageStudioSidebarPanel,
   })),
 );
 const PreambleSidebarPanel = React.lazy(() =>

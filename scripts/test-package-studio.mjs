@@ -165,8 +165,8 @@ test("Graphics Studio stays behind a conditional lazy frontend boundary", () => 
   );
   assertIncludes(
     workspaceSource,
-    "const LazyStoicheiaPackageStudio = React.lazy",
-    "Package Studio graphics lazy component",
+    "graphicsBaselineSha256 && graphicsSessionMode && stoicheiaHostDocument",
+    "Package Studio prepared graphics target gate",
   );
   assertIncludes(
     workspaceSource,
@@ -938,7 +938,7 @@ test("Enumitem import path uses active file content and exposes label presets", 
   );
   assertIncludes(
     workspaceSource,
-    "void importEnumitem(activeFileContent)",
+    "return importEnumitem(activeFileContent)",
     "enumitem source import effect",
   );
   assertIncludes(
@@ -1052,7 +1052,7 @@ test("Fancyhdr import path is wired from Rust to the active Package Studio UI", 
   );
   assertIncludes(
     workspaceSource,
-    "void importFancyhdr(activeFileContent)",
+    "return importFancyhdr(activeFileContent)",
     "fancyhdr active source import effect",
   );
   assertIncludes(
@@ -1128,7 +1128,7 @@ test("Code highlighting import path is wired from Rust to the active Package Stu
   );
   assertIncludes(
     workspaceSource,
-    "void importCodeHighlighting(activeFileContent)",
+    "return importCodeHighlighting(activeFileContent)",
     "code highlighting active source import effect",
   );
 });
@@ -1161,7 +1161,7 @@ test("Xcolor import path is wired from Rust to the active Package Studio UI", ()
   );
   assertIncludes(
     workspaceSource,
-    "void importXcolor(activeFileContent)",
+    "return importXcolor(activeFileContent)",
     "xcolor active source import effect",
   );
 });
@@ -1194,7 +1194,7 @@ test("Geometry import path preserves document-class twoside semantics", () => {
   );
   assertIncludes(
     workspaceSource,
-    "void importGeometry(activeFileContent)",
+    "return importGeometry(activeFileContent)",
     "geometry active source import effect",
   );
   assertIncludes(
@@ -1262,7 +1262,7 @@ test("Graphicx builder is wired end to end with body snippet insertion", () => {
   );
   assertIncludes(
     workspaceSource,
-    "void importGraphicx(activeFileContent)",
+    "return importGraphicx(activeFileContent)",
     "workspace graphicx active source import effect",
   );
   assertIncludes(
@@ -1555,7 +1555,7 @@ test("Table Workbench builder is wired end to end with body snippet insertion", 
   );
   assertIncludes(
     workspaceSource,
-    "onMouseEnter={() =>",
+    "onMouseEnter: () => onMouseEnterCell(rowIndex, columnIndex)",
     "table grid drag selection event",
   );
   assertIncludes(
@@ -1633,7 +1633,7 @@ test("Siunitx builder is wired end to end with setup and body snippets", () => {
   );
   assertIncludes(
     workspaceSource,
-    "void importSiunitx(activeFileContent)",
+    "return importSiunitx(activeFileContent)",
     "workspace siunitx import path",
   );
   assertIncludes(
@@ -1956,8 +1956,8 @@ test("AMS math builder is wired end to end with environments, matrices, and math
   );
   assertIncludes(
     rustPackageStudioSource,
-    "next_utf8_boundary",
-    "math UTF-8-safe delimiter scanning",
+    "math_marker_scan_preserves_utf8_ranges_and_utf16_columns",
+    "math UTF-8 ranges and editor columns regression",
   );
   assertIncludes(
     rustPackageStudioSource,

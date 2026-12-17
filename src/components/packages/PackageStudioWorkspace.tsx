@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,6 +38,7 @@ import {
   Card,
   ColorInput,
   Group,
+  Input,
   Loader,
   NativeSelect,
   NumberInput,
@@ -107,7 +109,6 @@ import {
   importXcolor,
   listMathImports,
   listBuilderOptions,
-  listPackageBuilders,
   listPackagePresets,
   planGraphicsDocumentEdit,
   planGraphicsDrawingInsert,
@@ -158,7 +159,7 @@ import {
   applyPackageTextEdits,
   utf8ByteOffsetToStringIndex,
 } from "../../services/packageStudioService";
-import { loadStoicheiaFrontend } from "../../features/stoicheia/bridge/loadFrontend";
+import { LazyStoicheiaPackageStudio } from "./LazyStoicheiaPackageStudio";
 import type {
   StoicheiaApplyPayload,
   StoicheiaApplyLifecycle,
@@ -174,7 +175,7 @@ import type {
 import type { AppTheme } from "../../features/stoicheia/theme";
 import { LANGUAGES_DB } from "../wizards/preamble/LanguageDb";
 
-interface PackageStudioWorkspaceProps {
+export interface PackageStudioWorkspaceProps {
   activeBuilderId?: string | null;
   onSelectBuilder: (builderId: string) => void;
   onBackToEditor: () => void;
@@ -391,12 +392,6 @@ const normalizeStoicheiaLanguage = (language?: string): AppLanguage => {
     : "en";
 };
 
-const LazyStoicheiaPackageStudio = React.lazy(() =>
-  loadStoicheiaFrontend().then((module) => ({
-    default: module.StoicheiaPackageStudioAdapter,
-  })),
-);
-
 const inputValue = (
   event: React.ChangeEvent<
     HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
@@ -533,37 +528,28 @@ const hasMergedTableCells = (spans: TableCellSpan[][]): boolean =>
     row.some((span) => span.hidden || span.rowSpan > 1 || span.colSpan > 1),
   );
 
-const countDelimitedColumns = (line: string, delimiter: string): number => {
-  let count = 1;
-  let quoted = false;
-
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (char === '"') {
-      if (quoted && line[index + 1] === '"') {
-        index += 1;
-      } else {
-        quoted = !quoted;
-      }
-    } else if (!quoted && char === delimiter) {
-      count += 1;
-    }
-  }
-
-  return count;
-};
+const MAX_TABLE_ROWS = 50;
+const MAX_TABLE_COLUMNS = 20;
 
 const detectTableImportDelimiter = (text: string): string => {
-  const sample = text
-    .split(/\r?\n/)
-    .find((line) => line.trim().length > 0) ?? "";
-  const candidates = ["\t", ",", ";"];
-  return candidates
-    .map((delimiter) => ({
-      delimiter,
-      columns: countDelimitedColumns(sample, delimiter),
-    }))
-    .sort((left, right) => right.columns - left.columns)[0]?.delimiter ?? ",";
+  const counts = { "\t": 0, ",": 0, ";": 0 };
+  let quoted = false;
+  let hasContent = false;
+  // Inspect only the first nonblank record, including quoted line breaks.
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '"') {
+      quoted = !quoted;
+    } else if (!quoted && (char === "\n" || char === "\r")) {
+      if (hasContent) break;
+      counts["\t"] = 0;
+    } else if (!quoted && (char === "\t" || char === "," || char === ";")) {
+      counts[char] += 1;
+    }
+    if (!hasContent && char.trim()) hasContent = true;
+  }
+  if (counts["\t"] >= Math.max(counts[","], counts[";"])) return "\t";
+  return counts[","] >= counts[";"] ? "," : ";";
 };
 
 const parseDelimitedTableText = (text: string): string[][] => {
@@ -572,6 +558,14 @@ const parseDelimitedTableText = (text: string): string[][] => {
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let hasValue = false;
+
+  const finishCell = () => {
+    const value = cell.trim();
+    if (value) hasValue = true;
+    if (row.length < MAX_TABLE_COLUMNS) row.push(value);
+    cell = "";
+  };
 
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
@@ -583,21 +577,21 @@ const parseDelimitedTableText = (text: string): string[][] => {
         quoted = !quoted;
       }
     } else if (!quoted && char === delimiter) {
-      row.push(cell.trim());
-      cell = "";
+      finishCell();
     } else if (!quoted && (char === "\n" || char === "\r")) {
-      row.push(cell.trim());
-      cell = "";
-      if (row.some((value) => value.length > 0)) rows.push(row);
+      finishCell();
+      if (hasValue) rows.push(row);
+      if (rows.length === MAX_TABLE_ROWS) return rows;
       row = [];
+      hasValue = false;
       if (char === "\r" && text[index + 1] === "\n") index += 1;
     } else {
       cell += char;
     }
   }
 
-  row.push(cell.trim());
-  if (row.some((value) => value.length > 0)) rows.push(row);
+  finishCell();
+  if (hasValue) rows.push(row);
 
   return rows;
 };
@@ -1395,32 +1389,72 @@ function useNearViewportOnce(
   return reached;
 }
 
-/** Returns `value` only after it has been stable for `delayMs`. */
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
+/** Debounce edits within a file, never pair a new path with the previous source. */
+function useDebouncedFileContent(
+  path: string | undefined,
+  content: string | undefined,
+  delayMs: number,
+) {
+  const [snapshot, setSnapshot] = useState({ path, content });
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    if (path !== snapshot.path) {
+      setSnapshot({ path, content });
+      return;
+    }
+    if (content === snapshot.content) return;
+    const timer = window.setTimeout(() => setSnapshot({ path, content }), delayMs);
     return () => window.clearTimeout(timer);
-  }, [value, delayMs]);
-  return debounced;
+  }, [path, content, delayMs, snapshot]);
+  return path === snapshot.path ? snapshot.content : content;
+}
+
+// One draft per native builder, owned by the current workspace/document.
+// Retain committed field values, not the DOM, timers or pending requests.
+type BuilderDraft = {
+  fields: Map<string, unknown>;
+  importedSource?: string;
+  generated?: { request: unknown; output: unknown };
+};
+
+const BuilderDraftContext = React.createContext<BuilderDraft | null>(null);
+
+function useDraftState<T>(field: string, initial: T) {
+  const draft = React.useContext(BuilderDraftContext);
+  const [value, setValue] = useState<T>(() =>
+    draft?.fields.has(field) ? (draft.fields.get(field) as T) : initial,
+  );
+  useLayoutEffect(() => {
+    draft?.fields.set(field, value);
+  }, [draft, field, value]);
+  return [value, setValue] as const;
 }
 
 /**
- * Runs `generator(request)` immediately on first mount to avoid a 90 ms wait
- * and an extra loading-state commit, then debounces subsequent updates by 90 ms.
+ * Reuse a completed preview only for the exact restored request. If Graphics
+ * interrupted a pending edit, generate it immediately rather than showing the
+ * previous output. Subsequent edits are debounced by 90 ms.
  */
 function useDebouncedGenerate<TRequest, TOutput>(
   generator: (request: TRequest) => Promise<TOutput>,
   request: TRequest,
   errorLabel: string,
 ) {
-  const [output, setOutput] = useState<TOutput | null>(null);
-  const [loading, setLoading] = useState(true);
+  const draft = React.useContext(BuilderDraftContext);
+  const [output, setOutput] = useState<TOutput | null>(() =>
+    draft?.generated && draft.generated.request === request
+      ? (draft.generated.output as TOutput)
+      : null,
+  );
+  const [loading, setLoading] = useState(output === null);
   const [error, setError] = useState<string | null>(null);
   const hasTriggeredRef = useRef(false);
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
+    if (!hasTriggeredRef.current && draft?.generated?.request === request) {
+      hasTriggeredRef.current = true;
+      return;
+    }
     let mounted = true;
     const seq = ++requestSeqRef.current;
 
@@ -1433,6 +1467,7 @@ function useDebouncedGenerate<TRequest, TOutput>(
       try {
         const generated = await generator(request);
         if (mounted && requestSeqRef.current === seq) {
+          if (draft) draft.generated = { request, output: generated };
           setOutput(generated);
         }
       } catch (caught) {
@@ -1458,7 +1493,7 @@ function useDebouncedGenerate<TRequest, TOutput>(
       mounted = false;
       window.clearTimeout(timeoutId);
     };
-  }, [generator, request, errorLabel]);
+  }, [draft, generator, request, errorLabel]);
 
   return { output, loading, error };
 }
@@ -1474,6 +1509,52 @@ const ActiveBuilderSubscriptionContext =
     subscribe: () => () => {},
   });
 
+// Retain the builder's hooks (including pending edits and validation), but
+// release its controls and previews once it leaves the recent pair.
+const BuilderVisibility = React.createContext<"active" | "hidden" | "released">(
+  "active",
+);
+
+function BuilderForm(props: React.HTMLAttributes<HTMLDivElement>) {
+  const visibility = React.useContext(BuilderVisibility);
+  if (visibility === "released") return null;
+  return (
+    <div data-builder-form={visibility} hidden={visibility === "hidden"}>
+      <Paper withBorder p="md" radius="md" {...props} />
+    </div>
+  );
+}
+
+const BuilderSlot = React.memo(
+  ({
+    active,
+    retain,
+    draft,
+    children,
+  }: {
+    active: boolean;
+    retain: boolean;
+    draft: BuilderDraft;
+    children: React.ReactNode;
+  }) => {
+    const [visited, setVisited] = useState(active);
+    useEffect(() => {
+      if (active) setVisited(true);
+    }, [active]);
+    if (!active && !visited) return null;
+    return (
+      <BuilderDraftContext.Provider value={draft}>
+        <BuilderVisibility.Provider
+          value={active ? "active" : retain ? "hidden" : "released"}
+        >
+          {children}
+        </BuilderVisibility.Provider>
+      </BuilderDraftContext.Provider>
+    );
+  },
+  (prev, next) => !prev.active && !next.active && prev.retain === next.retain,
+);
+
 /**
  * Triggers document import only when this builder is active and the document
  * key, combining path and content, has changed since the last completed import.
@@ -1487,44 +1568,43 @@ function useActiveDocumentImport(
   const { getActiveId, subscribe } = React.useContext(
     ActiveBuilderSubscriptionContext,
   );
-  const lastImportedKeyRef = useRef<string | null>(null);
+  const draft = React.useContext(BuilderDraftContext);
   const runImportRef = useRef(runImport);
   runImportRef.current = runImport;
 
-  const tryImport = useCallback(
-    (isStillCurrent: () => boolean) => {
-      if (
-        getActiveId() !== builderId ||
-        !activeFilePath ||
-        !activeFileContent
-      ) {
-        return;
-      }
-      const importKey = `${activeFilePath}\0${activeFileContent}`;
-      if (lastImportedKeyRef.current === importKey) return;
-      lastImportedKeyRef.current = importKey;
-      Promise.resolve(runImportRef.current(isStillCurrent)).catch(() => {
-        if (lastImportedKeyRef.current === importKey) {
-          lastImportedKeyRef.current = null;
-        }
-      });
-    },
-    [activeFileContent, activeFilePath, builderId, getActiveId],
-  );
-
   useEffect(() => {
+    if (draft && draft.importedSource === activeFileContent) return;
+    if (draft) draft.importedSource = undefined;
+    if (!activeFilePath || !activeFileContent) return;
+    // Each path/content pair gets its own effect, including its retry state.
     let mounted = true;
-    const isStillCurrent = () => mounted;
-    tryImport(isStillCurrent);
-    const unsubscribe = subscribe(() => tryImport(isStillCurrent));
+    let status: "idle" | "pending" | "done" = "idle";
+    const isStillCurrent = () => mounted && getActiveId() === builderId;
+    const tryImport = async () => {
+      if (status !== "idle" || !isStillCurrent()) return;
+      status = "pending";
+      try {
+        await runImportRef.current(isStillCurrent);
+        status = isStillCurrent() ? "done" : "idle";
+        if (draft && status === "done") draft.importedSource = activeFileContent;
+      } catch {
+        // The builder reports its error. Leave this source eligible for retry.
+        status = "idle";
+      }
+    };
+    void tryImport();
+    const unsubscribe = subscribe(tryImport);
     return () => {
       mounted = false;
       unsubscribe();
     };
-  }, [subscribe, tryImport]);
+  }, [activeFileContent, activeFilePath, builderId, draft, getActiveId, subscribe]);
 }
 
-export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
+export const PackageStudioWorkspace: React.FC<
+  PackageStudioWorkspaceProps & { builders: BuilderDescriptor[] }
+> = ({
+  builders,
   activeBuilderId,
   onSelectBuilder,
   onBackToEditor,
@@ -1555,15 +1635,30 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   const { t } = useTranslation();
   // Wait 400 ms after the last keystroke before running backend graphics
   // hashing, discovery, and preparation.
-  const debouncedFileContent = useDebouncedValue(activeFileContent, 400);
+  const debouncedFileContent = useDebouncedFileContent(
+    activeFilePath,
+    activeFileContent,
+    400,
+  );
   const [stoicheiaWorkspaceSessionId] = useState(
     nextStoicheiaWorkspaceSessionId,
   );
-  const [graphicsDiscovery, setGraphicsDiscovery] =
+  const [discoveryResult, setGraphicsDiscovery] =
     useState<GraphicsTikzpictureDiscovery | null>(null);
-  const [graphicsBaselineSha256, setGraphicsBaselineSha256] = useState<
-    string | null
-  >(null);
+  const [graphicsBaseline, setGraphicsBaseline] = useState<{
+    documentId: string;
+    source: string;
+    sha256: string;
+  } | null>(null);
+  // A cached adapter can mount synchronously. Never bind a prepared target
+  // to a different file or a newer revision during the discovery debounce.
+  const graphicsBaselineSha256 =
+    graphicsBaseline &&
+    graphicsBaseline.documentId === activeFilePath &&
+    graphicsBaseline.source === activeFileContent
+      ? graphicsBaseline.sha256
+      : null;
+  const graphicsDiscovery = graphicsBaselineSha256 ? discoveryResult : null;
   const [graphicsSessionMode, setGraphicsSessionMode] =
     useState<GraphicsStudioSessionMode | null>(null);
   const [graphicsTargetLoading, setGraphicsTargetLoading] = useState(false);
@@ -1652,10 +1747,14 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     graphicsSessionMode,
     stoicheiaWorkspaceSessionId,
   ]);
-  const [builders, setBuilders] = useState<BuilderDescriptor[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [analysis, setAnalysis] = useState<LatexPackageAnalysis | null>(null);
+  const [analyzedDocument, setAnalyzedDocument] = useState<{
+    source: string;
+    result: LatexPackageAnalysis;
+  } | null>(null);
+  const analysis =
+    activeFilePath && analyzedDocument && analyzedDocument.source === activeFileContent
+      ? analyzedDocument.result
+      : null;
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [pendingGraphicsApply, setPendingGraphicsApply] =
@@ -1687,66 +1786,38 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   pendingGraphicsApplyRef.current = pendingGraphicsApply;
 
   useEffect(() => {
-    let mounted = true;
-
-    const loadBuilders = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const loaded = await listPackageBuilders();
-        if (!mounted) return;
-        setBuilders(loaded);
-      } catch (caught) {
-        if (!mounted) return;
-        console.error("Failed to load package builders:", caught);
-        setError(String(caught));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    void loadBuilders();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
     if (!activeBuilderId && builders[0]) {
       onSelectBuilder(builders[0].id);
     }
   }, [activeBuilderId, builders, onSelectBuilder]);
-
-  // Last source string sent to the backend; skips redundant invokes when the
-  // effect re-runs with unchanged content.
-  const lastAnalyzedSourceRef = useRef<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
     const source = activeFileContent || "";
 
     if (!activeFilePath || !source.trim()) {
-      setAnalysis(null);
+      setAnalyzedDocument(null);
       setAnalysisError(null);
       setAnalysisLoading(false);
-      lastAnalyzedSourceRef.current = null;
       return;
     }
 
-    if (source === lastAnalyzedSourceRef.current) {
+    // Only reuse a completed analysis. Superseded or failed requests are retryable.
+    if (analysis) {
+      setAnalysisError(null);
+      setAnalysisLoading(false);
       return;
     }
 
     // Wait until typing pauses before analyzing packages.
     const timer = window.setTimeout(() => {
       const analyze = async () => {
-        lastAnalyzedSourceRef.current = source;
         setAnalysisLoading(true);
         setAnalysisError(null);
         try {
           const result = await analyzeLatexPackages(source, Date.now());
-          if (mounted) setAnalysis(result);
+          if (!mounted) return;
+          setAnalyzedDocument({ source, result });
         } catch (caught) {
           if (!mounted) return;
           console.error("Failed to analyze active document packages:", caught);
@@ -1763,7 +1834,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
       mounted = false;
       window.clearTimeout(timer);
     };
-  }, [activeFileContent, activeFilePath]);
+  }, [activeFileContent, activeFilePath, analysis]);
 
   const activeBuilder = useMemo(
     () =>
@@ -1801,25 +1872,27 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     }
   }, [activeBuilder?.id]);
 
-  // Defer mounting off-screen builder panels until first visit so opening the
-  // workspace mounts only the active panel instead of all nine panels.
-  const [visitedBuilders, setVisitedBuilders] = useState<Set<string>>(() =>
-    activeBuilderId && NATIVE_BUILDER_IDS.has(activeBuilderId)
-      ? new Set([activeBuilderId])
-      : new Set(),
+  const drafts = useMemo<Record<string, BuilderDraft>>(
+    () => Object.fromEntries(
+      Array.from(NATIVE_BUILDER_IDS, (id) => [id, { fields: new Map() }]),
+    ),
+    [activeFilePath],
   );
-  useEffect(() => {
-    const id = activeBuilder?.id;
-    if (!id || !NATIVE_BUILDER_IDS.has(id)) return;
-    setVisitedBuilders((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-  }, [activeBuilder?.id]);
-  const isBuilderMounted = (id: string) =>
-    activeBuilder?.id === id || visitedBuilders.has(id);
+  // Keep the previous form for direct round trips (notably a 1,000-cell
+  // table). Preset panels own asynchronous save/delete and snippet state,
+  // so keep those two forms mounted after their first visit.
+  const [recent, setRecent] = useState<{
+    current?: string;
+    previous?: string;
+  }>({ current: activeBuilder?.id });
+  if (recent.current !== activeBuilder?.id) {
+    setRecent({ current: activeBuilder?.id, previous: recent.current });
+  }
+  const slotProps = (id: string) => ({
+    active: activeBuilder?.id === id,
+    retain: id === recent.previous || id === "geometry" || id === "code-highlighting",
+    draft: drafts[id],
+  });
 
   const exactGraphicsEditorFocus =
     activeFilePath &&
@@ -1868,7 +1941,11 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
   }, [exactGraphicsEditorFocus, graphicsDiscovery?.targets]);
 
   useEffect(() => {
-    if (activeBuilder?.id !== "graphics-studio") return;
+    if (activeBuilder?.id !== "graphics-studio") {
+      setGraphicsSessionMode(null);
+      setGraphicsBaseline(null);
+      return;
+    }
 
     const documentId = activeFilePath;
     const source = debouncedFileContent;
@@ -1884,7 +1961,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
     setGraphicsHostSaveAsPickerLoading(false);
     setGraphicsHostSvgExportLoading(false);
     setGraphicsDiscovery(null);
-    setGraphicsBaselineSha256(null);
+    setGraphicsBaseline(null);
     setGraphicsSessionMode(null);
     setGraphicsTargetError(null);
     setConfirmGraphicsTargetChange(false);
@@ -1902,7 +1979,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
       try {
         const baselineSha256 = await calculateSourceSha256(source);
         if (graphicsTargetRequestRef.current !== requestId) return;
-        setGraphicsBaselineSha256(baselineSha256);
+        setGraphicsBaseline({ documentId, source, sha256: baselineSha256 });
         const discovery = await discoverGraphicsTikzpictures({
           schemaVersion: 1,
           revision: Date.now(),
@@ -1991,9 +2068,8 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
 
     void discoverAndPrepare();
     return () => {
-      if (graphicsTargetRequestRef.current === requestId) {
-        graphicsTargetRequestRef.current += 1;
-      }
+      // Invalidate manual target preparations started after discovery as well.
+      graphicsTargetRequestRef.current += 1;
     };
   }, [
     activeBuilder?.id,
@@ -2964,7 +3040,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
               flexDirection: "column",
             }}
           >
-            {graphicsSessionMode && stoicheiaHostDocument ? (
+            {graphicsBaselineSha256 && graphicsSessionMode && stoicheiaHostDocument ? (
               <>
                 <Box
                   px="sm"
@@ -3155,46 +3231,30 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                   )}
                 </Box>
                 <Box style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-                  <React.Suspense
-                    fallback={
-                      <Group h="100%" justify="center">
-                        <Loader size="sm" />
-                      </Group>
+                  <LazyStoicheiaPackageStudio
+                    theme={hostTheme}
+                    language={normalizeStoicheiaLanguage(hostLanguage)}
+                    latexCompiler={hostLatexCompiler}
+                    latexEnginePaths={hostLatexEnginePaths}
+                    dvisvgmPath={hostDvisvgmPath}
+                    hostDocument={stoicheiaHostDocument}
+                    onBack={handleGraphicsBack}
+                    onRequestApply={handleGraphicsRequestApply}
+                    onRequestSave={
+                      onSaveHostDocument ? handleGraphicsRequestSave : undefined
                     }
-                  >
-                    <LazyStoicheiaPackageStudio
-                      theme={hostTheme}
-                      language={normalizeStoicheiaLanguage(hostLanguage)}
-                      latexCompiler={hostLatexCompiler}
-                      latexEnginePaths={hostLatexEnginePaths}
-                      dvisvgmPath={hostDvisvgmPath}
-                      hostDocument={stoicheiaHostDocument}
-                      onBack={handleGraphicsBack}
-                      onRequestApply={handleGraphicsRequestApply}
-                      onRequestSave={
-                        onSaveHostDocument
-                          ? handleGraphicsRequestSave
-                          : undefined
-                      }
-                      onRequestSaveAs={
-                        onChooseHostSaveAsTarget && onSaveAsHostDocument
-                          ? handleGraphicsRequestSaveAs
-                          : undefined
-                      }
-                      onRequestExportSvg={
-                        onExportHostSvg
-                          ? handleGraphicsRequestExportSvg
-                          : undefined
-                      }
-                      onRegisterHostSaveRequest={
-                        onRegisterGraphicsSaveRequest
-                      }
-                      onRegisterHostSaveAsRequest={
-                        onRegisterGraphicsSaveAsRequest
-                      }
-                      onOpenHostSettings={onOpenHostSettings}
-                    />
-                  </React.Suspense>
+                    onRequestSaveAs={
+                      onChooseHostSaveAsTarget && onSaveAsHostDocument
+                        ? handleGraphicsRequestSaveAs
+                        : undefined
+                    }
+                    onRequestExportSvg={
+                      onExportHostSvg ? handleGraphicsRequestExportSvg : undefined
+                    }
+                    onRegisterHostSaveRequest={onRegisterGraphicsSaveRequest}
+                    onRegisterHostSaveAsRequest={onRegisterGraphicsSaveAsRequest}
+                    onOpenHostSettings={onOpenHostSettings}
+                  />
                 </Box>
               </>
             ) : (
@@ -3230,7 +3290,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                     </Alert>
                   )}
 
-                  {newDrawingSetupOpen ? (
+                  {newDrawingSetupOpen && graphicsBaselineSha256 ? (
                     <Paper
                       withBorder
                       p="lg"
@@ -3340,7 +3400,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                         </Group>
                       </Stack>
                     </Paper>
-                  ) : graphicsTargetLoading ? (
+                  ) : graphicsTargetLoading || activeFileContent !== debouncedFileContent ? (
                     <Paper withBorder p="xl">
                       <Group justify="center" gap="sm">
                         <Loader size="sm" />
@@ -3595,15 +3655,7 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
               paddingBottom: 8,
             }}
           >
-            {loading ? (
-              <Group justify="center" py="xl">
-                <Loader size="sm" />
-              </Group>
-            ) : error ? (
-              <Alert color="red" variant="light">
-                {error}
-              </Alert>
-            ) : activeBuilder ? (
+            {activeBuilder ? (
               <Stack gap="md">
                 <Group align="stretch" gap="md" wrap="wrap">
                   <Box style={{ flex: "1 1 340px", minWidth: 0 }}>
@@ -3632,150 +3684,87 @@ export const PackageStudioWorkspace: React.FC<PackageStudioWorkspaceProps> = ({
                 )}
 
                 <ActiveBuilderSubscriptionContext.Provider
+                  key={activeFilePath}
                   value={activeBuilderSubscription}
                 >
-                  {isBuilderMounted("geometry") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "geometry" ? "block" : "none",
-                      }}
-                    >
-                      <GeometryBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("code-highlighting") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "code-highlighting"
-                            ? "block"
-                            : "none",
-                      }}
-                    >
-                      <CodeHighlightingBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onInsertCode={onInsertCode}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("xcolor") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "xcolor" ? "block" : "none",
-                      }}
-                    >
-                      <XcolorBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onInsertCode={onInsertCode}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("fancyhdr") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "fancyhdr" ? "block" : "none",
-                      }}
-                    >
-                      <FancyhdrBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("enumitem") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "enumitem" ? "block" : "none",
-                      }}
-                    >
-                      <EnumitemBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("graphicx") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "graphicx" ? "block" : "none",
-                      }}
-                    >
-                      <GraphicxBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onInsertCode={onInsertCode}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("tables") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "tables" ? "block" : "none",
-                      }}
-                    >
-                      <TableBuilderPanel
-                        activeFilePath={activeFilePath}
-                        analysis={analysis}
-                        onInsertCode={onInsertCode}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("math") && (
-                    <Box
-                      style={{
-                        display: activeBuilder.id === "math" ? "block" : "none",
-                      }}
-                    >
-                      <MathBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onInsertCode={onInsertCode}
-                        onReviewEditPlan={onReviewEditPlan}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
-                  {isBuilderMounted("siunitx") && (
-                    <Box
-                      style={{
-                        display:
-                          activeBuilder.id === "siunitx" ? "block" : "none",
-                      }}
-                    >
-                      <SiunitxBuilderPanel
-                        activeFilePath={activeFilePath}
-                        activeFileContent={debouncedFileContent}
-                        analysis={analysis}
-                        onInsertCode={onInsertCode}
-                        onApplyBuilderConfiguration={onApplyBuilderConfiguration}
-                      />
-                    </Box>
-                  )}
+                  <BuilderSlot {...slotProps("geometry")}>
+                    <GeometryBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("code-highlighting")}>
+                    <CodeHighlightingBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onInsertCode={onInsertCode}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("xcolor")}>
+                    <XcolorBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onInsertCode={onInsertCode}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("fancyhdr")}>
+                    <FancyhdrBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("enumitem")}>
+                    <EnumitemBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("graphicx")}>
+                    <GraphicxBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onInsertCode={onInsertCode}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("tables")}>
+                    <TableBuilderPanel
+                      activeFilePath={activeFilePath}
+                      analysis={analysis}
+                      onInsertCode={onInsertCode}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("math")}>
+                    <MathBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onInsertCode={onInsertCode}
+                      onReviewEditPlan={onReviewEditPlan}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
+                  <BuilderSlot {...slotProps("siunitx")}>
+                    <SiunitxBuilderPanel
+                      activeFilePath={activeFilePath}
+                      activeFileContent={debouncedFileContent}
+                      analysis={analysis}
+                      onInsertCode={onInsertCode}
+                      onApplyBuilderConfiguration={onApplyBuilderConfiguration}
+                    />
+                  </BuilderSlot>
                 </ActiveBuilderSubscriptionContext.Provider>
                 {!NATIVE_BUILDER_IDS.has(activeBuilder.id) && (
                   <Alert variant="light" color="blue">
@@ -3993,10 +3982,14 @@ function BuilderPresetPanelBase<TRequest extends object>({
 }: BuilderPresetPanelProps<TRequest>) {
   const { t } = useTranslation();
   const [presets, setPresets] = useState<PackagePreset[]>([]);
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
-  const [presetNameDraft, setPresetNameDraft] = useState(
+  const [selectedPresetId, setSelectedPresetId] = useDraftState<string | null>(
+    "selectedPresetId", null,
+  );
+  const [presetNameDraft, setPresetNameDraft] = useDraftState(
+    "presetName",
     `${builderName} preset`,
   );
+  const previousPresetId = useRef(selectedPresetId);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -4033,17 +4026,16 @@ function BuilderPresetPanelBase<TRequest extends object>({
   }, [builderId]);
 
   useEffect(() => {
-    setSelectedPresetId(null);
-    setPresetNameDraft(`${builderName} preset`);
-    setStatus(null);
-    setDeleteArmedId(null);
     void loadPresets();
-  }, [builderName, loadPresets]);
+  }, [loadPresets]);
 
   useEffect(() => {
-    if (selectedPreset) setPresetNameDraft(selectedPreset.name);
+    if (selectedPreset && selectedPreset.id !== previousPresetId.current) {
+      setPresetNameDraft(selectedPreset.name);
+    }
+    previousPresetId.current = selectedPresetId;
     setDeleteArmedId(null);
-  }, [selectedPreset]);
+  }, [selectedPreset, selectedPresetId]);
 
   const saveCurrentPreset = async () => {
     const name = presetNameDraft.trim();
@@ -4319,8 +4311,8 @@ const GeometryBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<GeometryBuilderRequest>(
-    DEFAULT_GEOMETRY_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_GEOMETRY_REQUEST,
   );
   const { options: geometryOptions } = useBuilderOptions("geometry");
   const geometryOptionByName = useMemo(
@@ -4335,7 +4327,7 @@ const GeometryBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importGeometry(activeFileContent)
+      return importGeometry(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent()) return;
           setRequest((current) => ({
@@ -4395,7 +4387,7 @@ const GeometryBuilderPanelBase: React.FC<{
     };
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -4811,7 +4803,7 @@ const GeometryBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -4916,8 +4908,8 @@ const GraphicxBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<GraphicxBuilderRequest>(
-    DEFAULT_GRAPHICX_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_GRAPHICX_REQUEST,
   );
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -4941,7 +4933,7 @@ const GraphicxBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importGraphicx(activeFileContent)
+      return importGraphicx(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent()) return;
           setRequest((current) => ({
@@ -5023,7 +5015,7 @@ const GraphicxBuilderPanelBase: React.FC<{
   };
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -5353,7 +5345,7 @@ const GraphicxBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -5394,6 +5386,10 @@ const TableGridCell: React.FC<{
 }) => {
   const inputStyles = useMemo(
     () => ({
+      wrapper: {
+        gridColumn: `span ${colSpan}`,
+        gridRow: `span ${rowSpan}`,
+      },
       input: {
         height: rowSpan > 1 ? "100%" : undefined,
         minHeight: rowSpan > 1 ? 36 * rowSpan : undefined,
@@ -5414,6 +5410,7 @@ const TableGridCell: React.FC<{
     [
       backgroundColor,
       bold,
+      colSpan,
       isActive,
       isSelected,
       italic,
@@ -5424,28 +5421,24 @@ const TableGridCell: React.FC<{
     ],
   );
 
+  // The input wrapper itself is the grid cell. No label or error wrappers
+  // are needed when restoring up to 1,000 individually aria-labelled inputs.
   return (
-    <Box
-      style={{
-        gridColumn: `span ${colSpan}`,
-        gridRow: `span ${rowSpan}`,
+    <Input
+      size="xs"
+      aria-label={`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
+      value={value}
+      wrapperProps={{
+        onMouseDown: (event) =>
+          onMouseDownCell(rowIndex, columnIndex, event.shiftKey),
+        onMouseEnter: () => onMouseEnterCell(rowIndex, columnIndex),
       }}
-      onMouseDown={(event) =>
-        onMouseDownCell(rowIndex, columnIndex, event.shiftKey)
+      onFocus={() => onFocusCell(rowIndex, columnIndex)}
+      onChange={(event) =>
+        onChangeCell(rowIndex, columnIndex, inputValue(event))
       }
-      onMouseEnter={() => onMouseEnterCell(rowIndex, columnIndex)}
-    >
-      <TextInput
-        size="xs"
-        aria-label={`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
-        value={value}
-        onFocus={() => onFocusCell(rowIndex, columnIndex)}
-        onChange={(event) =>
-          onChangeCell(rowIndex, columnIndex, inputValue(event))
-        }
-        styles={inputStyles}
-      />
-    </Box>
+      styles={inputStyles}
+    />
   );
 });
 
@@ -5603,6 +5596,20 @@ const TableImportCard: React.FC<{
   </Paper>
 ));
 
+// The panel survives the grid and preview DOM. Keep their scroll offsets
+// independently, without rendering the panel on every scroll event.
+function useTableScroll() {
+  const left = useRef(0);
+  return useMemo(() => ({
+    ref: (node: HTMLDivElement | null) => {
+      if (node && left.current) node.scrollLeft = left.current;
+    },
+    onScroll: (event: React.UIEvent<HTMLDivElement>) => {
+      left.current = event.currentTarget.scrollLeft;
+    },
+  }), []);
+}
+
 const TableBuilderPanelBase: React.FC<{
   activeFilePath?: string;
   analysis: LatexPackageAnalysis | null;
@@ -5615,21 +5622,23 @@ const TableBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<TableBuilderRequest>(
-    DEFAULT_TABLE_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_TABLE_REQUEST,
   );
-  const [activeCell, setActiveCell] = useState({ row: 0, column: 0 });
+  const [activeCell, setActiveCell] = useDraftState("activeCell", { row: 0, column: 0 });
+  const gridScroll = useTableScroll();
+  const previewScroll = useTableScroll();
   // Drag state is read only by event handlers. Keep the cell callbacks stable.
   const isSelectingCells = useRef(false);
-  const [selection, setSelection] = useState({
+  const [selection, setSelection] = useDraftState("selection", {
     startRow: 0,
     startColumn: 0,
     endRow: 0,
     endColumn: 0,
   });
-  const [tableColor, setTableColor] = useState("#fff3bf");
-  const [tableImportText, setTableImportText] = useState("");
-  const [tableImportSummary, setTableImportSummary] = useState("");
+  const [tableColor, setTableColor] = useDraftState("tableColor", "#fff3bf");
+  const [tableImportText, setTableImportText] = useDraftState("importText", "");
+  const [tableImportSummary, setTableImportSummary] = useDraftState("importSummary", "");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
@@ -5673,8 +5682,8 @@ const TableBuilderPanelBase: React.FC<{
   }, []);
 
   const resizeGrid = (rows: number, columns: number) => {
-    const nextRows = Math.max(1, Math.min(50, rows));
-    const nextColumns = Math.max(1, Math.min(20, columns));
+    const nextRows = Math.max(1, Math.min(MAX_TABLE_ROWS, rows));
+    const nextColumns = Math.max(1, Math.min(MAX_TABLE_COLUMNS, columns));
     setRequest((current) => {
       const cells = Array.from({ length: nextRows }, (_, rowIndex) =>
         Array.from(
@@ -5742,7 +5751,7 @@ const TableBuilderPanelBase: React.FC<{
   const insertTableRow = () => {
     const insertIndex = Math.min(request.rows, activeCell.row + 1);
     setRequest((current) => {
-      if (current.rows >= 50) return current;
+      if (current.rows >= MAX_TABLE_ROWS) return current;
       const nextRows = current.rows + 1;
       const shouldResetSpans = hasMergedTableCells(current.cellSpans);
       return {
@@ -5773,7 +5782,7 @@ const TableBuilderPanelBase: React.FC<{
   const insertTableColumn = () => {
     const insertIndex = Math.min(request.columns, activeCell.column + 1);
     setRequest((current) => {
-      if (current.columns >= 20) return current;
+      if (current.columns >= MAX_TABLE_COLUMNS) return current;
       const nextColumns = current.columns + 1;
       const shouldResetSpans = hasMergedTableCells(current.cellSpans);
       return {
@@ -5872,11 +5881,8 @@ const TableBuilderPanelBase: React.FC<{
       return;
     }
 
-    const nextRows = Math.min(50, parsed.length);
-    const nextColumns = Math.min(
-      20,
-      Math.max(1, ...parsed.slice(0, nextRows).map((row) => row.length)),
-    );
+    const nextRows = parsed.length;
+    const nextColumns = Math.max(...parsed.map((row) => row.length));
     const cells = Array.from({ length: nextRows }, (_, rowIndex) =>
       Array.from(
         { length: nextColumns },
@@ -6132,10 +6138,7 @@ const TableBuilderPanelBase: React.FC<{
     (request.mode !== "tabularray" && activeColumnAlignment === "p");
 
   return (
-    <Paper
-      withBorder
-      p="md"
-      radius="md"
+    <BuilderForm
       onMouseUp={endCellSelection}
       onMouseLeave={endCellSelection}
     >
@@ -6244,7 +6247,7 @@ const TableBuilderPanelBase: React.FC<{
                           size="xs"
                           aria-label="Rows"
                           min={1}
-                          max={50}
+                          max={MAX_TABLE_ROWS}
                           value={request.rows}
                           onChange={(value) =>
                             resizeGrid(Number(value) || 1, request.columns)
@@ -6256,7 +6259,7 @@ const TableBuilderPanelBase: React.FC<{
                           size="xs"
                           aria-label="Columns"
                           min={1}
-                          max={20}
+                          max={MAX_TABLE_COLUMNS}
                           value={request.columns}
                           onChange={(value) =>
                             resizeGrid(request.rows, Number(value) || 1)
@@ -6268,7 +6271,7 @@ const TableBuilderPanelBase: React.FC<{
                           size="sm"
                           variant="light"
                           color="cyan"
-                          disabled={request.rows >= 50}
+                          disabled={request.rows >= MAX_TABLE_ROWS}
                           onClick={insertTableRow}
                           aria-label="Insert row below active cell"
                         >
@@ -6278,7 +6281,7 @@ const TableBuilderPanelBase: React.FC<{
                           size="sm"
                           variant="light"
                           color="cyan"
-                          disabled={request.columns >= 20}
+                          disabled={request.columns >= MAX_TABLE_COLUMNS}
                           onClick={insertTableColumn}
                           aria-label="Insert column after active cell"
                         >
@@ -6614,7 +6617,7 @@ const TableBuilderPanelBase: React.FC<{
                       </Group>
                     </Stack>
                   </Paper>
-                  <Box style={{ overflowX: "auto", paddingBottom: 4 }}>
+                  <Box {...gridScroll} style={{ overflowX: "auto", paddingBottom: 4 }}>
                     <Box
                       style={{
                         display: "grid",
@@ -6692,7 +6695,7 @@ const TableBuilderPanelBase: React.FC<{
 
           <Box style={{ width: 410, minWidth: 340 }}>
             <Stack gap="md">
-              <TablePreview request={request} />
+              <TablePreview request={request} scroll={previewScroll} />
               <Paper withBorder p="sm" radius="md">
                 <Stack gap="xs">
                   <Group justify="space-between">
@@ -6788,61 +6791,193 @@ const TableBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
-const MathImportList = React.memo(({
-  snippets,
-  selectedId,
+// The snippet label and preview are each truncated to one line. Keep the
+// scroll extent independent of the number of buttons currently mounted.
+const MATH_ROW_HEIGHT = 48;
+const MATH_LIST_HEIGHT = 180;
+const MATH_OVERSCAN = 3;
+const MATH_PAGE_ROWS = Math.floor(MATH_LIST_HEIGHT / MATH_ROW_HEIGHT);
+// The viewport can include a partial row at both ends.
+const MATH_VISIBLE_ROWS = Math.ceil(MATH_LIST_HEIGHT / MATH_ROW_HEIGHT) + 1;
+
+const MathImportRow = React.memo(({
+  snippet,
+  index,
+  count,
+  selected,
+  tabStop,
   onSelect,
 }: {
-  snippets: readonly MathImportedSnippet[];
-  selectedId: string | null;
-  onSelect: (snippet: MathImportedSnippet) => void;
+  snippet: MathImportedSnippet;
+  index: number;
+  count: number;
+  selected: boolean;
+  tabStop: boolean;
+  onSelect: (snippet: MathImportedSnippet, index: number) => void;
 }) => (
-  <Stack gap={6}>
-    {snippets.map((snippet) => {
-      const selected = snippet.id === selectedId;
-      return (
-        <Button
-          key={snippet.id}
-          size="xs"
-          variant={selected ? "light" : "subtle"}
-          color={selected ? "teal" : "gray"}
-          fullWidth
-          justify="flex-start"
-          styles={{
-            inner: { justifyContent: "flex-start" },
-            label: { display: "block", width: "100%", textAlign: "left" },
-          }}
-          onClick={() => onSelect(snippet)}
-        >
-          <Group justify="space-between" gap={6} wrap="nowrap">
-            <Box style={{ minWidth: 0, flex: 1 }}>
-              <Group gap={6} wrap="nowrap">
-                <Badge size="xs" variant="dot" color="teal">
-                  {snippet.kind}
-                </Badge>
-                <Text size="xs" fw={600} truncate>
-                  {snippet.label}
-                </Text>
-              </Group>
-              {snippet.preview && (
-                <Text size="xs" c="dimmed" truncate mt={2}>
-                  {snippet.preview}
-                </Text>
-              )}
-            </Box>
-            <Badge size="xs" variant="outline" color="gray">
-              L{snippet.line}
+  <div
+    role="listitem"
+    aria-posinset={index + 1}
+    aria-setsize={count}
+    style={{ position: "absolute", top: index * MATH_ROW_HEIGHT, insetInline: 0 }}
+  >
+    <Button
+      size="xs"
+      variant={selected ? "light" : "subtle"}
+      color={selected ? "teal" : "gray"}
+      fullWidth
+      justify="flex-start"
+      tabIndex={tabStop ? 0 : -1}
+      aria-pressed={selected}
+      styles={{
+        root: { height: MATH_ROW_HEIGHT - 4, outlineOffset: -2 },
+        inner: { justifyContent: "flex-start" },
+        label: { display: "block", width: "100%", textAlign: "left" },
+      }}
+      onClick={() => onSelect(snippet, index)}
+    >
+      <Group justify="space-between" gap={6} wrap="nowrap">
+        <Box style={{ minWidth: 0, flex: 1 }}>
+          <Group gap={6} wrap="nowrap">
+            <Badge size="xs" variant="dot" color="teal">
+              {snippet.kind}
             </Badge>
+            <Text size="xs" fw={600} truncate>
+              {snippet.label}
+            </Text>
           </Group>
-        </Button>
-      );
-    })}
-  </Stack>
+          {snippet.preview && (
+            <Text size="xs" c="dimmed" truncate mt={2}>
+              {snippet.preview}
+            </Text>
+          )}
+        </Box>
+        <Badge size="xs" variant="outline" color="gray">
+          L{snippet.line}
+        </Badge>
+      </Group>
+    </Button>
+  </div>
 ));
+
+type MathListView = { cursor: number; scrollTop: number };
+
+const MathImportList = React.memo(({
+  snippets,
+  selectedIndex,
+  onSelect,
+  view,
+}: {
+  snippets: readonly MathImportedSnippet[];
+  selectedIndex: number;
+  onSelect: (snippet: MathImportedSnippet) => void;
+  view: React.RefObject<MathListView | null>;
+}) => {
+  const viewport = useRef<HTMLDivElement>(null);
+  const moveFocus = useRef(false);
+  const [cursor, setCursor] = useState(() => view.current?.cursor ?? Math.max(0, selectedIndex));
+  const [firstVisible, setFirstVisible] = useState(() =>
+    view.current ? Math.floor(view.current.scrollTop / MATH_ROW_HEIGHT) : cursor,
+  );
+  const count = snippets.length;
+  const start = Math.max(0, firstVisible - MATH_OVERSCAN);
+  const end = Math.min(count, firstVisible + MATH_VISIBLE_ROWS + MATH_OVERSCAN);
+  const indices = Array.from({ length: end - start }, (_, offset) => start + offset);
+  // Keep the tab stop mounted even when the user scrolls past it.
+  if (cursor < start) indices.unshift(cursor);
+  if (cursor >= end) indices.push(cursor);
+
+  const revealCursor = useCallback(() => {
+    const list = viewport.current;
+    if (!list) return;
+    const top = cursor * MATH_ROW_HEIGHT;
+    const bottom = top + MATH_ROW_HEIGHT;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + MATH_LIST_HEIGHT) {
+      list.scrollTop = bottom - MATH_LIST_HEIGHT;
+    }
+    setFirstVisible(Math.floor(list.scrollTop / MATH_ROW_HEIGHT));
+  }, [cursor]);
+
+  useLayoutEffect(() => {
+    // Restore browsing independently of selection, including wheel scrolling
+    // that moved the tab stop out of the visible window.
+    if (viewport.current && view.current?.cursor === cursor) {
+      viewport.current.scrollTop = view.current.scrollTop;
+      return;
+    }
+    revealCursor();
+    view.current = { cursor, scrollTop: viewport.current?.scrollTop ?? 0 };
+    if (moveFocus.current) {
+      moveFocus.current = false;
+      viewport.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [cursor, revealCursor, view]);
+
+  // Moving focus must not overwrite edits. Enter/Space activate the native
+  // button, just like clicking it.
+  const navigate = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let next: number;
+    switch (event.key) {
+      case "ArrowUp": next = cursor - 1; break;
+      case "ArrowDown": next = cursor + 1; break;
+      case "PageUp": next = cursor - MATH_PAGE_ROWS; break;
+      case "PageDown": next = cursor + MATH_PAGE_ROWS; break;
+      case "Home": next = 0; break;
+      case "End": next = count - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    next = Math.max(0, Math.min(count - 1, next));
+    if (next === cursor) {
+      // The focused row may have been scrolled out of view with the wheel.
+      revealCursor();
+      return;
+    }
+    moveFocus.current = true;
+    setCursor(next);
+  };
+  const selectRow = useCallback((snippet: MathImportedSnippet, index: number) => {
+    setCursor(index);
+    onSelect(snippet);
+  }, [onSelect]);
+
+  return (
+    <div
+      ref={viewport}
+      role="list"
+      aria-label="Detected math snippets"
+      style={{ maxHeight: MATH_LIST_HEIGHT, overflowY: "auto", paddingRight: 2 }}
+      onKeyDown={navigate}
+      onScroll={(event) => {
+        const { scrollTop } = event.currentTarget;
+        view.current = { cursor, scrollTop };
+        setFirstVisible(Math.floor(scrollTop / MATH_ROW_HEIGHT));
+      }}
+    >
+      <div style={{ position: "relative", height: count * MATH_ROW_HEIGHT }}>
+        {indices.map((index) => (
+          <MathImportRow
+            key={snippets[index].id}
+            snippet={snippets[index]}
+            index={index}
+            count={count}
+            selected={selectedIndex === index}
+            tabStop={cursor === index}
+            onSelect={selectRow}
+          />
+        ))}
+      </div>
+    </div>
+  );
+});
 
 const MathBuilderPanelBase: React.FC<{
   activeFilePath?: string;
@@ -6864,20 +6999,23 @@ const MathBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<MathBuilderRequest>(
-    DEFAULT_MATH_REQUEST,
+  const draft = React.useContext(BuilderDraftContext);
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_MATH_REQUEST,
   );
-  const [mathImports, setMathImports] = useState<MathImportedSnippet[]>([]);
-  const [selectedMathImportId, setSelectedMathImportId] = useState<
+  const [mathImports, setMathImports] = useDraftState<MathImportedSnippet[]>("imports", []);
+  const listView = useRef<MathListView | null>(null);
+  const [selectedMathImportId, setSelectedMathImportId] = useDraftState<
     string | null
-  >(null);
+  >("selectedImport", null);
 
-  useEffect(() => {
-    if (!activeFilePath || !activeFileContent) {
-      setMathImports([]);
-      setSelectedMathImportId(null);
-    }
-  }, [activeFileContent, activeFilePath]);
+  useLayoutEffect(() => {
+    // Byte ranges from a previous document cannot be used while imports load.
+    if (activeFileContent && draft?.importedSource === activeFileContent) return;
+    listView.current = null;
+    setMathImports((current) => current.length ? [] : current);
+    setSelectedMathImportId(null);
+  }, [activeFileContent, activeFilePath, draft]);
 
   useActiveDocumentImport(
     "math",
@@ -6936,6 +7074,7 @@ const MathBuilderPanelBase: React.FC<{
   const canReplaceImportedSnippet = Boolean(
     activeFilePath &&
       activeFileContent &&
+      selectedMathImportId !== null &&
       request.importedSourceRange &&
       output?.code.trim() &&
       onReviewEditPlan,
@@ -6945,6 +7084,7 @@ const MathBuilderPanelBase: React.FC<{
     if (
       !activeFilePath ||
       !activeFileContent ||
+      selectedMathImportId === null ||
       !request.importedSourceRange ||
       !output?.code ||
       !onReviewEditPlan
@@ -7022,17 +7162,18 @@ const MathBuilderPanelBase: React.FC<{
     setSelectedMathImportId(snippet.id);
     setRequest((current) => ({ ...current, ...snippet.request }));
   }, []);
-  const selectedMathImport = useMemo(
-    () => mathImports.find((snippet) => snippet.id === selectedMathImportId),
+  const selectedMathImportIndex = useMemo(
+    () => mathImports.findIndex((snippet) => snippet.id === selectedMathImportId),
     [mathImports, selectedMathImportId],
   );
+  const selectedMathImport = mathImports[selectedMathImportIndex];
   const activeMode = MATH_MODES.find((mode) => mode.value === request.mode);
   const activeRequirementSummary =
     output?.requirements.map((requirement) => requirement.packageId).join(", ") ||
     (request.mode === "delimited" ? "No package needed" : "Pending");
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -7616,19 +7757,12 @@ const MathBuilderPanelBase: React.FC<{
                         {mathImports.length}
                       </Badge>
                     </Group>
-                    <Box
-                      style={{
-                        maxHeight: 180,
-                        overflowY: "auto",
-                        paddingRight: 2,
-                      }}
-                    >
-                      <MathImportList
-                        snippets={mathImports}
-                        selectedId={selectedMathImportId}
-                        onSelect={selectMathImport}
-                      />
-                    </Box>
+                    <MathImportList
+                      snippets={mathImports}
+                      selectedIndex={selectedMathImportIndex}
+                      onSelect={selectMathImport}
+                      view={listView}
+                    />
                     <Text size="xs" c="dimmed">
                       Select an imported snippet to edit it and replace the
                       original through the review panel.
@@ -7743,7 +7877,7 @@ const MathBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -8116,8 +8250,8 @@ const SiunitxBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<SiunitxBuilderRequest>(
-    DEFAULT_SIUNITX_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_SIUNITX_REQUEST,
   );
 
   useActiveDocumentImport(
@@ -8126,7 +8260,7 @@ const SiunitxBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importSiunitx(activeFileContent)
+      return importSiunitx(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent()) return;
           setRequest((current) => ({
@@ -8207,7 +8341,7 @@ const SiunitxBuilderPanelBase: React.FC<{
     (output?.warnings.length || 0) + (request.compatibilityWarnings?.length || 0);
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -8624,7 +8758,7 @@ const SiunitxBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -8844,8 +8978,12 @@ const TablePreviewRow: React.FC<{
   ),
 );
 
-const TablePreview: React.FC<{ request: TableBuilderRequest }> = React.memo(({
+const TablePreview: React.FC<{
+  request: TableBuilderRequest;
+  scroll: ReturnType<typeof useTableScroll>;
+}> = React.memo(({
   request,
+  scroll,
 }) => (
   <Paper withBorder p="sm" radius="md">
     <Stack gap="xs">
@@ -8857,7 +8995,7 @@ const TablePreview: React.FC<{ request: TableBuilderRequest }> = React.memo(({
           {request.mode}
         </Badge>
       </Group>
-      <Box style={{ overflowX: "auto" }}>
+      <Box {...scroll} style={{ overflowX: "auto" }}>
         <Box
           style={{
             display: "grid",
@@ -8965,10 +9103,10 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<CodeHighlightingBuilderRequest>(
-    DEFAULT_CODE_HIGHLIGHTING_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_CODE_HIGHLIGHTING_REQUEST,
   );
-  const [snippetSource, setSnippetSource] = useState(CODE_SNIPPET_SAMPLE);
+  const [snippetSource, setSnippetSource] = useDraftState("snippetSource", CODE_SNIPPET_SAMPLE);
   const [snippetOutput, setSnippetOutput] = useState("");
   const [snippetLoading, setSnippetLoading] = useState(true);
   const [snippetError, setSnippetError] = useState<string | null>(null);
@@ -8990,7 +9128,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importCodeHighlighting(activeFileContent)
+      return importCodeHighlighting(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent() || imported.engine === "none") return;
           setRequest((current) => ({
@@ -9097,7 +9235,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
   };
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -9545,7 +9683,7 @@ const CodeHighlightingBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -10292,12 +10430,12 @@ const EnumitemBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<EnumitemBuilderRequest>(
-    DEFAULT_ENUMITEM_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_ENUMITEM_REQUEST,
   );
-  const [draft, setDraft] = useState(DEFAULT_ENUMITEM_DRAFT);
+  const [draft, setDraft] = useDraftState("listDraft", DEFAULT_ENUMITEM_DRAFT);
   const [formError, setFormError] = useState<string | null>(null);
-  const [editingListName, setEditingListName] = useState<string | null>(null);
+  const [editingListName, setEditingListName] = useDraftState<string | null>("editingList", null);
 
   useActiveDocumentImport(
     "enumitem",
@@ -10305,7 +10443,7 @@ const EnumitemBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importEnumitem(activeFileContent)
+      return importEnumitem(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent()) return;
           setRequest(imported);
@@ -10321,7 +10459,8 @@ const EnumitemBuilderPanelBase: React.FC<{
   );
 
   useEffect(() => {
-    if (!activeFilePath || !analysis) return;
+    // The full import already sets inline. Late analysis must not overwrite edits.
+    if (!activeFilePath || !analysis || activeFileContent) return;
     const declaration = analysis.declarations.find(
       (item) =>
         (item.kind === "usePackage" || item.kind === "requirePackage") &&
@@ -10334,7 +10473,7 @@ const EnumitemBuilderPanelBase: React.FC<{
         (option) => option.trim().toLowerCase() === "inline",
       ),
     }));
-  }, [activeFilePath, analysis]);
+  }, [activeFilePath, activeFileContent, analysis]);
 
   const { output, loading, error } = useDebouncedGenerate(
     generateEnumitem,
@@ -10431,7 +10570,7 @@ const EnumitemBuilderPanelBase: React.FC<{
   };
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -11023,7 +11162,7 @@ const EnumitemBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -11039,14 +11178,14 @@ const FancyhdrBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<FancyhdrBuilderRequest>(
-    DEFAULT_FANCYHDR_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_FANCYHDR_REQUEST,
   );
   const [activeTextKey, setActiveTextKey] =
-    useState<FancyhdrTextKey>("headerOddRight");
-  const [customOptionDraft, setCustomOptionDraft] = useState("");
-  const [previewMode, setPreviewMode] = useState<"visual" | "code">("visual");
-  const [previewZoom, setPreviewZoom] = useState(100);
+    useDraftState<FancyhdrTextKey>("activeTextKey", "headerOddRight");
+  const [customOptionDraft, setCustomOptionDraft] = useDraftState("customOption", "");
+  const [previewMode, setPreviewMode] = useDraftState<"visual" | "code">("previewMode", "visual");
+  const [previewZoom, setPreviewZoom] = useDraftState("previewZoom", 100);
   const twoSide = request.documentType === "twoside";
 
   useActiveDocumentImport(
@@ -11055,7 +11194,7 @@ const FancyhdrBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importFancyhdr(activeFileContent)
+      return importFancyhdr(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent()) return;
           setRequest((current) => ({
@@ -11181,7 +11320,7 @@ const FancyhdrBuilderPanelBase: React.FC<{
   };
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -11565,7 +11704,7 @@ const FancyhdrBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 
@@ -11867,26 +12006,26 @@ const XcolorBuilderPanelBase: React.FC<{
   onApplyBuilderConfiguration,
 }) => {
   const { t } = useTranslation();
-  const [request, setRequest] = useState<XcolorBuilderRequest>(
-    DEFAULT_XCOLOR_REQUEST,
+  const [request, setRequest] = useDraftState(
+    "request", DEFAULT_XCOLOR_REQUEST,
   );
-  const [newColor, setNewColor] = useState({
+  const [newColor, setNewColor] = useDraftState("newColor", {
     name: "",
     model: "HTML",
     value: "1C7ED6",
   });
   const [colorFormError, setColorFormError] = useState<string | null>(null);
-  const [newAlias, setNewAlias] = useState({
+  const [newAlias, setNewAlias] = useDraftState("newAlias", {
     name: "",
     primary: "blue",
     percentage: 50,
     secondary: "white",
   });
   const [aliasFormError, setAliasFormError] = useState<string | null>(null);
-  const [snippetType, setSnippetType] = useState("textcolor");
-  const [snippetColor, setSnippetColor] = useState("datatexPrimary");
-  const [snippetFrameColor, setSnippetFrameColor] = useState("black");
-  const [snippetText, setSnippetText] = useState("Sample text");
+  const [snippetType, setSnippetType] = useDraftState("snippetType", "textcolor");
+  const [snippetColor, setSnippetColor] = useDraftState("snippetColor", "datatexPrimary");
+  const [snippetFrameColor, setSnippetFrameColor] = useDraftState("snippetFrameColor", "black");
+  const [snippetText, setSnippetText] = useDraftState("snippetText", "Sample text");
 
   useActiveDocumentImport(
     "xcolor",
@@ -11894,7 +12033,7 @@ const XcolorBuilderPanelBase: React.FC<{
     activeFileContent,
     (isStillCurrent) => {
       if (!activeFileContent) return;
-      return void importXcolor(activeFileContent)
+      return importXcolor(activeFileContent)
         .then((imported) => {
           if (!isStillCurrent()) return;
           const hasImportedPalette =
@@ -12096,7 +12235,7 @@ const XcolorBuilderPanelBase: React.FC<{
   }, [snippetColor, snippetFrameColor, snippetText, snippetType]);
 
   return (
-    <Paper withBorder p="md" radius="md">
+    <BuilderForm>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="md">
           <Box>
@@ -12804,7 +12943,7 @@ const XcolorBuilderPanelBase: React.FC<{
           </Box>
         </Group>
       </Stack>
-    </Paper>
+    </BuilderForm>
   );
 };
 

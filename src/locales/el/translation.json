@@ -696,7 +696,12 @@
       "wordCount": "Καταμέτρηση Λέξεων",
       "zoomIn": "Μεγέθυνση",
       "zoomOut": "Σμίκρυνση",
-      "resetZoom": "Επαναφορά Ζουμ"
+      "resetZoom": "Επαναφορά Ζουμ",
+      "spellCheck": "Έλεγχος Ορθογραφίας",
+      "searchPanel": "Αναζήτηση",
+      "sourceControl": "Πηγαίος Έλεγχος",
+      "history": "Ιστορικό",
+      "outline": "Δομή"
     },
     "database": {
       "label": "Βάση Δεδομένων",
@@ -712,6 +717,8 @@
       "tikzWizard": "Οδηγός TikZ",
       "fancyhdrWizard": "Οδηγός FancyHDR",
       "pstricksWizard": "Οδηγός PSTricks",
+      "graphicxWizard": "Οδηγός Graphicx",
+      "mathWizard": "Οδηγός Μαθηματικών",
       "settings": "Ρυθμίσεις",
       "preambles": "Preambles"
     },

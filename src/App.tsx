@@ -55,6 +55,7 @@ import {
   FileSystemNode,
 } from "./components/layout/Sidebar";
 import { EditorArea } from "./components/layout/EditorArea";
+import { PackageStudioWorkspace } from "./components/packages/PackageStudioEntries";
 import { markPerf } from "./services/perfMarks";
 import { StatusBar } from "./components/layout/StatusBar";
 
@@ -174,11 +175,6 @@ const DatabaseView = lazy(() =>
 const BibliographyWorkspace = lazy(() =>
   import("./components/bibliography/BibliographyWorkspace").then((module) => ({
     default: module.BibliographyWorkspace,
-  })),
-);
-const PackageStudioWorkspace = lazy(() =>
-  import("./components/packages/PackageStudioWorkspace").then((module) => ({
-    default: module.PackageStudioWorkspace,
   })),
 );
 const ResourceInspector = lazy(() =>
@@ -3242,6 +3238,15 @@ export default function App() {
               }
               // View Actions
               onToggleWordCount={handleWordCount}
+              spellCheckEnabled={spellCheckEnabled}
+              onToggleSpellCheck={() =>
+                setSpellCheckEnabled((previous) => !previous)
+              }
+              activeSidebarSection={activeActivity}
+              onOpenSidebarSection={(section) => {
+                if (activeActivity === section && isSidebarOpen) return;
+                handleToggleSidebar(section);
+              }}
               onZoomIn={() =>
                 editorRef.current?.trigger(
                   null,

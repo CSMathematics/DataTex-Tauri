@@ -73,6 +73,11 @@ const visitStaticImports = (key) => {
 };
 visitStaticImports("index.html");
 
+for (const key of [workspaceKey, "src/components/packages/PackageStudioSidebarPanel.tsx"]) {
+  assert.ok(manifest[key]?.isDynamicEntry, `Missing dynamic entry: ${key}`);
+  assert.ok(!staticEntryKeys.has(key), `Package Studio loaded at startup: ${key}`);
+}
+
 const stoicheiaFeatureKeys = Object.keys(manifest).filter(
   (key) => key.startsWith("src/features/stoicheia/"),
 );

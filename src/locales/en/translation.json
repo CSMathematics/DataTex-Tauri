@@ -697,7 +697,12 @@
       "wordCount": "Word Count",
       "zoomIn": "Zoom In",
       "zoomOut": "Zoom Out",
-      "resetZoom": "Reset Zoom"
+      "resetZoom": "Reset Zoom",
+      "spellCheck": "Spell Check",
+      "searchPanel": "Search",
+      "sourceControl": "Source Control",
+      "history": "History",
+      "outline": "Outline"
     },
     "database": {
       "label": "Database",
@@ -713,6 +718,8 @@
       "tikzWizard": "TikZ Wizard",
       "fancyhdrWizard": "FancyHDR Wizard",
       "pstricksWizard": "PSTricks Wizard",
+      "graphicxWizard": "Graphicx Wizard",
+      "mathWizard": "Math Wizard",
       "settings": "Settings",
       "preambles": "Preambles"
     },
