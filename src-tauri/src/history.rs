@@ -85,18 +85,32 @@ pub async fn save_snapshot(
     summary: Option<&str>,
     is_manual: bool,
 ) -> Result<String, String> {
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    save_snapshot_on(&mut conn, file_path, content, summary, is_manual, false).await
+}
+
+/// Workflow transitions are meaningful even if the TeX is unchanged. Record
+/// them in the same transaction as the solution so failed writes leave no trace.
+pub(crate) async fn save_snapshot_on(
+    conn: &mut sqlx::SqliteConnection,
+    file_path: &str,
+    content: &str,
+    summary: Option<&str>,
+    is_manual: bool,
+    workflow_event: bool,
+) -> Result<String, String> {
     validate_file_path(file_path)?;
     let content_hash = hash_content(content);
 
     // Manual snapshots are always kept, even when the content is unchanged:
     // they act as named restore points.
-    if !is_manual {
+    if !is_manual && !workflow_event {
         // Check if the last snapshot has the same hash (avoid duplicate snapshots)
         let last_hash: Option<String> = sqlx::query_scalar(
             "SELECT content_hash FROM file_history WHERE file_path = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
         )
         .bind(file_path)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -107,19 +121,88 @@ pub async fn save_snapshot(
 
     let id = Uuid::new_v4().to_string();
 
+    insert_snapshot(conn, &id, file_path, content, &content_hash, summary, is_manual).await?;
+
+    Ok(id)
+}
+
+async fn insert_snapshot<'a>(
+    pool: impl sqlx::Executor<'a, Database = Sqlite>,
+    id: &str,
+    file_path: &str,
+    content: &str,
+    content_hash: &str,
+    summary: Option<&str>,
+    is_manual: bool,
+) -> Result<(), String> {
     sqlx::query(
         "INSERT INTO file_history (id, file_path, content, content_hash, summary, is_manual_snapshot) VALUES (?, ?, ?, ?, ?, ?)"
     )
-    .bind(&id)
+    .bind(id)
     .bind(file_path)
     .bind(content)
-    .bind(&content_hash)
+    .bind(content_hash)
     .bind(summary)
     .bind(if is_manual { 1 } else { 0 })
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
+/// Human-readable summary for a tag assignment change.
+pub fn tag_change_summary(added: &[String], removed: &[String]) -> String {
+    let mut parts = Vec::new();
+    if !added.is_empty() {
+        parts.push(format!("+{}", added.join(", ")));
+    }
+    if !removed.is_empty() {
+        parts.push(format!("-{}", removed.join(", ")));
+    }
+    format!("Tags changed: {}", parts.join(" "))
+}
+
+/// Record a tag change in the document history. The snapshot keeps the current
+/// file content (or the newest known content for files not saved yet), so the
+/// entry appears in the History panel with a readable summary and does not
+/// look like a document edit.
+pub async fn record_tag_change(
+    pool: &Pool<Sqlite>,
+    file_path: &str,
+    added: &[String],
+    removed: &[String],
+) -> Result<String, String> {
+    validate_file_path(file_path)?;
+    if added.is_empty() && removed.is_empty() {
+        return Ok(NO_CHANGE.to_string());
+    }
+
+    let content = match tokio::fs::read_to_string(file_path).await {
+        Ok(content) => content,
+        Err(_) => {
+            let latest: Option<String> = sqlx::query_scalar(
+                "SELECT content FROM file_history WHERE file_path = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            )
+            .bind(file_path)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            latest.unwrap_or_default()
+        }
+    };
+    let content_hash = hash_content(&content);
+    let summary = tag_change_summary(added, removed);
+    let id = Uuid::new_v4().to_string();
+    insert_snapshot(
+        pool,
+        &id,
+        file_path,
+        &content,
+        &content_hash,
+        Some(&summary),
+        false,
+    )
+    .await?;
     Ok(id)
 }
 
@@ -325,6 +408,41 @@ mod tests {
             .await
             .expect("create file_history");
         pool
+    }
+
+    #[tokio::test]
+    async fn tag_changes_are_recorded_with_a_summary() {
+        let pool = history_pool().await;
+        save_snapshot(&pool, "a.tex", "one", None, false)
+            .await
+            .expect("content snapshot");
+        let first = record_tag_change(
+            &pool,
+            "a.tex",
+            &["Algebra".into()],
+            &["hard".into()],
+        )
+        .await
+        .expect("tag snapshot");
+        let second = record_tag_change(&pool, "a.tex", &[], &["Algebra".into()])
+            .await
+            .expect("second tag snapshot");
+        assert_ne!(first, second);
+
+        let entries = get_file_history(&pool, "a.tex", None).await.expect("history");
+        assert_eq!(entries.len(), 3);
+        let first_summary = entries[1].summary.as_deref().unwrap_or_default();
+        assert!(first_summary.contains("+Algebra"), "{first_summary}");
+        assert!(first_summary.contains("-hard"), "{first_summary}");
+        assert_eq!(entries[0].summary.as_deref(), Some("Tags changed: -Algebra"));
+        assert_eq!(
+            get_snapshot_content(&pool, &first).await.expect("content"),
+            "one"
+        );
+        assert_eq!(
+            record_tag_change(&pool, "a.tex", &[], &[]).await.expect("no change"),
+            NO_CHANGE
+        );
     }
 
     #[tokio::test]

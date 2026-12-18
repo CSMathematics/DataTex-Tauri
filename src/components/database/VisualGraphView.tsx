@@ -33,10 +33,14 @@ import {
   IconEyeOff,
 } from "@tabler/icons-react";
 import { invoke } from "@tauri-apps/api/core";
+import { solutionStatus, type OpenSolution } from "./solutionLinks";
 
 interface VisualGraphViewProps {
   onOpenFile?: (path: string) => void;
+  onOpenSolution?: OpenSolution;
 }
+
+const isAnswerLink = (link: { type?: string }) => link.type === "solution" || link.type === "proof";
 
 /**
  * The backend returns `resources.type` as one of: file, bibliography, package,
@@ -59,11 +63,11 @@ const nodeRadius = (degree: number) =>
   NODE_RADIUS_MIN +
   Math.min(Math.sqrt(degree) * 2, NODE_RADIUS_MAX - NODE_RADIUS_MIN);
 
-export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
+export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewProps) => {
   const { t } = useTranslation();
   const theme = useMantineTheme();
   // Granular selectors - prevents re-renders when unrelated state changes
-  const fetchGraphLinks = useDatabaseStore((state) => state.fetchGraphLinks);
+  const solutionRevision = useDatabaseStore((state) => state.solutionRevision);
   const selectResource = useDatabaseStore((state) => state.selectResource);
   const activeResourceId = useDatabaseStore((state) => state.activeResourceId);
   const compileResource = useDatabaseStore((state) => state.compileResource);
@@ -105,10 +109,6 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
     id: "",
     time: 0,
   });
-
-  useEffect(() => {
-    fetchGraphLinks();
-  }, [fetchGraphLinks]);
 
   useEffect(() => {
     if (containerRef.current) {
@@ -218,7 +218,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
     return () => {
       active = false;
     };
-  }, [loadedCollections]);
+  }, [loadedCollections, solutionRevision]);
 
   // Helper: Get connected nodes for focus mode
   const getNeighbors = useCallback((nodeId: string, links: any[]) => {
@@ -279,6 +279,11 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
 
   // One click selects and keeps the view still. Two quick clicks open the
   // file, so a single click never jumps the camera or leaves the graph.
+  const openNode = useCallback((node: any) => {
+    if (node.solution && onOpenSolution) onOpenSolution(node.solution.sourcePath, node.solution.id);
+    else if (node.path) onOpenFile?.(node.path);
+  }, [onOpenFile, onOpenSolution]);
+
   const handleNodeClick = useCallback(
     (node: any) => {
       const now = Date.now();
@@ -288,11 +293,9 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
       lastClickRef.current = { id: node.id, time: now };
 
       selectResource(node.id);
-      if (isDoubleClick && onOpenFile && node.path) {
-        onOpenFile(node.path);
-      }
+      if (isDoubleClick) openNode(node);
     },
-    [onOpenFile, selectResource],
+    [openNode, selectResource],
   );
 
   const getAccentColor = useCallback(() => {
@@ -307,6 +310,10 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
 
   const getNodeColor = (kind: string) => {
     switch (normalizeKind(kind)) {
+      case "solution":
+        return theme.colors.green[7];
+      case "proof":
+        return theme.colors.indigo[6];
       case "preamble":
         return theme.colors.teal[7];
       case "package":
@@ -327,6 +334,8 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
   };
 
   const legendItems = [
+    { kind: "solution", label: t("solution.solutions"), color: getNodeColor("solution") },
+    { kind: "proof", label: t("solution.proofs"), color: getNodeColor("proof") },
     {
       kind: "document",
       label: t("database.graph.legend.document"),
@@ -836,6 +845,12 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
             ctx.globalAlpha = opacity;
             ctx.fillStyle = color;
             ctx.fill();
+            if (node.solution && !node.solution.finalized) {
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, radius * 0.55, 0, Math.PI * 2);
+              ctx.fillStyle = isDark ? theme.colors.dark[7] : theme.white;
+              ctx.fill();
+            }
 
             ctx.strokeStyle =
               isActive || isHovered
@@ -933,31 +948,39 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
           nodeLabel={(node: any) => {
             return t("database.graph.nodeTooltip", {
               name: node.name,
-              kind: node.kind || t("database.graph.legend.document"),
+              kind: node.solution ? [
+                t(`solution.${node.kind}`), t(`solution.${solutionStatus(node.solution)}`),
+                node.solution.preferred && t("solution.preferred"),
+              ].filter(Boolean).join(" · ") : node.kind || t("database.graph.legend.document"),
               collection: node.collection || "—",
               path: node.path || "—",
               connections: degreeById.get(node.id) ?? 0,
             });
           }}
+          linkDirectionalArrowLength={(link: any) => isAnswerLink(link) ? 5 : 0}
+          linkDirectionalArrowRelPos={0.75}
+          linkLabel={(link: any) => isAnswerLink(link) ? t(`solution.${link.type}`) : ""}
           linkColor={(link: any) => {
             const source =
               typeof link.source === "object" ? link.source.id : link.source;
             const target =
               typeof link.target === "object" ? link.target.id : link.target;
 
+            const color = isAnswerLink(link) ? getNodeColor(link.type) : theme.colors.gray[4];
             if (hoveredNodeId) {
               if (source === hoveredNodeId || target === hoveredNodeId)
-                return theme.colors.gray[3];
+                return color;
               return "rgba(128,128,128,0.06)";
             }
             if (focusMode && activeResourceId) {
               if (source === activeResourceId || target === activeResourceId)
-                return theme.colors.gray[4];
+                return color;
               return "rgba(0,0,0,0.02)"; // Fade others
             }
-            return theme.colors.gray[4];
+            return color;
           }}
           linkLineDash={(link: any) => {
+            if (isAnswerLink(link) && link.target?.solution?.finalized === false) return [4, 3];
             if (link.type === "package") return [5, 5];
             if (link.type === "bibliography") return [2, 2];
             if (link.type === "image") return [4, 2];
@@ -987,7 +1010,7 @@ export const VisualGraphView = ({ onOpenFile }: VisualGraphViewProps) => {
             <Menu.Item
               leftSection={<IconFileText size={14} />}
               onClick={() => {
-                if (onOpenFile) onOpenFile(contextMenu.node.path);
+                openNode(contextMenu.node);
                 setContextMenu(null);
               }}
             >

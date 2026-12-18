@@ -37,17 +37,17 @@ import { useDatabaseStore } from "../../stores/databaseStore";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
 import { useTabsStore } from "../../stores/useTabsStore";
 import { stat } from "@tauri-apps/plugin-fs";
-import {
-  PdfViewerContainer,
-  type PdfViewerAnnotation,
-} from "./PdfViewerContainer";
+import { PdfPreview } from "./PdfPreview";
 import { localPdfUrl } from "../../hooks/usePdfState";
 import { InsertBasketPanel } from "./InsertBasketPanel";
 import { useInsertBasketStore } from "../../stores/insertBasketStore";
 import { LoadingState, EmptyState } from "../ui";
 import { faFileImport } from "@fortawesome/free-solid-svg-icons";
 import { markPerf } from "../../services/perfMarks";
-import "../../styles/pdf-viewer.css";
+import { TagPicker } from "../tags/TagPicker";
+import { useTagStore } from "../../stores/tagStore";
+import { SolutionRelations } from "./SolutionRelations";
+import type { OpenSolution } from "./solutionLinks";
 
 const DynamicMetadataEditor = lazy(() =>
   import("../metadata/DynamicMetadataEditor").then((module) => ({
@@ -175,17 +175,12 @@ const RESOURCE_KINDS = [
 ];
 
 interface ResourceInspectorProps {
-  /** PDF URL from main editor */
+  onOpenSolution?: OpenSolution;
+  activeSolutionId?: string;
+  /** The editor owns its viewer. The preview tab only provides a destination. */
   mainEditorPdfPath?: string | null;
-  mainEditorPdfUrl?: string | null;
-  mainEditorPdfLoading?: boolean;
-  syncTexCoords?: {
-    page: number;
-    x: number;
-    y: number;
-    requestId?: number;
-  } | null;
-  onSyncTexInverse?: (page: number, x: number, y: number) => void;
+  separatePreview?: boolean;
+  onEditorPdfSlotChange?: (slot: HTMLDivElement | null) => void;
   /** Bumped by the database bottom bar to open the basket tab. */
   basketPreviewRequest?: number;
 
@@ -193,25 +188,15 @@ interface ResourceInspectorProps {
   activeEditorTab?: import("../../stores/useTabsStore").AppTab;
 }
 
-const sameSyncTexCoords = (
-  previous: ResourceInspectorProps["syncTexCoords"],
-  next: ResourceInspectorProps["syncTexCoords"],
-) =>
-  previous === next ||
-  (previous?.page === next?.page &&
-    previous?.x === next?.x &&
-    previous?.y === next?.y &&
-    previous?.requestId === next?.requestId);
-
 const sameInspectorProps = (
   previous: ResourceInspectorProps,
   next: ResourceInspectorProps,
 ) =>
-  previous.mainEditorPdfUrl === next.mainEditorPdfUrl &&
+  previous.onOpenSolution === next.onOpenSolution &&
+  previous.activeSolutionId === next.activeSolutionId &&
   previous.mainEditorPdfPath === next.mainEditorPdfPath &&
-  previous.mainEditorPdfLoading === next.mainEditorPdfLoading &&
-  sameSyncTexCoords(previous.syncTexCoords, next.syncTexCoords) &&
-  previous.onSyncTexInverse === next.onSyncTexInverse &&
+  previous.separatePreview === next.separatePreview &&
+  previous.onEditorPdfSlotChange === next.onEditorPdfSlotChange &&
   previous.basketPreviewRequest === next.basketPreviewRequest &&
   previous.activeEditorTab?.id === next.activeEditorTab?.id &&
   previous.activeEditorTab?.isDtexFile === next.activeEditorTab?.isDtexFile &&
@@ -219,11 +204,11 @@ const sameInspectorProps = (
     next.activeEditorTab?.dtexMetadata;
 
 const ResourceInspectorComponent = ({
-  mainEditorPdfUrl,
+  onOpenSolution,
+  activeSolutionId,
   mainEditorPdfPath,
-  mainEditorPdfLoading,
-  syncTexCoords,
-  onSyncTexInverse,
+  separatePreview = false,
+  onEditorPdfSlotChange,
   basketPreviewRequest,
   activeEditorTab,
 }: ResourceInspectorProps) => {
@@ -242,6 +227,12 @@ const ResourceInspectorComponent = ({
   const updateTabMetadata = useTabsStore((state) => state.updateTabMetadata);
   const markMetadataDirty = useTabsStore(
     (state) => state.markMetadataDirty,
+  );
+  const resourceTags = useTagStore((state) => state.resourceTags);
+  const loadTags = useTagStore((state) => state.loadTags);
+  const loadResourceTags = useTagStore((state) => state.loadResourceTags);
+  const setResourceTagsByNames = useTagStore(
+    (state) => state.setResourceTagsByNames,
   );
 
   // Do two separate lookups so an earlier activeResourceId match cannot win
@@ -280,6 +271,18 @@ const ResourceInspectorComponent = ({
     activeEditorTab?.isDtexFile,
     activeResourceId,
   ]);
+  useEffect(() => {
+    void loadTags();
+    void loadResourceTags();
+  }, [resource?.id, loadTags, loadResourceTags]);
+
+  const inspectorTags = useMemo(() => {
+    if (!resource) return [];
+    const mapped = resourceTags[resource.id];
+    if (mapped) return mapped.map((tag) => tag.name);
+    return ((resource.metadata?.customTags as string[] | undefined) || []);
+  }, [resource, resourceTags]);
+
   // A standalone editor can still have a previously selected database row.
   // Its compiled PDF and revisions belong to the editor, not that fallback.
   const editorSource = activeEditorTab?.id;
@@ -329,9 +332,6 @@ const ResourceInspectorComponent = ({
     key: string;
     message: string;
   } | null>(null);
-  const [pdfAnnotations, setPdfAnnotations] = useState<PdfViewerAnnotation[]>(
-    [],
-  );
   const pdfUrl =
     expectedLocalPdfPath && loadedLocalPdf?.path === expectedLocalPdfPath
       ? loadedLocalPdf.url
@@ -386,14 +386,17 @@ const ResourceInspectorComponent = ({
 
   useEffect(() => {
     const activeTabIsAvailable =
-      activeInspectorTab === "preview" ||
+      (activeInspectorTab === "preview" && !separatePreview) ||
       (activeInspectorTab === "metadata" && hasMetadataTab) ||
       (activeInspectorTab === "bibliography" && hasBibliographyTab) ||
       (activeInspectorTab === "basket" && basketItemCount > 0);
 
-    if (!activeTabIsAvailable) setActiveInspectorTab("preview");
+    if (!activeTabIsAvailable) {
+      setActiveInspectorTab(!separatePreview ? "preview" : hasMetadataTab ? "metadata" : "basket");
+    }
   }, [
     activeInspectorTab,
+    separatePreview,
     hasMetadataTab,
     hasBibliographyTab,
     basketItemCount,
@@ -770,53 +773,14 @@ const ResourceInspectorComponent = ({
     ],
   );
 
-  // const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const previewUrl: string | null = null; // Placeholder for future preview functionality
-
-  const effectivePdfUrl = mainEditorOwnsPdf
-    ? mainEditorPdfUrl
-    : previewUrl || pdfUrl || (!resource ? mainEditorPdfUrl : null);
-  const effectivePdfPath = mainEditorOwnsPdf
-    ? mainEditorPdfPath
-    : expectedLocalPdfPath || (!resource ? mainEditorPdfPath : null);
-  const effectivePdfLoading = mainEditorOwnsPdf || !resource
-    ? Boolean(mainEditorPdfLoading)
-    : pdfLoading;
-
-  // Show bibliography highlight/note links on the PDF pages of this path.
-  useEffect(() => {
-    let cancelled = false;
-    if (!effectivePdfPath) {
-      setPdfAnnotations([]);
-      return;
-    }
-    void invoke<PdfViewerAnnotation[]>(
-      "list_bibliography_pdf_annotations_for_path_cmd",
-      { path: effectivePdfPath },
-    )
-      .then((annotations) => {
-        if (!cancelled) {
-          setPdfAnnotations(Array.isArray(annotations) ? annotations : []);
-        }
-      })
-      .catch((annotationsError) => {
-        if (cancelled) return;
-        console.warn("Failed to load PDF annotations:", annotationsError);
-        setPdfAnnotations([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [effectivePdfPath, activeInspectorTab, resource?.id]);
-
-  // Observational only: the perf harness needs the moment the panel exists and
-  // the moment a PDF URL is resolved, before the viewer itself mounts.
+  // Observational only: the perf harness needs the moment the panel exists.
   useEffect(() => {
     markPerf("pdf:inspector-mounted");
   }, []);
-  useEffect(() => {
-    if (effectivePdfUrl) markPerf("pdf:url-ready");
-  }, [effectivePdfUrl]);
+
+  if (separatePreview && !hasMetadataTab && !basketItemCount) {
+    return <EmptyState message={t("workspace.noMetadata")} />;
+  }
 
   return (
     <>
@@ -840,12 +804,12 @@ const ResourceInspectorComponent = ({
           }}
         >
           <Tabs.List>
-            <Tabs.Tab
+            {!separatePreview && <Tabs.Tab
               value="preview"
               leftSection={<FontAwesomeIcon icon={faFilePdf} />}
             >
               PDF
-            </Tabs.Tab>
+            </Tabs.Tab>}
             {/* Metadata tab: show for database resources OR .dtex files */}
             {(resource ||
               (activeEditorTab?.isDtexFile &&
@@ -895,7 +859,7 @@ const ResourceInspectorComponent = ({
           )}
 
           {/* Preview Tab - PDF */}
-          <Tabs.Panel
+          {!separatePreview && <Tabs.Panel
             value="preview"
             keepMounted
             style={{ flex: 1, position: "relative" }}
@@ -909,20 +873,18 @@ const ResourceInspectorComponent = ({
                 right: 0,
               }}
             >
-              {effectivePdfUrl ? (
-                <PdfViewerContainer
-                  pdfPath={effectivePdfPath}
-                  pdfUrl={effectivePdfUrl}
-                  isVisible={activeInspectorTab === "preview"}
-                  annotations={pdfAnnotations}
-                  syncTexCoords={syncTexCoords}
-                  onSyncTexInverse={onSyncTexInverse}
+              {mainEditorOwnsPdf && mainEditorPdfPath ? (
+                <div
+                  ref={activeInspectorTab === "preview" ? onEditorPdfSlotChange : undefined}
+                  style={{ height: "100%" }}
                 />
-              ) : effectivePdfLoading ? (
-                <LoadingState message={t("common.loading")} />
               ) : (
-                <EmptyState
-                  message={
+                <PdfPreview
+                  pdfPath={expectedLocalPdfPath}
+                  pdfUrl={pdfUrl}
+                  loading={pdfLoading}
+                  isVisible={activeInspectorTab === "preview"}
+                  emptyMessage={
                     pdfError
                       ? t(pdfError.key, { message: pdfError.message })
                       : t(pdfErrorKey ?? "database.inspector.noPdf")
@@ -930,7 +892,7 @@ const ResourceInspectorComponent = ({
                 />
               )}
             </Box>
-          </Tabs.Panel>
+          </Tabs.Panel>}
 
           {/* Metadata Tab - show for either database resource OR .dtex file */}
           {hasMetadataTab && shouldMountMetadata && (
@@ -949,6 +911,9 @@ const ResourceInspectorComponent = ({
                 }}
               >
                 <Stack p="md" gap="md">
+                  {resource && onOpenSolution && (
+                    <SolutionRelations resource={resource} onOpen={onOpenSolution} activeId={activeSolutionId} />
+                  )}
                   {/* Header info - show for .dtex files */}
                   {activeEditorTab?.isDtexFile &&
                     activeEditorTab?.dtexMetadata && (
@@ -1052,6 +1017,29 @@ const ResourceInspectorComponent = ({
                         c="dimmed"
                       />
                     </Group>
+                  )}
+
+                  {/* Tags - immediate save with the shared TagPicker */}
+                  {resource && (
+                    <TagPicker
+                      label={t("database.columns.customTags", {
+                        defaultValue: "Tags",
+                      })}
+                      placeholder={t("tags.studio.search", {
+                        defaultValue: "Search or create tags...",
+                      })}
+                      value={inspectorTags}
+                      onChange={(names) => {
+                        void setResourceTagsByNames(resource.id, names);
+                        useDatabaseStore.getState().setResourceMetadataLocal(
+                          resource.id,
+                          {
+                            ...(resource.metadata || {}),
+                            customTags: names,
+                          } as any,
+                        );
+                      }}
+                    />
                   )}
 
                   {/* Dynamic Typed Metadata Editor - works for both database and .dtex */}

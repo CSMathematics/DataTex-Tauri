@@ -297,6 +297,7 @@ const HierarchyTreeNode: React.FC<HierarchyTreeNodeProps> = ({
         {/* Checkbox */}
         <Checkbox
           size="xs"
+          aria-label={node.name}
           checked={isChecked}
           onChange={handleCheck}
           onClick={(e) => e.stopPropagation()}

@@ -54,7 +54,17 @@ import {
   ViewType,
   FileSystemNode,
 } from "./components/layout/Sidebar";
-import { EditorArea } from "./components/layout/EditorArea";
+import { EditorArea, EDITOR_HOST_ENABLED } from "./components/layout/EditorArea";
+import { EditorDatabaseLayout } from "./components/layout/EditorDatabaseLayout";
+import { WorkspacePane } from "./components/workspace/WorkspacePane";
+import { useWorkspaceLayout } from "./components/workspace/useWorkspaceLayout";
+import { WorkspaceLayout } from "./components/workspace/WorkspaceLayout";
+import { LayoutSelector } from "./components/workspace/LayoutSelector";
+import { DraftActions, SolutionToggle, SourceLock } from "./components/workspace/SolutionControls";
+import { SolutionMenu } from "./components/workspace/SolutionMenu";
+import { useSolutionLibrary, type SolutionDetails } from "./components/workspace/useSolutionLibrary";
+import { useSolutionNavigation } from "./components/workspace/useSolutionNavigation";
+import type { SolutionSession } from "./components/workspace/SolutionEditor";
 import { PackageStudioWorkspace } from "./components/packages/PackageStudioEntries";
 import { markPerf } from "./services/perfMarks";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -114,6 +124,8 @@ import { useTypedMetadataStore } from "./stores/typedMetadataStore";
 import { useAppPanelResize } from "./hooks/useAppPanelResize";
 import { useProjectFiles } from "./hooks/useProjectFiles";
 import { useCompilation } from "./hooks/useCompilation";
+import { useSolutionCompilation } from "./hooks/useSolutionCompilation";
+import { useSolutionPdf } from "./hooks/useSolutionPdf";
 import { resolveLatexEngine } from "./data/preambles";
 import { usePdfState } from "./hooks/usePdfState";
 import { useCursorStore } from "./stores/cursorStore";
@@ -127,6 +139,11 @@ const PreambleLibraryWorkspace = lazy(() =>
     loadLocalMonaco(),
   ]).then(([module]) => ({
     default: module.PreambleLibraryWorkspace,
+  })),
+);
+const TagStudioWorkspace = lazy(() =>
+  import("./components/tags/TagStudioWorkspace").then((module) => ({
+    default: module.TagStudioWorkspace,
   })),
 );
 const UnifiedTableWizard = lazy(() =>
@@ -182,6 +199,11 @@ const ResourceInspector = lazy(() =>
     default: module.ResourceInspector,
   })),
 );
+const PdfPreview = lazy(() =>
+  import("./components/database/PdfPreview").then((module) => ({
+    default: module.PdfPreview,
+  })),
+);
 const AISidebar = lazy(() =>
   import("./components/ai/AISidebar").then((module) => ({
     default: module.AISidebar,
@@ -227,6 +249,7 @@ const viewKeepsEditorMounted = (view: ViewType) =>
   view !== "settings" &&
   view !== "bibliography-workspace" &&
   view !== "package-studio" &&
+  view !== "tag-studio" &&
   view !== "preambles";
 
 const WINDOWS_RESERVED_FILE_NAME =
@@ -357,7 +380,7 @@ export default function App() {
   } | null>(null);
   const fileSaveQueueRef = useRef(new Map<string, Promise<boolean>>());
   const editorRef = useRef<any>(null);
-  const compileActiveFileRef = useRef<(() => Promise<void>) | null>(null);
+  const compileSourceRef = useRef<(() => Promise<void>) | null>(null);
   const [activeView, applyActiveView] = useState<ViewType>("editor");
   const activeViewRef = useRef<ViewType>(activeView);
   const preambleNavigationGuard = useRef<((next: () => void) => void) | null>(null);
@@ -488,6 +511,15 @@ export default function App() {
     useSettingsStore.getState().settings.pdfViewer.showByDefault,
   );
   const [basketPreviewRequest, setBasketPreviewRequest] = useState(0);
+  const [inspectorPdfSlot, setInspectorPdfSlot] = useState<HTMLDivElement | null>(null);
+  const [workspacePdfSlot, setWorkspacePdfSlot] = useState<HTMLDivElement | null>(null);
+  const [sourceSlot, setSourceSlot] = useState<HTMLDivElement | null>(null);
+  const [workspaceInspector, setWorkspaceInspector] = useState(false);
+  const [solutionSlot, setSolutionSlot] = useState<HTMLDivElement | null>(null);
+  const [solutionPdfSlot, setSolutionPdfSlot] = useState<HTMLDivElement | null>(null);
+  const [draftSession, setDraftSession] = useState<SolutionSession | null>(null);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [sourceFocused, setSourceFocused] = useState(false);
 
   // --- Database Logic: Auto-open table when collection checked ---
   const loadedCollections = useDatabaseStore(
@@ -612,12 +644,56 @@ export default function App() {
     }
   }, [activeTab?.id, activeTab?.type, settings.pdfViewer.showByDefault]);
   const [compileEngineOverride, setCompileEngineOverride] = useState<string>();
+  const [solutionEngines, setSolutionEngines] = useState<Record<string, string | undefined>>({});
   const activeFileBuildCommand = useDatabaseStore((state) => (
     state.resources.find(({ path }) => path === activeTab?.id) ??
     state.allLoadedResources.find(({ path }) => path === activeTab?.id)
   )?.metadata?.buildCommand);
   const editorCompileEngine = compileEngineOverride ?? resolveLatexEngine(settings.texEngine, activeFileBuildCommand).name;
   const isTexFile = useIsTexFile();
+  const canArrange = EDITOR_HOST_ENABLED && activeTab?.type === "editor" && isTexFile;
+  const canSolve = canArrange && /\.tex$/i.test(activeTab.title);
+  const solving = canSolve && Boolean(activeTab.solutionMode);
+  const sourceLocked = solving && Boolean(activeTab.solutionMode?.locked);
+  const workspace = useWorkspaceLayout(solving ? "solution" : "editor");
+  const managed = canArrange && Boolean(workspace.current);
+  const solutions = useSolutionLibrary(canSolve ? activeTabId : null, solving, tabs, () => {
+    if (projectData.length) void reloadProjectFiles(projectData.map((node) => node.path));
+  });
+  const solutionId = solutions.current?.id;
+  const draft = solving && draftSession?.sourceId === activeTabId && draftSession.solutionId === solutionId
+    ? draftSession : null;
+  const draftActive = draft && workspace.visible.includes("solution") &&
+    (!sourceFocused || !workspace.visible.includes("source")) ? draft : null;
+  useEffect(() => {
+    setSourceFocused(false);
+    if (!draft) return;
+    const sourceFocus = editorRef.current?.onDidFocusEditorText(() => setSourceFocused(true));
+    const draftFocus = draft.editor.onDidFocusEditorText(() => setSourceFocused(false));
+    return () => {
+      sourceFocus?.dispose();
+      draftFocus.dispose();
+    };
+  }, [draft]);
+  // Source synchronization always uses editorRef.
+  const commandEditor = useCallback(() => draftActive?.editor ?? editorRef.current, [draftActive]);
+  const changeSolutionMode = (toggleLock: boolean) => {
+    const state = useTabsStore.getState();
+    const tab = state.getActiveTab();
+    if (!tab || tab.id !== activeTabId) return;
+    // Capture unsaved text before switching Monaco to its read-only view.
+    if (!sourceLocked && editorRef.current) {
+      const text = editorRef.current.getValue();
+      if (text !== tab.content) state.updateTabContent(tab.id, text);
+    }
+    if (toggleLock) state.toggleSourceLock(tab.id);
+    else state.toggleSolutionMode(tab.id);
+  };
+  const editorPdfSlot = managed ? workspacePdfSlot : inspectorPdfSlot;
+  const inspectorOpen = managed ? workspaceInspector : showRightSidebar;
+  const setInspectorOpen = managed ? setWorkspaceInspector : setShowRightSidebar;
+  const revealPane = workspace.reveal;
+  const openSolution = useSolutionNavigation(solutions, activeTabId, solving, revealPane, editorRef);
 
   const runQueuedFileSave = useCallback(
     async (
@@ -757,7 +833,7 @@ export default function App() {
           currentState.activeTabId === targetId &&
           targetId.toLowerCase().endsWith(".tex")
         ) {
-          void compileActiveFileRef.current?.();
+          void compileSourceRef.current?.();
         }
       }
       return saved;
@@ -1258,6 +1334,7 @@ export default function App() {
   );
 
   const handleSaveFromActiveSurface = useCallback(() => {
+    if (editorSurfaceActiveRef.current && (sourceLocked || draftActive)) return draft?.save();
     if (
       activeViewRef.current === "package-studio" &&
       activePackageStudioBuilderId === "graphics-studio"
@@ -1276,7 +1353,7 @@ export default function App() {
       return;
     }
     void handleSave();
-  }, [activePackageStudioBuilderId, handleSave]);
+  }, [activePackageStudioBuilderId, handleSave, draft, draftActive, sourceLocked]);
 
   const handleSaveAsFromActiveSurface = useCallback(() => {
     if (
@@ -1374,16 +1451,47 @@ export default function App() {
     },
   });
 
-  const compileActiveFile = useCallback(
+  const compileSource = useCallback(
     () => handleCompile(compileEngineOverride),
     [compileEngineOverride, handleCompile],
   );
-  compileActiveFileRef.current = compileActiveFile;
+  compileSourceRef.current = compileSource;
+
+  const solutionBuild = useSolutionCompilation(tabs, canSolve ? activeTabId : null, solutionId ?? null);
+  const solutionPdf = useSolutionPdf(draft, solutionBuild.preview, workspace, settings.pdfViewer.scrollSync);
+  const solutionMetadata = solutions.current?.metadata;
+  const solutionPath = solutions.current?.path;
+  const sourceEngine = activeFileBuildCommand ?? solutions.defaults?.buildCommand;
+  const engineOverride = solutionId ? solutionEngines[solutionId] : undefined;
+  const solutionEngine = resolveLatexEngine(settings.texEngine, solutionMetadata?.buildCommand ?? sourceEngine, engineOverride);
+  // Reading a locked question must never make Build save the original file.
+  const targetSolution = solving && (sourceLocked || !sourceFocused || !workspace.visible.includes("source"));
+  const targetPdf = targetSolution ? "solutionPdf" : "pdf";
+  const compileSavedSolution = useCallback(async (details?: SolutionDetails) => {
+    if (!draft || solutionBuild.isCompiling) return;
+    const text = draft.editor.getValue();
+    const source = editorRef.current?.getValue() ?? activeTab?.content ?? "";
+    setSourceFocused(false);
+    if (text.trim()) revealPane("solutionPdf");
+    else revealPane("solution");
+    // The first save can finish before React publishes the new file's settings.
+    const metadata = details?.metadata ?? solutionMetadata;
+    const engine = resolveLatexEngine(settings.texEngine, metadata?.buildCommand ?? sourceEngine, engineOverride);
+    await solutionBuild.compile(text, source, engine.command, metadata?.preambleId, solutionPath);
+  }, [activeTab?.content, draft, revealPane, solutionBuild.compile, solutionBuild.isCompiling,
+    settings.texEngine, sourceEngine, engineOverride, solutionMetadata, solutionPath]);
+  const compileSolution = useCallback(() => compileSavedSolution(), [compileSavedSolution]);
+  const compileActiveFile = targetSolution ? compileSolution : compileSource;
+  const stopActiveBuild = targetSolution ? solutionBuild.stop : handleStopCompile;
 
   // --- PDF Hook ---
   const handleTogglePdf = useCallback(() => {
     setShowRightSidebar((prev) => !prev);
   }, []);
+  const requirePdf = useCallback(() => {
+    if (managed) revealPane("pdf");
+    else setShowRightSidebar(true);
+  }, [managed, revealPane]);
 
   const {
     pdfPath,
@@ -1397,7 +1505,7 @@ export default function App() {
       isTexFile,
       pdfRefreshTrigger,
       setCompileError: (msg) => console.error("PDF Error:", msg),
-      onRequirePanelOpen: () => setShowRightSidebar(true),
+      onRequirePanelOpen: requirePdf,
     });
 
   const inverseNavigation = useRef(0);
@@ -1450,6 +1558,7 @@ export default function App() {
           }
         }
 
+        if (managed) revealPane("source");
         // Jump to line
         // We need a small delay to allow editor to mount/focus if we just switched tabs
         setTimeout(() => {
@@ -1463,7 +1572,7 @@ export default function App() {
         }, 100);
       }
     },
-    [handleSyncTexInverse],
+    [handleSyncTexInverse, managed, revealPane],
   );
 
   const isWizardActive = useMemo(
@@ -1472,12 +1581,12 @@ export default function App() {
   );
   const showRightPanel = useMemo(
     () =>
-      (showRightSidebar || isWizardActive) &&
+      (inspectorOpen || isWizardActive) &&
       (isWizardActive || activeView === "editor" || activeView === "database"),
-    [showRightSidebar, isWizardActive, activeView],
+    [inspectorOpen, isWizardActive, activeView],
   );
   const parkedPreambleInspector =
-    activeView === "preambles" && Boolean(preambleRequest?.resourceId) && showRightSidebar &&
+    activeView === "preambles" && Boolean(preambleRequest?.resourceId) && inspectorOpen &&
     (preambleOrigin.current?.view === "editor" || preambleOrigin.current?.view === "database");
 
   // --- Sync projectData to projectStore for DatabaseSidebar ---
@@ -1604,7 +1713,7 @@ export default function App() {
       const targetTab = useTabsStore
         .getState()
         .tabs.find((tab) => tab.id === targetId);
-      if (!targetTab || targetTab.type !== "editor") return;
+      if (!targetTab || targetTab.type !== "editor" || targetTab.solutionMode?.locked) return;
 
       // The restore is an explicit document replacement: keep the previous
       // text on the undo stack instead of silently discarding it.
@@ -1660,6 +1769,14 @@ export default function App() {
             syncActiveEditorContent();
             applyActiveView("package-studio");
             break;
+          case "tags":
+            applyActiveView("tag-studio");
+            if (activeActivity !== "tags") {
+              setActiveActivity("tags");
+              setIsSidebarOpen(true);
+              return;
+            }
+            break;
           case "preambles":
             applyActiveView("preambles");
             if (activeActivity !== "preambles") {
@@ -1671,7 +1788,7 @@ export default function App() {
           default:
             applyActiveView((view) =>
               view === "settings" || view === "database" || view === "bibliography-workspace" ||
-              view === "package-studio" || view === "preambles" ? "editor" : view,
+              view === "package-studio" || view === "tag-studio" || view === "preambles" ? "editor" : view,
             );
         }
 
@@ -1704,6 +1821,9 @@ export default function App() {
           setIsSidebarOpen(true);
         } else if (view === "package-studio") {
           setActiveActivity("packages");
+          setIsSidebarOpen(true);
+        } else if (view === "tag-studio") {
+          setActiveActivity("tags");
           setIsSidebarOpen(true);
         } else if (view === "preambles") {
           setActiveActivity("preambles");
@@ -2154,12 +2274,12 @@ export default function App() {
       );
       const hasModifier = e.ctrlKey || e.altKey || e.metaKey;
       // Keep typing intact: inside inputs and dialogs only modifier shortcuts run.
-      if (inEditableOrDialog && !hasModifier) return;
       const keys = useSettingsStore.getState().settings.shortcuts;
       const matches = (action: string) => {
         const configured = keys[action];
         return Boolean(configured) && getShortcutFromEvent(e) === configured;
       };
+      if (inEditableOrDialog && !hasModifier && !(inMonaco && matches("compilation.build"))) return;
 
       if (matches("view.openSettings")) {
         e.preventDefault();
@@ -2183,12 +2303,12 @@ export default function App() {
       }
       if (matches("editor.find")) {
         e.preventDefault();
-        editorRef.current?.getAction?.("actions.find")?.run?.();
+        commandEditor()?.getAction?.("actions.find")?.run?.();
         return;
       }
       if (matches("editor.replace")) {
         e.preventDefault();
-        editorRef.current
+        commandEditor()
           ?.getAction?.("editor.action.startFindReplaceAction")
           ?.run?.();
         return;
@@ -2211,12 +2331,12 @@ export default function App() {
         // Monaco registers its own save command from the same setting.
         if (inMonaco) return;
         e.preventDefault();
-        void handleSave();
+        handleSaveFromActiveSurface();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleToggleSidebar, handleSave, handleCloseTab, compileActiveFile]);
+  }, [handleToggleSidebar, handleSave, handleSaveFromActiveSurface, handleCloseTab, compileActiveFile, commandEditor]);
 
   // Auto SyncTeX forward when "scroll sync" is enabled. Cursor moves are
   // throttled, then debounced so typing does not spam synctex commands.
@@ -2242,7 +2362,8 @@ export default function App() {
     }, 100),
     [],
   );
-  syncTexForwardRef.current = handleSyncTexForward;
+  // Automatic scroll sync must not reopen an explicitly hidden preview.
+  syncTexForwardRef.current = managed && !workspace.visible.includes("pdf") ? null : handleSyncTexForward;
   useEffect(() => () => {
     handleCursorChange.cancel();
     if (syncTexTimerRef.current !== null) {
@@ -2252,16 +2373,18 @@ export default function App() {
   }, [activeTab?.id, pdfRefreshTrigger, settings.pdfViewer.scrollSync, handleCursorChange]);
 
   const handleRevealLine = useCallback((line: number) => {
+    if (managed) revealPane("source");
     if (editorRef.current) {
       editorRef.current.revealLine(line);
       editorRef.current.setPosition({ column: 1, lineNumber: line });
       editorRef.current.focus();
     }
-  }, []);
+  }, [managed, revealPane]);
 
   const handleInsertSnippet = useCallback((code: string) => {
-    if (editorRef.current) {
-      const sel = editorRef.current.getSelection();
+    const editor = commandEditor();
+    if (editor) {
+      const sel = editor.getSelection();
       const op = {
         range: sel || {
           startLineNumber: 1,
@@ -2272,10 +2395,10 @@ export default function App() {
         text: code,
         forceMoveMarkers: true,
       };
-      editorRef.current.executeEdits("wizard", [op]);
-      editorRef.current.focus();
+      editor.executeEdits("wizard", [op]);
+      editor.focus();
     }
-  }, []);
+  }, [commandEditor]);
 
   /**
    * Reads every basket file and inserts all of them with one `executeEdits`
@@ -2325,9 +2448,9 @@ export default function App() {
   );
 
   const handleOpenBasketPreview = useCallback(() => {
-    setShowRightSidebar(true);
+    setInspectorOpen(true);
     setBasketPreviewRequest((request) => request + 1);
-  }, []);
+  }, [setInspectorOpen]);
 
   // The basket belongs to one target document. Drop it when the target
   // changes, so files never go into the wrong document.
@@ -2382,6 +2505,10 @@ export default function App() {
       tabId: string,
       noEditColor: "blue" | "yellow" = "blue",
     ) => {
+      if (useTabsStore.getState().getTabById(tabId)?.solutionMode?.locked) {
+        notifications.show({ color: "yellow", message: i18n.t("solution.locked") });
+        return false;
+      }
       if (plan.edits.length === 0) {
         notifications.show({
           title: plan.title,
@@ -2402,6 +2529,8 @@ export default function App() {
         setActiveView("editor");
 
         window.setTimeout(() => {
+          const current = useTabsStore.getState();
+          if (current.activeTabId !== tabId || current.getTabById(tabId)?.solutionMode?.locked) return;
           const editor = editorRef.current;
           if (!editor || editor.getValue() !== source) {
             const nextContent = applyPackageTextEdits(source, plan.edits);
@@ -3205,36 +3334,36 @@ export default function App() {
                 )
               }
               // Right Sidebar
-              showRightSidebar={showRightSidebar}
+              showRightSidebar={inspectorOpen}
               onToggleRightSidebar={() =>
-                setShowRightSidebar(!showRightSidebar)
+                setInspectorOpen(!inspectorOpen)
               }
               // Edit Actions
-              onUndo={() => editorRef.current?.trigger(null, "undo", null)}
-              onRedo={() => editorRef.current?.trigger(null, "redo", null)}
+              onUndo={() => commandEditor()?.trigger(null, "undo", null)}
+              onRedo={() => commandEditor()?.trigger(null, "redo", null)}
               onCut={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.clipboardCutAction",
                   null,
                 )
               }
               onCopy={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.clipboardCopyAction",
                   null,
                 )
               }
               onPaste={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.clipboardPasteAction",
                   null,
                 )
               }
               onFind={() =>
-                editorRef.current?.trigger(null, "actions.find", null)
+                commandEditor()?.trigger(null, "actions.find", null)
               }
               // View Actions
               onToggleWordCount={handleWordCount}
@@ -3248,14 +3377,14 @@ export default function App() {
                 handleToggleSidebar(section);
               }}
               onZoomIn={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.fontZoomIn",
                   null,
                 )
               }
               onZoomOut={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.fontZoomOut",
                   null,
@@ -3273,13 +3402,14 @@ export default function App() {
                 reloadProjectFiles(projectData.map((node) => node.path))
               }
               // Build Actions
-               onCompile={compileActiveFile}
-              onStopCompile={handleStopCompile}
+              onCompile={compileActiveFile}
+              onStopCompile={stopActiveBuild}
               // Preambles
               onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
               // Insert Actions
               onInsertImage={async () => {
-                if (editorRef.current) {
+                const editor = commandEditor();
+                if (editor) {
                   try {
                     // @ts-ignore
                     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -3309,16 +3439,16 @@ export default function App() {
     \\caption{Caption here}
     \\label{fig:label}
 \\end{figure}`;
-                      const selection = editorRef.current.getSelection();
+                      const selection = editor.getSelection();
                       if (selection) {
-                        editorRef.current.executeEdits("header-menu", [
+                        editor.executeEdits("header-menu", [
                           {
                             range: selection,
                             text: imageCode,
                             forceMoveMarkers: true,
                           },
                         ]);
-                        editorRef.current.focus();
+                        editor.focus();
                       }
                     }
                   } catch (e) {
@@ -3337,7 +3467,7 @@ export default function App() {
               onExportToTex={handleExportToTex}
               onBatchExport={() => setBatchModalOpen(true)}
               // New Actions
-              onSaveAs={handleSaveAsFromActiveSurface}
+              onSaveAs={sourceLocked || draftActive ? undefined : handleSaveAsFromActiveSurface}
               onCloseFile={() => {
                 if (activeTabId) {
                   handleCloseTab(activeTabId);
@@ -3353,31 +3483,31 @@ export default function App() {
                 addToRecent(path);
               }}
               onSelectAll={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.selectAll",
                   null,
                 )
               }
               onReplace={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.startFindReplaceAction",
                   null,
                 )
               }
               onGoToLine={() =>
-                editorRef.current?.trigger(null, "editor.action.gotoLine", null)
+                commandEditor()?.trigger(null, "editor.action.gotoLine", null)
               }
               onToggleComment={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.commentLine",
                   null,
                 )
               }
               onResetZoom={() =>
-                editorRef.current?.trigger(
+                commandEditor()?.trigger(
                   null,
                   "editor.action.fontZoomReset",
                   null,
@@ -3429,7 +3559,10 @@ export default function App() {
                 }
                 activeFileContent={activeTab?.content}
                 historyRevision={historyRevision}
-                onRestoreContent={handleRestoreHistoryContent}
+                solutionHistory={solving && solutions.current ? {
+                  file: solutions.current, session: draft, busy: solutions.busy, revision: solutions.revision,
+                } : undefined}
+                onRestoreContent={sourceLocked ? undefined : handleRestoreHistoryContent}
                 onExportDtex={handleExportDtex}
                 onExportToTex={handleExportToTex}
               />
@@ -3539,6 +3672,15 @@ export default function App() {
                       onOpenHostSettings={() => setActiveView("settings")}
                     />
                   </Suspense>
+                ) : activeView === "tag-studio" ? (
+                  <Suspense fallback={<ViewLoadingFallback />}>
+                    <TagStudioWorkspace
+                      onBack={() => {
+                        setActiveActivity("database");
+                        applyActiveView("database");
+                      }}
+                    />
+                  </Suspense>
                 ) : activeView === "preambles" ? (
                   <Suspense fallback={<ViewLoadingFallback />}>
                     <PreambleLibraryWorkspace
@@ -3559,213 +3701,108 @@ export default function App() {
                       }}
                     />
                   </Suspense>
-                ) : /* Default: EDITOR AREA with optional Database Panel */
-                databasePanelPosition === "left" && showDatabasePanel ? (
-                  /* Horizontal layout: Database left, Editor right */
-                  <Group
-                    className="database-left-layout"
-                    gap={0}
-                    h="100%"
-                    wrap="nowrap"
-                  >
-                    <Box
-                      className="database-left-panel"
-                      style={{
-                        borderRight:
-                          "1px solid var(--mantine-color-default-border)",
-                      }}
-                    >
-                      <Box className="database-left-panel__content">
-                        <Suspense fallback={<ViewLoadingFallback />}>
-                          <DatabaseView
-                            onOpenFile={handleOpenFileFromTable}
-                            insertTargetTitle={activeTab?.title}
-                            onAddToDocument={handleAddBasketToDocument}
-                            onPreviewBasket={handleOpenBasketPreview}
-                            canInsert={(() => {
-                              if (!activeTab) return false;
-
-                              // 1. Check Metadata
-                              const resource = useDatabaseStore
-                                .getState()
-                                .allLoadedResources.find(
-                                  (r) =>
-                                    r.path === activeTab.id ||
-                                    r.id === activeTab.id,
-                                );
-                              if (resource && resource.kind === "document")
-                                return true;
-
-                              // 2. Fallback: Check content
-                              if (
-                                activeTab.content &&
-                                activeTab.content.includes("\\documentclass")
-                              )
-                                return true;
-
-                              return false;
-                            })()}
-                          />
-                        </Suspense>
-                      </Box>
-                    </Box>
-                    <ResizerHandle
-                      onPointerDown={startResizeDatabase}
-                      orientation="vertical"
-                    />
-                    <Box
-                      className="database-left-editor"
-                    >
-                      <Box className="database-left-editor__content">
-                        <EditorArea
-                          files={tabs}
-                          activeFileId={activeTabId}
-                          onFileSelect={handleTabChange}
-                          onFileClose={handleCloseTab}
-                          onCloseFiles={handleCloseTabs}
-                          onContentChange={handleEditorChange}
-                          onMount={handleEditorDidMount}
-                          showPdf={showRightPanel && activeView === "editor"}
-                          onTogglePdf={handleTogglePdf}
-                          isTexFile={isTexFile}
-                          onCompile={compileActiveFile}
-                          compileEngine={editorCompileEngine}
-                          onSelectCompileEngine={setCompileEngineOverride}
-                          isCompiling={isCompiling}
-                          onStopCompile={handleStopCompile}
-                          onSave={handleSave}
-                          onCreateEmpty={handleCreateEmpty}
-                          onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
-                          onCreateFromTemplate={handleCreateFromTemplate}
-                          recentProjects={recentProjects}
-                          onOpenRecent={handleOpenRecent}
-                          onOpenDatabase={handleOpenDatabase}
-                                                    editorSettings={editorSettingsMemo}
-                          shortcuts={settings.shortcuts}
-                          logEntries={logEntries}
-                          showLogPanel={showLogPanel}
-                          onCloseLogPanel={handleCloseLogPanel}
-                          onJumpToLine={handleRevealLine}
-                          onCursorChange={handleCursorChange}
-                          onSyncTexForward={handleSyncTexForward}
-                          spellCheckEnabled={spellCheckEnabled}
-                          onOpenFileFromTable={handleOpenFileFromTable}
-                          onOpenFile={handleOpenFileFromTable}
-                          onOpenFileDialog={handleOpenFileDialog}
-                          lspClient={lspClientRef.current}
-                          onInsertText={handleInsertSnippet}
-                        />
-                      </Box>
-                    </Box>
-                  </Group>
                 ) : (
-                  /* Vertical layout: Editor top, Database bottom (or no database) */
-                  <Stack className="database-bottom-layout" gap={0} h="100%">
-                    <Box
-                      className="database-bottom-editor"
-                      style={{
-                        flex: 1,
-                        minHeight: 0,
-                        overflow: "hidden",
-                      }}
-                    >
-                      <Box className="database-bottom-editor__content">
-                        <EditorArea
-                          files={tabs}
-                          activeFileId={activeTabId}
-                          onFileSelect={handleTabChange}
-                          onFileClose={handleCloseTab}
-                          onCloseFiles={handleCloseTabs}
-                          onContentChange={handleEditorChange}
-                          onMount={handleEditorDidMount}
-                          showPdf={showRightPanel && activeView === "editor"}
-                          onTogglePdf={handleTogglePdf}
-                          isTexFile={isTexFile}
-                          onCompile={compileActiveFile}
-                          compileEngine={editorCompileEngine}
-                          onSelectCompileEngine={setCompileEngineOverride}
-                          isCompiling={isCompiling}
-                          onStopCompile={handleStopCompile}
-                          onSave={handleSave}
-                          onCreateEmpty={handleCreateEmpty}
-                          onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
-                          onCreateFromTemplate={handleCreateFromTemplate}
-                          recentProjects={recentProjects}
-                          onOpenRecent={handleOpenRecent}
-                          onOpenDatabase={handleOpenDatabase}
-                                                    onOpenTemplateModal={handleOpenTemplateModal}
-                          editorSettings={editorSettingsMemo}
-                          shortcuts={settings.shortcuts}
-                          logEntries={logEntries}
-                          showLogPanel={showLogPanel}
-                          onCloseLogPanel={handleCloseLogPanel}
-                          onJumpToLine={handleRevealLine}
-                          onCursorChange={handleCursorChange}
-                          onSyncTexForward={handleSyncTexForward}
-                          spellCheckEnabled={spellCheckEnabled}
-                          onOpenFileFromTable={handleOpenFileFromTable}
+                  <EditorDatabaseLayout
+                    position={databasePanelPosition}
+                    onResizeWidth={startResizeDatabase}
+                    onResizeHeight={startResizeDatabaseHeight}
+                    database={showDatabasePanel && (
+                      <Suspense fallback={<ViewLoadingFallback />}>
+                        <DatabaseView
                           onOpenFile={handleOpenFileFromTable}
-                          onOpenFileDialog={handleOpenFileDialog}
-                          lspClient={lspClientRef.current}
-                          onInsertText={handleInsertSnippet}
+                          onOpenSolution={openSolution}
+                          insertTargetTitle={activeTab?.title}
+                          onAddToDocument={handleAddBasketToDocument}
+                          onPreviewBasket={handleOpenBasketPreview}
+                          canInsert={Boolean(activeTab && (
+                            useDatabaseStore.getState().allLoadedResources.find(
+                              (r) => r.path === activeTab.id || r.id === activeTab.id,
+                            )?.kind === "document" ||
+                            activeTab.content?.includes("\\documentclass")
+                          ))}
                         />
-                      </Box>
-                    </Box>
-                    {showDatabasePanel && (
-                      <>
-                        <ResizerHandle
-                          onPointerDown={startResizeDatabaseHeight}
-                          orientation="horizontal"
-                        />
-                        <Box
-                          className="database-bottom-panel"
-                          style={{
-                            borderTop:
-                              "1px solid var(--mantine-color-default-border)",
-                          }}
-                        >
-                          <Box className="database-bottom-panel__content">
-                            <Suspense fallback={<ViewLoadingFallback />}>
-                              <DatabaseView
-                                onOpenFile={handleOpenFileFromTable}
-                                insertTargetTitle={activeTab?.title}
-                                onAddToDocument={handleAddBasketToDocument}
-                                onPreviewBasket={handleOpenBasketPreview}
-                                canInsert={(() => {
-                                  if (!activeTab) return false;
-
-                                  // 1. Check Metadata
-                                  const resource = useDatabaseStore
-                                    .getState()
-                                    .allLoadedResources.find(
-                                      (r) =>
-                                        r.path === activeTab.id ||
-                                        r.id === activeTab.id,
-                                    );
-                                  if (
-                                    resource &&
-                                    resource.kind === "document"
-                                  )
-                                    return true;
-
-                                  // 2. Fallback: Check content
-                                  if (
-                                    activeTab.content &&
-                                    activeTab.content.includes(
-                                      "\\documentclass",
-                                    )
-                                  )
-                                    return true;
-
-                                  return false;
-                                })()}
-                              />
-                            </Suspense>
-                          </Box>
-                        </Box>
-                      </>
+                      </Suspense>
                     )}
-                  </Stack>
+                  >
+                    <EditorArea
+                      layoutSelector={canArrange && (
+                        <>
+                          {canSolve && <SolutionToggle active={solving} onClick={() => changeSolutionMode(false)} />}
+                          {solving && <SolutionMenu key={activeTabId} library={solutions} session={draft}
+                            dirty={draftDirty} reveal={() => revealPane("solution")} />}
+                          <LayoutSelector layout={workspace} />
+                        </>
+                      )}
+                      solutionTarget={solving ? solutionSlot : null}
+                      onSolutionSession={setDraftSession}
+                      solutions={solutions}
+                      onSolutionDirty={setDraftDirty}
+                      onSolutionSave={settings.compilation.compileOnSave ? compileSavedSolution : undefined}
+                      compilingSolution={targetSolution}
+                      activeDraft={draftActive}
+                      sourceLocked={sourceLocked}
+                      editorTarget={managed ? sourceSlot : undefined}
+                      workspace={managed && (
+                        <WorkspaceLayout
+                          layout={workspace}
+                          slots={{
+                            source: setSourceSlot, pdf: setWorkspacePdfSlot,
+                            solution: setSolutionSlot, solutionPdf: setSolutionPdfSlot,
+                          }}
+                          actions={solving ? {
+                            source: <SourceLock locked={sourceLocked} onClick={() => changeSolutionMode(true)} />,
+                            solution: <DraftActions save={draft?.save} compile={compileSolution}
+                              finalized={solutions.current?.finalized} missing={solutions.current?.content === null}
+                              stop={solutionBuild.stop} busy={solutionBuild.isCompiling} />,
+                            solutionPdf: solutionBuild.error && solutionBuild.preview && (
+                              <Text size="xs" c="orange" role="status" truncate title={i18n.t("solution.lastGood")}>
+                                {i18n.t("solution.lastGood")}
+                              </Text>
+                            ),
+                          } : undefined}
+                        />
+                      )}
+                      files={tabs}
+                      activeFileId={activeTabId}
+                      onFileSelect={handleTabChange}
+                      onFileClose={handleCloseTab}
+                      onCloseFiles={handleCloseTabs}
+                      onContentChange={handleEditorChange}
+                      onMount={handleEditorDidMount}
+                      showPdf={managed ? workspace.visible.includes(targetPdf) : showRightPanel && activeView === "editor"}
+                      onTogglePdf={managed ? () => workspace.toggle(targetPdf, targetSolution ? "solution" : "source") : handleTogglePdf}
+                      isTexFile={isTexFile}
+                      onCompile={compileActiveFile}
+                      compileEngine={targetSolution ? solutionEngine.name : editorCompileEngine}
+                      onSelectCompileEngine={targetSolution ? (engine) => {
+                        if (solutionId) setSolutionEngines((prev) => ({ ...prev, [solutionId]: engine }));
+                      } : setCompileEngineOverride}
+                      isCompiling={targetSolution ? solutionBuild.isCompiling : isCompiling}
+                      onStopCompile={stopActiveBuild}
+                      onSave={sourceLocked ? draft?.save : handleSave}
+                      onCreateEmpty={handleCreateEmpty}
+                      onOpenPreambleLibrary={() => handleOpenPreambleLibrary()}
+                      onCreateFromTemplate={handleCreateFromTemplate}
+                      recentProjects={recentProjects}
+                      onOpenRecent={handleOpenRecent}
+                      onOpenDatabase={handleOpenDatabase}
+                      onOpenTemplateModal={handleOpenTemplateModal}
+                      editorSettings={editorSettingsMemo}
+                      shortcuts={settings.shortcuts}
+                      logEntries={targetSolution ? solutionBuild.entries : logEntries}
+                      showLogPanel={targetSolution ? solutionBuild.showLog : showLogPanel}
+                      onCloseLogPanel={targetSolution ? solutionBuild.closeLog : handleCloseLogPanel}
+                      onJumpToLine={targetSolution ? solutionPdf.jump : handleRevealLine}
+                      onCursorChange={handleCursorChange}
+                      onSyncTexForward={handleSyncTexForward}
+                      spellCheckEnabled={spellCheckEnabled}
+                      onOpenFileFromTable={handleOpenFileFromTable}
+                      onOpenFile={handleOpenFileFromTable}
+                      onOpenFileDialog={handleOpenFileDialog}
+                      lspClient={lspClientRef.current}
+                      onInsertText={handleInsertSnippet}
+                    />
+                  </EditorDatabaseLayout>
                 )}
                 </Box>
               </Box>
@@ -3884,12 +3921,12 @@ export default function App() {
                       />
                     ) : (
                       <ResourceInspector
+                        onOpenSolution={openSolution}
+                        activeSolutionId={solving ? solutionId : undefined}
                         mainEditorPdfPath={pdfPath}
-                        mainEditorPdfUrl={pdfUrl}
-                        mainEditorPdfLoading={pdfLoading}
-                        syncTexCoords={syncTexCoords}
+                        separatePreview={managed}
+                        onEditorPdfSlotChange={parkedPreambleInspector || managed ? undefined : setInspectorPdfSlot}
                         activeEditorTab={activeTab}
-                        onSyncTexInverse={onSyncTexInverse}
                         basketPreviewRequest={basketPreviewRequest}
                       />
                       )}
@@ -3897,6 +3934,41 @@ export default function App() {
                     </Box>
                   </Box>
                 </>
+              )}
+              {(pdfPath || managed) && (
+                <WorkspacePane key={pdfPath ?? activeTabId} target={editorPdfSlot}>
+                  <Suspense fallback={<ViewLoadingFallback />}>
+                    <PdfPreview
+                      pdfPath={pdfPath}
+                      pdfUrl={pdfUrl}
+                      loading={pdfLoading}
+                      isVisible={Boolean(editorPdfSlot)}
+                      workspaceSplit={managed ? workspace.splitAxis : undefined}
+                      onWorkspaceSplit={managed ? workspace.rotate : undefined}
+                      syncTexCoords={syncTexCoords}
+                      onSyncTexInverse={onSyncTexInverse}
+                    />
+                  </Suspense>
+                </WorkspacePane>
+              )}
+              {(solving || solutionBuild.preview) && (
+                <WorkspacePane key={`solution:${solutionId}`} target={solving ? solutionPdfSlot : null}>
+                  <Suspense fallback={<ViewLoadingFallback />}>
+                    <PdfPreview
+                      documentKey={`solution:${solutionId}`}
+                      viewMemory={solutionBuild.preview?.viewMemory}
+                      pdfPath={solutionPdf.pdfPath}
+                      pdfUrl={solutionPdf.pdfUrl}
+                      loading={solutionBuild.isCompiling}
+                      emptyMessage={i18n.t(solutionBuild.error ? "solution.buildError" : "solution.emptyPdf")}
+                      isVisible={solving && Boolean(solutionPdfSlot)}
+                      workspaceSplit={workspace.splitAxis}
+                      onWorkspaceSplit={workspace.rotate}
+                      syncTexCoords={solutionPdf.syncTexCoords}
+                      onSyncTexInverse={solutionPdf.onSyncTexInverse}
+                    />
+                  </Suspense>
+                </WorkspacePane>
               )}
               </Box>
             </Group>

@@ -5,6 +5,8 @@ import { localPdfUrl, usePdfState } from "../../hooks/usePdfState";
 import type { PdfiumRenderPageRequest } from "../../services/pdfRenderQueue";
 import { setPerfSink } from "../../services/perfMarks";
 import { PdfViewerContainer } from "./PdfViewerContainer";
+import { PdfPreview } from "./PdfPreview";
+import { WorkspacePane } from "../workspace/WorkspacePane";
 
 // Keep the viewer, debounce, virtual scrolling and queue real. Only Tauri
 // and the dimensions that jsdom cannot measure are simulated.
@@ -39,6 +41,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     request: PdfiumRenderPageRequest; docId: string; pageNumber: number; pageNumbers: number[];
   }) => {
     switch (command) {
+      case "list_bibliography_pdf_annotations_for_path_cmd":
+        return [];
       case "pdfium_renderer_status_cmd":
         return { available: true };
       case "pdfium_open_document_cmd": {
@@ -360,6 +364,123 @@ describe("PDF viewer rendering", () => {
     expect(scales(1)).toEqual([fitWidth, 620 / 612, 880 / 612]);
     expect(view.container.querySelector(".pdf-viewer-scroll")!.scrollTop).toBe(0);
     expect(opens).toBe(1);
+  });
+
+  it("replaces only the solution revision and preserves two independent viewports", async () => {
+    pages = 9;
+    defaultZoom = 1.25;
+    const pair = (solution: string) => (
+      <MantineProvider env="test">
+        <PdfPreview pdfPath={pdfPath} pdfUrl={localPdfUrl(pdfPath)} loading={false} />
+        <PdfPreview documentKey="/test/other.pdf" pdfPath={solution}
+          pdfUrl={localPdfUrl(solution)} loading={false} />
+      </MantineProvider>
+    );
+    const view = render(pair("/tmp/one/solution.pdf"));
+    await settle();
+    const [question, answer] = view.container.querySelectorAll<HTMLElement>(".pdf-viewer-scroll");
+    fireEvent.scroll(question, { target: { scrollTop: 1400 } });
+    fireEvent.keyDown(answer, { key: "+" });
+    await settle();
+    fireEvent.scroll(answer, { target: { scrollTop: 3890, scrollLeft: 52 } });
+    await settle();
+    view.rerender(pair("/tmp/two/solution.pdf"));
+    await settle();
+    expect(opens).toBe(3);
+    expect(closed).toEqual(["doc-2"]);
+    expect(question.scrollTop).toBe(1400);
+    expect(answer.scrollTop).toBeCloseTo(3890);
+    expect(answer.scrollLeft).toBe(52);
+    expect(question.querySelector('[data-page-number="2"] img')).toHaveAttribute(
+      "src", expect.stringContaining("1.25.jpg"),
+    );
+    expect(answer.querySelector('[data-page-number="4"] img')).toHaveAttribute(
+      "src", expect.stringContaining("1.5.jpg"),
+    );
+  });
+
+  it("restores each solution's manual zoom when switching back to its PDF", async () => {
+    defaultZoom = 1;
+    const views = { first: {}, second: {} };
+    const solution = (id: keyof typeof views) => (
+      <MantineProvider env="test">
+        <PdfPreview key={id} documentKey={id} viewMemory={views[id]} loading={false}
+          pdfPath={`/${id}.pdf`} pdfUrl={localPdfUrl(`/${id}.pdf`)} />
+      </MantineProvider>
+    );
+    const view = render(solution("first"));
+    await settle();
+    fireEvent.keyDown(view.container.querySelector(".pdf-viewer-scroll")!, { key: "+" });
+    await settle();
+    view.rerender(solution("second"));
+    await settle();
+    expect(scales(1).slice(-1)).toEqual([1]);
+    view.rerender(solution("first"));
+    await settle();
+    expect(scales(1).slice(-1)).toEqual([1.25]);
+  });
+
+  it("keeps the active page and zoom across slot changes and closing the inspector", async () => {
+    pages = 9;
+    defaultZoom = 1.25;
+    const slots = render(<><div data-testid="inspector" /><div data-testid="workspace" /></>);
+    const inspector = slots.getByTestId("inspector");
+    const workspace = slots.getByTestId("workspace");
+    const pane = (target: HTMLElement | null) => (
+      <MantineProvider env="test">
+        <WorkspacePane target={target}>
+          <PdfPreview
+            pdfPath={pdfPath}
+            pdfUrl={localPdfUrl(pdfPath)}
+            loading={false}
+            isVisible={Boolean(target)}
+          />
+        </WorkspacePane>
+      </MantineProvider>
+    );
+    const view = render(pane(null));
+    await settle();
+    expect(opens).toBe(0);
+    view.rerender(pane(inspector));
+    await settle();
+    const viewport = inspector.querySelector<HTMLElement>(".pdf-viewer-scroll")!;
+    fireEvent.keyDown(viewport, { key: "+" });
+    await settle();
+    fireEvent.scroll(viewport, { target: { scrollTop: 3890, scrollLeft: 52 } });
+    await settle();
+    view.rerender(pane(workspace));
+    expect(workspace).toContainElement(viewport);
+    view.rerender(pane(null));
+    expect(viewport.isConnected).toBe(false);
+    // A detached webview may no longer report the previous scroll offsets.
+    viewport.scrollTop = viewport.scrollLeft = 0;
+    view.rerender(pane(inspector));
+    await settle();
+    expect(inspector).toContainElement(viewport);
+    expect(view.getByRole("textbox", { name: "Page 4 of 9" })).toBeTruthy();
+    expect(viewport.scrollTop).toBeCloseTo(3890);
+    expect(viewport.scrollLeft).toBe(52);
+    expect(inspector.querySelector('[data-page-number="4"] img')).toHaveAttribute(
+      "src", expect.stringContaining("1.5.jpg"),
+    );
+    expect(opens).toBe(1);
+    expect(closed).toEqual([]);
+    view.unmount();
+    await settle();
+    expect(closed).toEqual(["doc-1"]);
+  });
+
+  it("routes the PDF split button to the active workspace rather than the global preference", async () => {
+    const toggle = vi.fn();
+    const view = render(
+      <MantineProvider env="test">
+        <PdfPreview pdfPath={pdfPath} pdfUrl={localPdfUrl(pdfPath)} loading={false}
+          workspaceSplit="y" onWorkspaceSplit={toggle} />
+      </MantineProvider>,
+    );
+    await settle();
+    fireEvent.click(view.getByRole("button", { name: "Show PDF beside the editor" }));
+    expect(toggle).toHaveBeenCalledOnce();
   });
 
   it("keeps a custom zoom when a hidden tab returns at a different width", async () => {

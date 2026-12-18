@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
 import { useSettingsStore } from "./settingsStore";
 import { markPerf } from "../services/perfMarks";
+import type { SolutionLink } from "../components/database/solutionLinks";
 
 // Sentinel returned by `import_file_cmd` when the file already lives inside the
 // target collection, followed by the collection name.
@@ -39,6 +40,7 @@ export interface LatexFileMetadata {
 }
 
 export interface Resource {
+  solutionLinks?: SolutionLink[];
   id: string;
   path: string;
   kind: string;
@@ -133,6 +135,7 @@ interface DatabaseState {
 
   // Graph
   graphLinks: GraphLink[];
+  solutionRevision: number;
   fetchGraphLinks: () => Promise<void>;
 
 }
@@ -727,6 +730,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => ({
   },
 
   graphLinks: [],
+  solutionRevision: 0,
   fetchGraphLinks: async () => {
     try {
       const rawLinks = await invoke<[string, string, string][]>(

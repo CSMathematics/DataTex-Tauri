@@ -23,6 +23,7 @@ import {
   faList,
   faClock,
   faFileCode,
+  faTags,
 } from "@fortawesome/free-solid-svg-icons";
 import { useTranslation } from "react-i18next";
 
@@ -58,6 +59,11 @@ const PreambleSidebarPanel = React.lazy(() =>
     default: module.PreambleSidebarPanel,
   })),
 );
+const TagSidebarPanel = React.lazy(() =>
+  import("../tags/TagSidebarPanel").then((module) => ({
+    default: module.TagSidebarPanel,
+  })),
+);
 
 export type SidebarSection =
   | "search"
@@ -67,6 +73,7 @@ export type SidebarSection =
   | "bibliography"
   | "packages"
   | "preambles"
+  | "tags"
   | "settings"
   | "outline";
 
@@ -80,6 +87,7 @@ export type ViewType =
   | "wizard-graphicx"
   | "wizard-math"
   | "preambles"
+  | "tag-studio"
   | "settings"
   | "database"
   | "bibliography-workspace"
@@ -127,6 +135,7 @@ interface SidebarProps {
   activeFileContent?: string;
   /** Incremented after a history restore so the panel recomputes its diff. */
   historyRevision?: number;
+  solutionHistory?: import("../history/HistoryPanel").SolutionHistory;
   onRestoreContent?: (content: string) => void;
   onExportDtex?: (resourceId?: string) => void;
   onExportToTex?: (resourceId?: string) => void;
@@ -349,6 +358,12 @@ const PRIMARY_ACTIVITY_ITEMS: ActivityItemConfig[] = [
     icon: faFileCode,
   },
   {
+    section: "tags",
+    labelKey: "sidebar.tags",
+    defaultLabel: "Tags",
+    icon: faTags,
+  },
+  {
     section: "search",
     labelKey: "sidebar.search",
     icon: faSearch,
@@ -423,6 +438,7 @@ export const Sidebar = React.memo<SidebarProps>(
     activeDocumentPath,
     activeFileContent,
     historyRevision,
+    solutionHistory,
     onRestoreContent,
     onExportDtex,
     onExportToTex,
@@ -623,10 +639,18 @@ export const Sidebar = React.memo<SidebarProps>(
 
                   {activeSection === "history" && (
                     <HistoryPanel
+                      solution={solutionHistory}
                       activeFilePath={historyFilePath}
                       currentContent={activeFileContent ?? ""}
                       revision={historyRevision}
-                      onRestoreContent={onRestoreContent || NOOP}
+                      onRestoreContent={onRestoreContent}
+                    />
+                  )}
+
+                  {activeSection === "tags" && (
+                    <TagSidebarPanel
+                      onOpenStudio={() => onNavigate("tag-studio")}
+                      onFilterTag={() => onNavigate("database")}
                     />
                   )}
 

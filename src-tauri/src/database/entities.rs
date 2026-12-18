@@ -24,6 +24,14 @@ pub struct Resource {
     pub title: Option<String>,
     pub content_hash: Option<String>,
     pub metadata: Option<serde_json::Value>,
+    // Computed at read time. Never include these in editable metadata.
+    #[sqlx(skip)]
+    #[serde(
+        default,
+        rename = "solutionLinks",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub solution_links: Vec<crate::solutions::SolutionLink>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
 }

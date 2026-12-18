@@ -26,6 +26,14 @@ pub struct GitFileStatus {
     pub is_staged: bool,
 }
 
+/// Typed git reference attached to a commit
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GitRefInfo {
+    pub name: String,
+    // "head" | "branch" | "remote" | "tag"
+    pub kind: String,
+}
+
 /// Git commit information
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GitCommitInfo {
@@ -37,6 +45,109 @@ pub struct GitCommitInfo {
     pub timestamp: i64,
     pub parent_ids: Vec<String>,
     pub refs: Vec<String>,
+    pub ref_details: Vec<GitRefInfo>,
+}
+
+/// File changed by a commit with line statistics
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GitCommitFile {
+    pub path: String,
+    pub status: String,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+/// Full details for a single commit
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GitCommitDetails {
+    pub id: String,
+    pub short_id: String,
+    pub message: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub timestamp: i64,
+    pub parent_ids: Vec<String>,
+    pub refs: Vec<GitRefInfo>,
+    pub files: Vec<GitCommitFile>,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+/// Collect typed refs for every commit they point to.
+fn collect_ref_map(repo: &Repository) -> std::collections::HashMap<Oid, Vec<GitRefInfo>> {
+    let mut refs_map: std::collections::HashMap<Oid, Vec<GitRefInfo>> =
+        std::collections::HashMap::new();
+
+    let current_branch = repo.head().ok().and_then(|head| {
+        if head.is_branch() {
+            head.shorthand().map(|s| s.to_string())
+        } else {
+            None
+        }
+    });
+
+    if let Ok(branches) = repo.branches(None) {
+        for (branch, branch_type) in branches.flatten() {
+            if let Ok(Some(name)) = branch.name() {
+                if let Some(target) = branch.get().target() {
+                    let kind = match branch_type {
+                        git2::BranchType::Local => {
+                            if current_branch.as_deref() == Some(name) {
+                                "head"
+                            } else {
+                                "branch"
+                            }
+                        }
+                        git2::BranchType::Remote => "remote",
+                    };
+                    refs_map.entry(target).or_default().push(GitRefInfo {
+                        name: name.to_string(),
+                        kind: kind.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    if let Ok(tags) = repo.tag_names(None) {
+        for tag_name in tags.iter().flatten() {
+            if let Ok(obj) = repo.revparse_single(tag_name) {
+                let target_id = if let Ok(peeled) = obj.peel_to_commit() {
+                    peeled.id()
+                } else {
+                    obj.id()
+                };
+                refs_map.entry(target_id).or_default().push(GitRefInfo {
+                    name: tag_name.to_string(),
+                    kind: "tag".to_string(),
+                });
+            }
+        }
+    }
+
+    // Detached HEAD is not covered by branch refs
+    if let Ok(head) = repo.head() {
+        if !head.is_branch() {
+            if let Some(target) = head.target() {
+                refs_map.entry(target).or_default().push(GitRefInfo {
+                    name: "HEAD".to_string(),
+                    kind: "head".to_string(),
+                });
+            }
+        }
+    }
+
+    for refs in refs_map.values_mut() {
+        refs.sort_by_key(|r| match r.kind.as_str() {
+            "head" => 0,
+            "branch" => 1,
+            "remote" => 2,
+            _ => 3,
+        });
+        refs.dedup_by(|a, b| a.name == b.name && a.kind == b.kind);
+    }
+
+    refs_map
 }
 
 /// Detect Git repository from a path (searches upward)
@@ -225,69 +336,33 @@ pub fn get_log(
     repo_path: &str,
     limit: Option<i32>,
     all: bool,
+    branch: Option<&str>,
 ) -> Result<Vec<GitCommitInfo>, String> {
     let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
     let limit = limit.unwrap_or(200) as usize; // Increase default limit for graph
 
-    // NEW: Pre-fetch refs (branches and tags)
-    let mut refs_map: std::collections::HashMap<Oid, Vec<String>> =
-        std::collections::HashMap::new();
-
-    // Get local branches
-    if let Ok(branches) = repo.branches(None) {
-        for (branch, _) in branches.flatten() {
-            if let Ok(Some(name)) = branch.name() {
-                // branches(None) gives local & remote.
-                // Local: "master", Remote: "origin/master"
-                if let Some(target) = branch.get().target() {
-                    refs_map.entry(target).or_default().push(name.to_string());
-                }
-            }
-        }
-    }
-
-    // Get tags
-    if let Ok(tags) = repo.tag_names(None) {
-        for tag_name in tags.iter().flatten() {
-            if let Ok(obj) = repo.revparse_single(tag_name) {
-                // For annotated tags, peel to commit
-                let target_id = if let Ok(peeled) = obj.peel_to_commit() {
-                    peeled.id()
-                } else {
-                    obj.id()
-                };
-                // Tag names in `tag_names` are just the suffix (e.g. "v1.0"), but maybe full ref?
-                // usually just "v1.0". Let's verify. `tag_names` returns simple names.
-                refs_map
-                    .entry(target_id)
-                    .or_default()
-                    .push(tag_name.to_string());
-            }
-        }
-    }
-
-    // Also add explicit HEAD if detached?
-    // HEAD usually points to a branch, so it's covered.
-    // If detached, HEAD points to a commit. We might want to label it "HEAD".
-    if let Ok(head) = repo.head() {
-        if !head.is_branch() {
-            if let Some(target) = head.target() {
-                refs_map.entry(target).or_default().push("HEAD".to_string());
-            }
-        }
-    }
+    let refs_map = collect_ref_map(&repo);
 
     let mut revwalk = repo.revwalk().map_err(|e| e.to_string())?;
 
+    let branch_filter = branch.map(str::trim).filter(|b| !b.is_empty());
+
     if all {
-        revwalk
-            .push_glob("refs/heads/*")
-            .map_err(|e| e.to_string())?;
-        // Also push tags to make sure they are included?
-        // revwalk.push_glob("refs/tags/*").ok();
-        // If we want graph to show all tags even if not on main branches:
-        let _ = revwalk.push_glob("refs/tags/*");
-        let _ = revwalk.push_head();
+        if let Some(branch_name) = branch_filter {
+            let pushed = revwalk
+                .push_ref(&format!("refs/heads/{}", branch_name))
+                .or_else(|_| revwalk.push_ref(&format!("refs/remotes/{}", branch_name)))
+                .or_else(|_| revwalk.push_glob(&format!("refs/heads/{}", branch_name)));
+            if pushed.is_err() {
+                return Err(format!("Branch not found: {}", branch_name));
+            }
+        } else {
+            revwalk
+                .push_glob("refs/heads/*")
+                .map_err(|e| e.to_string())?;
+            let _ = revwalk.push_glob("refs/tags/*");
+            let _ = revwalk.push_head();
+        }
     } else {
         revwalk.push_head().map_err(|e| e.to_string())?;
     }
@@ -310,7 +385,11 @@ pub fn get_log(
 
         let parent_ids: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
 
-        let commit_refs = refs_map.get(&oid).cloned().unwrap_or_default();
+        let commit_ref_details = refs_map.get(&oid).cloned().unwrap_or_default();
+        let commit_refs = commit_ref_details
+            .iter()
+            .map(|r| r.name.clone())
+            .collect();
 
         result.push(GitCommitInfo {
             id: oid.to_string(),
@@ -321,6 +400,7 @@ pub fn get_log(
             timestamp: commit.time().seconds(),
             parent_ids,
             refs: commit_refs,
+            ref_details: commit_ref_details,
         });
     }
 
@@ -560,6 +640,7 @@ pub struct BranchInfo {
     pub name: String,
     pub is_head: bool,
     pub is_remote: bool,
+    pub commit_id: Option<String>,
 }
 
 /// List all branches
@@ -591,6 +672,7 @@ pub fn list_branches(repo_path: &str) -> Result<Vec<BranchInfo>, String> {
             name,
             is_head,
             is_remote,
+            commit_id: branch.get().target().map(|oid| oid.to_string()),
         });
     }
 
@@ -625,6 +707,134 @@ pub fn create_branch(repo_path: &str, name: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+/// Create a new branch that points at a specific commit
+pub fn create_branch_at(repo_path: &str, name: &str, commit_id: &str) -> Result<(), String> {
+    let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
+    let oid = Oid::from_str(commit_id).map_err(|e| e.to_string())?;
+    let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+
+    repo.branch(name, &commit, false)
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Move the current branch (HEAD) to a commit using soft, mixed or hard reset
+pub fn reset_to_commit(repo_path: &str, commit_id: &str, mode: &str) -> Result<(), String> {
+    let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
+    let oid = Oid::from_str(commit_id).map_err(|e| e.to_string())?;
+    let object = repo.find_object(oid, None).map_err(|e| e.to_string())?;
+
+    let reset_type = match mode {
+        "soft" => git2::ResetType::Soft,
+        "mixed" => git2::ResetType::Mixed,
+        "hard" => git2::ResetType::Hard,
+        other => return Err(format!("Unknown reset mode: {}", other)),
+    };
+
+    repo.reset(&object, reset_type, None)
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Get details and changed files for a single commit
+pub fn get_commit_details(
+    repo_path: &str,
+    commit_id: &str,
+) -> Result<GitCommitDetails, String> {
+    let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
+    let oid = Oid::from_str(commit_id).map_err(|e| e.to_string())?;
+    let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+
+    let short_id = commit
+        .as_object()
+        .short_id()
+        .map(|s| s.as_str().unwrap_or("").to_string())
+        .unwrap_or_else(|_| oid.to_string()[..7].to_string());
+
+    let parent_ids: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
+
+    let tree = commit.tree().map_err(|e| e.to_string())?;
+    let parent_tree = match commit.parent(0) {
+        Ok(parent) => Some(parent.tree().map_err(|e| e.to_string())?),
+        Err(_) => None,
+    };
+
+    let mut diff_opts = DiffOptions::new();
+    diff_opts.context_lines(0);
+
+    let diff = repo
+        .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut diff_opts))
+        .map_err(|e| e.to_string())?;
+
+    let mut files: Vec<GitCommitFile> = Vec::new();
+    let mut total_additions = 0usize;
+    let mut total_deletions = 0usize;
+
+    for idx in 0..diff.deltas().len() {
+        let delta = diff.get_delta(idx).ok_or("Missing diff delta")?;
+        let path = delta
+            .new_file()
+            .path()
+            .or_else(|| delta.old_file().path())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let status = match delta.status() {
+            git2::Delta::Added => "added",
+            git2::Delta::Deleted => "deleted",
+            git2::Delta::Modified => "modified",
+            git2::Delta::Renamed => "renamed",
+            git2::Delta::Copied => "copied",
+            _ => "changed",
+        };
+
+        let (additions, deletions) = match git2::Patch::from_diff(&diff, idx)
+            .map_err(|e| e.to_string())?
+        {
+            Some(patch) => {
+                let (_context, add, del) = patch.line_stats().map_err(|e| e.to_string())?;
+                (add, del)
+            }
+            None => (0, 0),
+        };
+
+        total_additions += additions;
+        total_deletions += deletions;
+
+        files.push(GitCommitFile {
+            path,
+            status: status.to_string(),
+            additions,
+            deletions,
+        });
+    }
+
+    let refs_map = collect_ref_map(&repo);
+    let refs = refs_map.get(&oid).cloned().unwrap_or_default();
+
+    let author = commit.author();
+    let author_name = author.name().unwrap_or("Unknown").to_string();
+    let author_email = author.email().unwrap_or("").to_string();
+    let message = commit.message().unwrap_or("").to_string();
+    let timestamp = commit.time().seconds();
+
+    Ok(GitCommitDetails {
+        id: oid.to_string(),
+        short_id,
+        message,
+        author_name,
+        author_email,
+        timestamp,
+        parent_ids,
+        refs,
+        files,
+        additions: total_additions,
+        deletions: total_deletions,
+    })
 }
 
 /// Switch branch (checkout)

@@ -456,12 +456,12 @@ pub fn compile_with_bibliography(
             .to_string()
     });
 
-    run_compilation_process(engine, args.clone(), file_name, parent_dir, &permit)?;
+    run_compilation_process(engine, args.clone(), file_name, parent_dir, &permit, None)?;
 
     if let Some(bibliography_engine) = bibliography_engine {
-        run_compilation_process(bibliography_engine, vec![job_name], "", parent_dir, &permit)?;
-        run_compilation_process(engine, args.clone(), file_name, parent_dir, &permit)?;
-        run_compilation_process(engine, args, file_name, parent_dir, &permit)?;
+        run_compilation_process(bibliography_engine, vec![job_name], "", parent_dir, &permit, None)?;
+        run_compilation_process(engine, args.clone(), file_name, parent_dir, &permit, None)?;
+        run_compilation_process(engine, args, file_name, parent_dir, &permit, None)?;
     }
 
     Ok("Compilation successful".to_string())
@@ -495,12 +495,13 @@ fn job_name_from_args(args: &[String]) -> Option<String> {
     None
 }
 
-fn run_compilation_process(
+pub(crate) fn run_compilation_process<'a>(
     command: &str,
     args: Vec<String>,
     file_name: &str,
     cwd: &Path,
     permit: &CompilationPermit,
+    input_dirs: impl IntoIterator<Item = &'a Path>,
 ) -> Result<String, String> {
     permit.ensure_not_cancelled()?;
 
@@ -512,6 +513,20 @@ fn run_compilation_process(
     // Inject augmented PATH.
     let new_path_env = get_augmented_path();
     cmd.env("PATH", &new_path_env);
+    let mut dirs = input_dirs.into_iter().peekable();
+    if dirs.peek().is_some() {
+        // Read relative includes from the exercise while keeping all ordinary
+        // compiler outputs (even .aux and .log) in the preview directory.
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        let mut inputs = std::ffi::OsString::from(".");
+        for dir in dirs {
+            inputs.push(separator);
+            inputs.push(dir);
+        }
+        inputs.push(separator);
+        inputs.push(env::var_os("TEXINPUTS").unwrap_or_default());
+        cmd.env("TEXINPUTS", inputs);
+    }
 
     // Add arguments
     for arg in args {

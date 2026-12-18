@@ -522,7 +522,7 @@ pub async fn list_bibliography_entries_for_resource(
                     FROM (
                         SELECT t.name AS name
                         FROM bib_entry_tags et
-                        INNER JOIN bib_tags t ON t.id = et.tag_id
+                        INNER JOIN tags t ON t.id = et.tag_id
                         WHERE et.entry_id = e.id
                         ORDER BY lower(t.name)
                     )
@@ -564,7 +564,7 @@ pub async fn search_bibliography_entries(
                     FROM (
                         SELECT t.name AS name
                         FROM bib_entry_tags et
-                        INNER JOIN bib_tags t ON t.id = et.tag_id
+                        INNER JOIN tags t ON t.id = et.tag_id
                         WHERE et.entry_id = e.id
                         ORDER BY lower(t.name)
                     )
@@ -673,7 +673,7 @@ pub async fn list_workspace_bibliography_entries(
                     FROM (
                         SELECT t.name AS name
                         FROM bib_entry_tags et
-                        INNER JOIN bib_tags t ON t.id = et.tag_id
+                        INNER JOIN tags t ON t.id = et.tag_id
                         WHERE et.entry_id = e.id
                         ORDER BY lower(t.name)
                     )
@@ -692,7 +692,7 @@ pub async fn list_workspace_bibliography_entries(
             "EXISTS (
                 SELECT 1
                 FROM bib_entry_tags et
-                INNER JOIN bib_tags t ON t.id = et.tag_id
+                INNER JOIN tags t ON t.id = et.tag_id
                 WHERE et.entry_id = e.id AND lower(t.name) = ?
             )"
             .to_string(),
@@ -956,7 +956,7 @@ pub async fn update_bibliography_entry(
                     FROM (
                         SELECT t.name AS name
                         FROM bib_entry_tags et
-                        INNER JOIN bib_tags t ON t.id = et.tag_id
+                        INNER JOIN tags t ON t.id = et.tag_id
                         WHERE et.entry_id = e.id
                         ORDER BY lower(t.name)
                     )
@@ -976,7 +976,7 @@ pub async fn list_bibliography_tags(
 ) -> Result<Vec<BibliographyTagSummary>, String> {
     let rows = sqlx::query(
         "SELECT t.id, t.name, COUNT(et.entry_id) AS entry_count
-         FROM bib_tags t
+         FROM tags t
          LEFT JOIN bib_entry_tags et ON et.tag_id = t.id
          GROUP BY t.id, t.name
          ORDER BY lower(t.name)",
@@ -4009,7 +4009,7 @@ async fn load_tags_by_citation_key(
         "SELECT e.citation_key, t.name
          FROM bib_entries e
          INNER JOIN bib_entry_tags et ON et.entry_id = e.id
-         INNER JOIN bib_tags t ON t.id = et.tag_id
+         INNER JOIN tags t ON t.id = et.tag_id
          WHERE e.source_id = ?
          ORDER BY lower(e.citation_key), lower(t.name)",
     )
@@ -4034,24 +4034,7 @@ async fn ensure_tag(
     transaction: &mut sqlx::Transaction<'_, Sqlite>,
     tag_name: &str,
 ) -> Result<String, String> {
-    if let Some(existing_id) =
-        sqlx::query_scalar::<_, String>("SELECT id FROM bib_tags WHERE lower(name) = lower(?)")
-            .bind(tag_name)
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(|error| format!("Failed to look up bibliography tag: {error}"))?
-    {
-        return Ok(existing_id);
-    }
-
-    let tag_id = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO bib_tags (id, name) VALUES (?, ?)")
-        .bind(&tag_id)
-        .bind(tag_name)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| format!("Failed to create bibliography tag: {error}"))?;
-    Ok(tag_id)
+    crate::tags::service::ensure_tag_tx(transaction, tag_name).await
 }
 
 async fn apply_tag_delta(
@@ -4064,7 +4047,7 @@ async fn apply_tag_delta(
         sqlx::query(
             "DELETE FROM bib_entry_tags
              WHERE entry_id = ?
-               AND tag_id IN (SELECT id FROM bib_tags WHERE lower(name) = lower(?))",
+               AND tag_id IN (SELECT id FROM tags WHERE lower(name) = lower(?))",
         )
         .bind(entry_id)
         .bind(tag_name)
@@ -4101,7 +4084,7 @@ async fn refresh_bibliography_fts_for_entry(
                 COALESCE((
                     SELECT group_concat(t.name, ' ')
                     FROM bib_entry_tags et
-                    INNER JOIN bib_tags t ON t.id = et.tag_id
+                    INNER JOIN tags t ON t.id = et.tag_id
                     WHERE et.entry_id = e.id
                     ORDER BY lower(t.name)
                 ), '') AS tags
@@ -4213,7 +4196,7 @@ async fn load_entries_by_ids(
                         FROM (
                             SELECT t.name AS name
                             FROM bib_entry_tags et
-                            INNER JOIN bib_tags t ON t.id = et.tag_id
+                            INNER JOIN tags t ON t.id = et.tag_id
                             WHERE et.entry_id = e.id
                             ORDER BY lower(t.name)
                         )
@@ -4342,7 +4325,7 @@ async fn exact_citation_entries(
                         FROM (
                             SELECT t.name AS name
                             FROM bib_entry_tags et
-                            INNER JOIN bib_tags t ON t.id = et.tag_id
+                            INNER JOIN tags t ON t.id = et.tag_id
                             WHERE et.entry_id = e.id
                             ORDER BY lower(t.name)
                         )
@@ -4367,7 +4350,7 @@ async fn exact_citation_entries(
                         FROM (
                             SELECT t.name AS name
                             FROM bib_entry_tags et
-                            INNER JOIN bib_tags t ON t.id = et.tag_id
+                            INNER JOIN tags t ON t.id = et.tag_id
                             WHERE et.entry_id = e.id
                             ORDER BY lower(t.name)
                         )

@@ -13,6 +13,7 @@ import {
   Paper,
   Code,
   Modal,
+  SegmentedControl,
 } from "@mantine/core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -26,6 +27,8 @@ import {
   faTimes,
 } from "@fortawesome/free-solid-svg-icons";
 import { useTranslation } from "react-i18next";
+import type { SolutionSession } from "../workspace/SolutionEditor";
+import type { SolutionFile } from "../workspace/useSolutionLibrary";
 
 import {
   HISTORY_NO_CHANGE,
@@ -56,7 +59,15 @@ const VISUALLY_HIDDEN: React.CSSProperties = {
   border: 0,
 };
 
+export interface SolutionHistory {
+  session: SolutionSession | null;
+  file: SolutionFile;
+  busy: boolean;
+  revision: number;
+}
+
 interface HistoryPanelProps {
+  solution?: SolutionHistory;
   /** Path of the document in the editor, or `null` when no document is open. */
   activeFilePath: string | null;
   /** Current editor content, used as the "new" side of the diff and for manual snapshots. */
@@ -66,7 +77,7 @@ interface HistoryPanelProps {
    * (e.g. a history restore), so the open diff is recomputed.
    */
   revision?: number;
-  onRestoreContent: (content: string) => void;
+  onRestoreContent?: (content: string) => void;
 }
 
 type PendingAction =
@@ -86,10 +97,54 @@ function withDetails(message: string, error: unknown): string {
   return details ? `${message} (${details})` : message;
 }
 
-export const HistoryPanel: React.FC<HistoryPanelProps> = ({
+export function HistoryPanel({ solution, ...source }: HistoryPanelProps) {
+  const { t } = useTranslation();
+  const [target, setTarget] = useState("solution");
+  if (!solution) return <FileHistory {...source} />;
+  return (
+    <Stack gap="xs">
+      <SegmentedControl fullWidth size="xs" value={target} onChange={setTarget}
+        data={[
+          { value: "source", label: t("workspace.pair.source") },
+          { value: "solution", label: t(`solution.${solution.file.kind}`) },
+        ]} />
+      {target === "source" ? <FileHistory {...source} /> : !solution.file.path ? (
+        <Text size="sm" c="dimmed">{t("solution.history.firstSave")}</Text>
+      ) : <AnswerHistory key={solution.file.id} {...solution} />}
+    </Stack>
+  );
+}
+
+function AnswerHistory({ session, file, busy, revision }: SolutionHistory) {
+  const { t } = useTranslation();
+  const [restores, setRestores] = useState(0);
+  const model = session?.solutionId === file.id ? session.editor.getModel() : null;
+  const subscribe = useCallback((notify: () => void) => {
+    const listener = model?.onDidChangeContent(notify);
+    return () => listener?.dispose();
+  }, [model]);
+  // Subscribe only while this panel is visible; typing never rerenders App.
+  const content = React.useSyncExternalStore(subscribe, () =>
+    model && !model.isDisposed() ? model.getValue() : file.content ?? "");
+  if (file.content === null) return <Text size="sm">{t("solution.missing")}</Text>;
+  if (!session || !model) return <Loader size="xs" />;
+  return (
+    <>
+      {file.finalized && <Text size="xs" c="dimmed">{t("solution.history.readOnly")}</Text>}
+      <FileHistory activeFilePath={file.path} currentContent={content} revision={restores}
+        refresh={revision} onRestoreContent={file.finalized || busy ? undefined : (text) => {
+          if (!session.restore(text)) throw new Error(t("solution.conflict"));
+          setRestores((value) => value + 1);
+        }} />
+    </>
+  );
+}
+
+const FileHistory: React.FC<HistoryPanelProps & { refresh?: number }> = ({
   activeFilePath,
   currentContent,
   revision,
+  refresh,
   onRestoreContent,
 }) => {
   const { t } = useTranslation();
@@ -114,10 +169,13 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
   const historyRequestRef = useRef(0);
   const diffRequestRef = useRef(0);
   const filePathRef = useRef(activeFilePath);
+  const restoreRef = useRef(onRestoreContent);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     filePathRef.current = activeFilePath;
-  }, [activeFilePath]);
+    restoreRef.current = onRestoreContent;
+    return () => { filePathRef.current = null; restoreRef.current = undefined; };
+  }, [activeFilePath, onRestoreContent]);
 
   const loadHistory = useCallback(async () => {
     const requestId = ++historyRequestRef.current;
@@ -171,7 +229,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
       historyRequestRef.current += 1;
       diffRequestRef.current += 1;
     };
-  }, [loadHistory]);
+  }, [loadHistory, refresh]);
 
   const loadDiff = useCallback(
     async (entry: HistoryEntry, content: string) => {
@@ -242,7 +300,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
   }, []);
 
   const handleRestore = useCallback(async () => {
-    if (!pendingAction || pendingAction.kind !== "restore") return;
+    if (!onRestoreContent || !pendingAction || pendingAction.kind !== "restore") return;
     const { entry } = pendingAction;
     setActionBusy(true);
 
@@ -251,7 +309,8 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
       // The snapshot may belong to a different document when the user switched
       // tabs while the confirmation was open. Never write it into the current
       // tab in that case.
-      if (!activeFilePath || snapshotFilePath !== activeFilePath) {
+      if (!activeFilePath || snapshotFilePath !== activeFilePath ||
+          filePathRef.current !== activeFilePath || !restoreRef.current) {
         setPendingAction(null);
         setError(
           t("history.restoreWrongFile", {
@@ -262,7 +321,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
         );
         return;
       }
-      onRestoreContent(content);
+      restoreRef.current(content);
       setPendingAction(null);
       setNotice(
         t("history.restored", { defaultValue: "Snapshot restored." }),
@@ -491,6 +550,9 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
           <Stack gap={4}>
             {history.map((entry) => {
               const isSelected = selectedEntry?.id === entry.id;
+              const summary = entry.summary?.startsWith("solution.history.")
+                ? t(entry.summary, { defaultValue: entry.summary })
+                : entry.summary || entry.contentHash.slice(0, 8);
               return (
                 <Paper
                   key={entry.id}
@@ -500,7 +562,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                   tabIndex={0}
                   aria-pressed={isSelected}
                   aria-label={`${formatDate(entry.createdAt)} — ${
-                    entry.summary || entry.contentHash.slice(0, 8)
+                    summary
                   }`}
                   style={{
                     cursor: "pointer",
@@ -531,7 +593,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                         )}
                       </Group>
                       <Text size="xs" c="dimmed" lineClamp={1}>
-                        {entry.summary || entry.contentHash.slice(0, 8)}
+                        {summary}
                       </Text>
                     </Box>
                     <ActionIcon
@@ -574,7 +636,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                 size="xs"
                 variant="light"
                 leftSection={<FontAwesomeIcon icon={faUndo} aria-hidden="true" />}
-                disabled={diffLoading}
+                disabled={diffLoading || !onRestoreContent}
                 onClick={() =>
                   setPendingAction({ kind: "restore", entry: selectedEntry })
                 }

@@ -559,20 +559,6 @@ export const DocumentMetadataForm: React.FC<DocumentMetadataFormProps> = ({
         minRows={2}
       />
 
-      {/* Custom Tags */}
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })}
-      />
 
       <Select
         label="Solution Document"
@@ -786,19 +772,6 @@ export const TableMetadataForm: React.FC<TableMetadataFormProps> = ({
         onCreate={async (name) => ({ id: name, name })}
       />
 
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })}
-      />
     </Stack>
   );
 };
@@ -1005,19 +978,6 @@ export const FigureMetadataForm: React.FC<FigureMetadataFormProps> = ({
         onCreate={async (name) => ({ id: name, name })}
       />
 
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })}
-      />
     </Stack>
   );
 };
@@ -1156,19 +1116,6 @@ export const CommandMetadataForm: React.FC<CommandMetadataFormProps> = ({
         onCreate={async (name) => ({ id: name, name })}
       />
 
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })}
-      />
 
       <Checkbox
         label="Built-in Command"
@@ -1285,19 +1232,6 @@ export const PackageMetadataForm: React.FC<PackageMetadataFormProps> = ({
         onCreate={async (name) => ({ id: name, name })}
       />
 
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })}
-      />
 
       <Textarea
         label="Description"
@@ -1730,19 +1664,6 @@ export const ClassMetadataForm: React.FC<ClassMetadataFormProps> = ({
         onCreate={async (name) => ({ id: name, name })}
       />
 
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })}
-      />
       <Textarea
         label="Description"
         placeholder="Class description..."

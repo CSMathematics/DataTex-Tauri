@@ -105,6 +105,11 @@ body[data-resizing="row-resize"]::after {
   cursor: row-resize;
 }
 
+/* Pane swaps hit-test the actual destination under the captured pointer. */
+body[data-resizing="grabbing"]::after {
+  pointer-events: none;
+}
+
 /* The outer viewport follows the right splitter live. During the drag its
    expensive contents keep their starting dimensions, so PDF canvases,
    metadata forms and Monaco do not receive a resize on every frame. */
@@ -139,6 +144,9 @@ body[data-resizing="row-resize"]::after {
    pane shell follows the pointer; the heavy database table and Monaco editor
    keep their starting widths until the drag is committed. */
 .database-left-layout {
+  display: flex;
+  flex-direction: row-reverse;
+  height: 100%;
   min-width: 0;
   overflow: hidden;
 }
@@ -158,6 +166,7 @@ body[data-resizing="row-resize"]::after {
   width: var(--database-panel-width);
   min-width: 250px;
   max-width: 800px;
+  border-right: 1px solid var(--mantine-color-default-border);
 }
 
 .database-left-editor {
@@ -203,8 +212,15 @@ body[data-resizing="row-resize"]::after {
    drag, preventing Monaco, ScrollArea and graph observers from relaying out
    the application on every frame. */
 .database-bottom-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+
+.database-bottom-editor {
+  flex: 1;
 }
 
 .database-bottom-editor,
@@ -231,6 +247,7 @@ body[data-resizing="row-resize"]::after {
   height: var(--database-panel-height);
   min-height: 100px;
   max-height: 80%;
+  border-top: 1px solid var(--mantine-color-default-border);
 }
 
 .database-bottom-layout[data-resizing]

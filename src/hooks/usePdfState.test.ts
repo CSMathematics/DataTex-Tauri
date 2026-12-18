@@ -1,6 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePdfState } from "./usePdfState";
+import { useSolutionPdf } from "./useSolutionPdf";
+import type { SolutionSession } from "../components/workspace/SolutionEditor";
+import type { LayoutController } from "../components/workspace/useWorkspaceLayout";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -31,6 +34,35 @@ describe("SyncTeX request ownership", () => {
     report.mockClear();
   });
   afterEach(cleanup);
+
+  it("translates solution lines in both directions without navigating to the wrapper or an include", async () => {
+    const reveal = vi.fn();
+    const setPosition = vi.fn();
+    let click!: (event: unknown) => void;
+    const draft = {
+      editor: {
+        onMouseDown: (handler: typeof click) => { click = handler; return { dispose: vi.fn() }; },
+        getModel: () => ({ getLineCount: () => 10 }),
+        setPosition, revealLineInCenter: vi.fn(), focus: vi.fn(),
+      },
+    } as unknown as SolutionSession;
+    const preview = { id: "build", texPath: "/tmp/draft.tex", synctex: true, lineOffset: 5, viewMemory: {} };
+    const layout = { reveal, visible: ["solution"] } as unknown as LayoutController;
+    const { result } = renderHook(() => useSolutionPdf(draft, preview, layout, false));
+    invoke.mockResolvedValueOnce("Page:1\nx:10\ny:20\n")
+      .mockResolvedValueOnce("Input:./draft.tex\nLine:4\n")
+      .mockResolvedValueOnce("Input:./included.tex\nLine:6\n")
+      .mockResolvedValueOnce("Input:./draft.tex\nLine:7\n");
+    await act(async () => click({ event: { ctrlKey: true }, target: { position: { lineNumber: 2, column: 3 } } }));
+    expect(invoke).toHaveBeenCalledWith("run_synctex_command", {
+      args: ["view", "-i", "7:3:/tmp/draft.tex", "-o", "/tmp/draft.pdf"], cwd: "/tmp",
+    });
+    expect(reveal).toHaveBeenCalledWith("solutionPdf");
+    for (let i = 0; i < 3; i++) await result.current.onSyncTexInverse!(1, 10, 20);
+    expect(setPosition).toHaveBeenCalledTimes(1);
+    expect(setPosition).toHaveBeenCalledWith({ lineNumber: 2, column: 1 });
+    expect(reveal).toHaveBeenLastCalledWith("solution");
+  });
 
   it("only follows the newest forward result and accepts signed decimal points", async () => {
     let finish!: (value: string) => void;

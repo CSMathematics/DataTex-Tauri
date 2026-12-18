@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Stack,
   Text,
@@ -17,6 +17,7 @@ import {
   Menu,
   TextInput,
   Checkbox,
+  Tabs,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -36,7 +37,6 @@ import {
   faArrowUp,
   faArrowDown,
   faFileCode,
-  faList,
   faTriangleExclamation,
   faHistory,
   faPencilAlt,
@@ -45,7 +45,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useDebouncedCallback } from "use-debounce";
 
-import { GitGraph } from "./GitGraph";
+import {
+  GitGraphView,
+  type BranchInfo,
+  type GitCommitInfo,
+  type ResetMode,
+  type TagInfo,
+} from "./GitGraphView";
 import { ConflictResolver, ConflictFile } from "./ConflictResolver";
 import { getFileIcon } from "../shared/tree";
 import { useTabsStore } from "../../stores/useTabsStore";
@@ -65,22 +71,6 @@ interface GitFileStatus {
   is_staged: boolean;
 }
 
-interface GitCommitInfo {
-  id: string;
-  short_id: string;
-  message: string;
-  author_name: string;
-  author_email: string;
-  timestamp: number;
-  parent_ids: string[];
-  refs?: string[];
-}
-
-interface BranchInfo {
-  name: string;
-  is_head: boolean;
-  is_remote: boolean;
-}
 
 interface RemoteInfo {
   name: string;
@@ -98,23 +88,10 @@ interface StashInfo {
   commit_id: string;
 }
 
-interface TagInfo {
-  name: string;
-  commit_id: string;
-  message: string | null;
-  tagger: string | null;
-  timestamp: number | null;
-}
-
-const NOOP_SELECT_COMMIT = (_commit: GitCommitInfo) => {};
 
 function fileNameFromPath(path: string): string {
   const lastSlash = path.lastIndexOf("/");
   return lastSlash === -1 ? path : path.slice(lastSlash + 1) || path;
-}
-
-function formatTimestamp(ts: number): string {
-  return new Date(ts * 1000).toLocaleDateString();
 }
 
 function getStatusColor(status: string): string {
@@ -359,41 +336,6 @@ const GitFileRow = React.memo<{
   );
 });
 
-const GitCommitListRow = React.memo<{ commit: GitCommitInfo }>(({ commit }) => {
-  const newlineIdx = commit.message.indexOf("\n");
-  const firstLine =
-    newlineIdx === -1 ? commit.message : commit.message.slice(0, newlineIdx);
-  return (
-    <Paper
-      p={4}
-      withBorder
-      style={{
-        contentVisibility: "auto",
-        containIntrinsicSize: "auto 44px",
-      }}
-    >
-      <Group gap="xs" wrap="nowrap">
-        <Badge size="xs" variant="light" color="gray">
-          {commit.short_id}
-        </Badge>
-        <Text
-          size="xs"
-          style={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {firstLine}
-        </Text>
-      </Group>
-      <Text size="xs" c="dimmed">
-        {commit.author_name} • {formatTimestamp(commit.timestamp)}
-      </Text>
-    </Paper>
-  );
-});
-
 export const GitPanel: React.FC<GitPanelProps> = React.memo(({
   projectPath,
   onOpenFile,
@@ -409,8 +351,13 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
   const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showHistory, setShowHistory] = useState(false);
   const [initLoading, setInitLoading] = useState(false);
+
+  // History (graph) state
+  const [activeTab, setActiveTab] = useState("changes");
+  const [commitLimit, setCommitLimit] = useState(200);
+  const [branchFilter, setBranchFilter] = useState("all");
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // Branch state
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
@@ -418,8 +365,6 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
 
   const [gitignoreOpen, setGitignoreOpen] = useState(false);
   const [gitignoreContent, setGitignoreContent] = useState("");
-
-  const [viewMode, setViewMode] = useState<"list" | "graph">("graph");
 
   // Stash state
   const [stashes, setStashes] = useState<StashInfo[]>([]);
@@ -748,6 +693,7 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
     } catch (err) {
       console.error("Failed to switch branch:", err);
       setError(String(err));
+      throw err;
     }
   };
 
@@ -762,6 +708,7 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
     } catch (err) {
       console.error("Failed to delete branch:", err);
       setError(String(err));
+      throw err;
     }
   };
 
@@ -989,17 +936,21 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
     const repoPath = targetPath ?? repoInfoPathRef.current;
     if (!repoPath) return;
 
+    setHistoryLoading(true);
     try {
       const log = await invoke<GitCommitInfo[]>("git_log_cmd", {
         repoPath,
-        limit: 200,
+        limit: commitLimit,
         all: true,
+        branch: branchFilter === "all" ? null : branchFilter,
       });
       setCommits(log);
     } catch (err) {
       console.error("Failed to load commits:", err);
+    } finally {
+      setHistoryLoading(false);
     }
-  }, []);
+  }, [commitLimit, branchFilter]);
 
   // ============================================================================
   // Checkout & Cherry-pick Handlers
@@ -1021,6 +972,7 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
       } catch (err) {
         console.error("Failed to checkout commit:", err);
         setError("Failed to checkout commit: " + String(err));
+        throw err;
       }
     },
     [refreshStatus, loadCommitHistory],
@@ -1042,6 +994,7 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
       } catch (err) {
         console.error("Failed to cherry-pick:", err);
         setError("Failed to cherry-pick: " + String(err));
+        throw err;
       }
     },
     [refreshStatus, loadCommitHistory],
@@ -1063,7 +1016,69 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
       } catch (err) {
         console.error("Failed to revert commit:", err);
         setError("Failed to revert commit: " + String(err));
+        throw err;
       }
+    },
+    [refreshStatus, loadCommitHistory],
+  );
+
+  // ============================================================================
+  // Graph Actions
+  // ============================================================================
+
+  const handleCreateBranchAt = useCallback(
+    async (name: string, commitId: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      await invoke("git_branch_at_commit_cmd", { repoPath, name, commitId });
+      await Promise.all([refreshStatus(repoPath), loadCommitHistory(repoPath)]);
+    },
+    [refreshStatus, loadCommitHistory],
+  );
+
+  const handleCreateTagAt = useCallback(
+    async (name: string, message: string, commitId: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      await invoke("git_create_tag_cmd", {
+        repoPath,
+        name,
+        commitId,
+        message: message || null,
+      });
+      const tagList = await invoke<TagInfo[]>("git_list_tags_cmd", {
+        repoPath,
+      });
+      setTags(tagList);
+      await Promise.all([refreshStatus(repoPath), loadCommitHistory(repoPath)]);
+    },
+    [refreshStatus, loadCommitHistory],
+  );
+
+  const handleResetCommit = useCallback(
+    async (commitId: string, mode: ResetMode) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      await invoke("git_reset_cmd", { repoPath, commitId, mode });
+      await Promise.all([refreshStatus(repoPath), loadCommitHistory(repoPath)]);
+    },
+    [refreshStatus, loadCommitHistory],
+  );
+
+  const handleMergeBranchByName = useCallback(
+    async (name: string) => {
+      const repoPath = repoInfoPathRef.current;
+      if (!repoPath) return;
+      const result = await invoke<string>("git_merge_branch_cmd", {
+        repoPath,
+        branchName: name,
+      });
+      notifications.show({
+        title: "Merge Result",
+        message: result,
+        color: result.includes("Conflict") ? "orange" : "green",
+      });
+      await Promise.all([refreshStatus(repoPath), loadCommitHistory(repoPath)]);
     },
     [refreshStatus, loadCommitHistory],
   );
@@ -1115,6 +1130,7 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
     } catch (err) {
       console.error("Failed to delete tag:", err);
       setError("Failed to delete tag: " + String(err));
+      throw err;
     }
   };
 
@@ -1127,10 +1143,24 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
   }, [showTags, repoPathForWatch, loadTags]);
 
   useEffect(() => {
-    if (showHistory && repoPathForWatch) {
+    if (repoPathForWatch) {
       void loadCommitHistory(repoPathForWatch);
     }
-  }, [showHistory, repoPathForWatch, repoHeadCommit, loadCommitHistory]);
+  }, [repoPathForWatch, repoHeadCommit, loadCommitHistory]);
+
+  const handleBranchFilterChange = useCallback((value: string) => {
+    setBranchFilter(value);
+    setCommitLimit(200);
+  }, []);
+
+  const handleLoadMore = useCallback(() => {
+    setCommitLimit((current) => current + 200);
+  }, []);
+
+  const handleRefreshHistory = useCallback(() => {
+    const repoPath = repoInfoPathRef.current;
+    if (repoPath) void loadCommitHistory(repoPath);
+  }, [loadCommitHistory]);
 
   const handleStageFile = useCallback(
     async (file: GitFileStatus) => {
@@ -1226,8 +1256,6 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
       setInitLoading(false);
     }
   };
-
-  const recentCommits = useMemo(() => commits.slice(0, 50), [commits]);
 
   if (!projectPath) {
     return (
@@ -1335,7 +1363,11 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
                           <Box w={12} />
                         )
                       }
-                      onClick={() => handleSwitchBranch(branch.name)}
+                      onClick={() =>
+                        void handleSwitchBranch(branch.name).catch(
+                          () => undefined,
+                        )
+                      }
                       rightSection={
                         !branch.is_head &&
                         !branch.is_remote && (
@@ -1357,7 +1389,9 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
                               variant="subtle"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleDeleteBranch(branch.name);
+                                void handleDeleteBranch(branch.name).catch(
+                                  () => undefined,
+                                );
                               }}
                             >
                               <FontAwesomeIcon icon={faTrash} />
@@ -1465,18 +1499,54 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
         </Text>
       )}
 
-      <GitCommitComposer
-        repoPath={repoInfo.path}
-        stagedCount={stagedFiles.length}
-        hasCommits={commits.length > 0}
-        hasChanges={unstagedFiles.length > 0 || stagedFiles.length > 0}
-        onOpenStashModal={handleOpenStashModal}
-        onCommitted={handleCommitted}
-        onError={handleSetError}
-      />
+      <Tabs
+        value={activeTab}
+        onChange={(value) => setActiveTab(value ?? "changes")}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <Tabs.List>
+          <Tabs.Tab
+            value="changes"
+            leftSection={<FontAwesomeIcon icon={faFileCode} size="xs" />}
+          >
+            Changes ({stagedFiles.length + unstagedFiles.length})
+          </Tabs.Tab>
+          <Tabs.Tab
+            value="history"
+            leftSection={<FontAwesomeIcon icon={faCodeBranch} size="xs" />}
+          >
+            History ({commits.length})
+          </Tabs.Tab>
+        </Tabs.List>
 
-      <ScrollArea style={{ flex: 1 }}>
-        <Stack gap="xs">
+        <Tabs.Panel
+          value="changes"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            paddingTop: 8,
+          }}
+        >
+          <GitCommitComposer
+            repoPath={repoInfo.path}
+            stagedCount={stagedFiles.length}
+            hasCommits={commits.length > 0}
+            hasChanges={unstagedFiles.length > 0 || stagedFiles.length > 0}
+            onOpenStashModal={handleOpenStashModal}
+            onCommitted={handleCommitted}
+            onError={handleSetError}
+          />
+
+          <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+            <Stack gap="xs">
           {/* Staged Changes */}
           <Box>
             <Group justify="space-between" mb={4}>
@@ -1630,77 +1700,168 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
           {/* Diff Modal */}
           {/* Modals removed */}
 
-          {/* Commit History */}
-          <Box>
-            <Group
-              gap="xs"
-              mb={4}
-              style={{ cursor: "pointer" }}
-              onClick={() => setShowHistory(!showHistory)}
-            >
-              <FontAwesomeIcon
-                icon={showHistory ? faChevronDown : faChevronRight}
-                size="xs"
-              />
-              <Text size="xs" fw={500} tt="uppercase" c="dimmed">
-                History
-              </Text>
-              {showHistory && (
-                <Group gap={2} style={{ marginLeft: "auto" }}>
-                  <Tooltip label="Graph View">
-                    <ActionIcon
+              {/* Stash List Section - Collapsible */}
+              {stashes.length > 0 && (
+                <Box mt="xs">
+                  <Group
+                    gap="xs"
+                    mb={4}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setShowStashes(!showStashes)}
+                  >
+                    <FontAwesomeIcon
+                      icon={showStashes ? faChevronDown : faChevronRight}
                       size="xs"
-                      variant="subtle"
-                      color="gray.4"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setViewMode("graph");
-                      }}
-                    >
-                      <FontAwesomeIcon icon={faCodeBranch} size="xs" />
-                    </ActionIcon>
-                  </Tooltip>
-                  <Tooltip label="List View">
-                    <ActionIcon
-                      size="xs"
-                      variant="subtle"
-                      color="gray.4"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setViewMode("list");
-                      }}
-                    >
-                      <FontAwesomeIcon icon={faList} size="xs" />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-              )}
-            </Group>
-            <Collapse in={showHistory}>
-              <Box h={400} style={{ position: "relative", overflow: "auto" }}>
-                {/* Fixed height for graph container */}
-                {showHistory &&
-                  (viewMode === "graph" ? (
-                    <GitGraph
-                      commits={commits}
-                      activeCommitId={repoInfo?.head_commit || null}
-                      onSelectCommit={NOOP_SELECT_COMMIT}
-                      onCheckoutCommit={handleCheckoutCommit}
-                      onCherryPick={handleCherryPick}
-                      onRevertCommit={handleRevertCommit}
                     />
-                  ) : (
+                    <Text size="xs" fw={500} tt="uppercase" c="dimmed">
+                      Stashes ({stashes.length})
+                    </Text>
+                  </Group>
+                  <Collapse in={showStashes}>
                     <Stack gap={2}>
-                      {recentCommits.map((commit) => (
-                        <GitCommitListRow key={commit.id} commit={commit} />
+                      {stashes.map((stash) => (
+                        <Paper key={stash.commit_id} p={4} withBorder>
+                          <Group justify="space-between" wrap="nowrap">
+                            <Text size="xs" truncate flex={1}>
+                              {stash.message}
+                            </Text>
+                            <Group gap={2}>
+                              <Tooltip label="Apply">
+                                <ActionIcon
+                                  size="xs"
+                                  variant="subtle"
+                                  onClick={() => handleApplyStash(stash.index)}
+                                >
+                                  <FontAwesomeIcon icon={faCheck} />
+                                </ActionIcon>
+                              </Tooltip>
+                              <Tooltip label="Pop">
+                                <ActionIcon
+                                  size="xs"
+                                  variant="subtle"
+                                  color="green"
+                                  onClick={() => handlePopStash(stash.index)}
+                                >
+                                  <FontAwesomeIcon icon={faUndo} />
+                                </ActionIcon>
+                              </Tooltip>
+                              <Tooltip label="Drop">
+                                <ActionIcon
+                                  size="xs"
+                                  variant="subtle"
+                                  color="red"
+                                  onClick={() => handleDropStash(stash.index)}
+                                >
+                                  <FontAwesomeIcon icon={faTrash} />
+                                </ActionIcon>
+                              </Tooltip>
+                            </Group>
+                          </Group>
+                        </Paper>
                       ))}
                     </Stack>
-                  ))}
+                  </Collapse>
+                </Box>
+              )}
+
+              {/* Tags Section */}
+              <Box mt="xs">
+                <Group
+                  gap="xs"
+                  mb={4}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setShowTags(!showTags)}
+                >
+                  <FontAwesomeIcon
+                    icon={showTags ? faChevronDown : faChevronRight}
+                    size="xs"
+                  />
+                  <Text size="xs" fw={500} tt="uppercase" c="dimmed">
+                    Tags ({tags.length})
+                  </Text>
+                  <ActionIcon
+                    size="xs"
+                    variant="subtle"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCreateTagOpen(true);
+                    }}
+                  >
+                    <FontAwesomeIcon icon={faPlus} />
+                  </ActionIcon>
+                </Group>
+                <Collapse in={showTags}>
+                  <Stack gap={2}>
+                    {tags.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        No tags
+                      </Text>
+                    ) : (
+                      tags.map((tag) => (
+                        <Paper key={tag.name} p={4} withBorder>
+                          <Group justify="space-between" wrap="nowrap">
+                            <Text size="xs" truncate flex={1}>
+                              {tag.name}
+                            </Text>
+                            <Group gap={2}>
+                              <Badge size="xs" variant="light" color="gray">
+                                {tag.commit_id.slice(0, 7)}
+                              </Badge>
+                              <Tooltip label="Delete">
+                                <ActionIcon
+                                  size="xs"
+                                  variant="subtle"
+                                  color="red"
+                                  onClick={() =>
+                                    void handleDeleteTag(tag.name).catch(
+                                      () => undefined,
+                                    )
+                                  }
+                                >
+                                  <FontAwesomeIcon icon={faTrash} />
+                                </ActionIcon>
+                              </Tooltip>
+                            </Group>
+                          </Group>
+                        </Paper>
+                      ))
+                    )}
+                  </Stack>
+                </Collapse>
               </Box>
-            </Collapse>
-          </Box>
-        </Stack>
-      </ScrollArea>
+            </Stack>
+          </ScrollArea>
+        </Tabs.Panel>
+
+        <Tabs.Panel
+          value="history"
+          style={{ flex: 1, minHeight: 0, paddingTop: 8 }}
+        >
+          <GitGraphView
+            repoPath={repoInfo.path}
+            commits={commits}
+            loading={historyLoading}
+            headCommitId={repoInfo.head_commit}
+            branches={branches}
+            branchFilter={branchFilter}
+            onBranchFilterChange={handleBranchFilterChange}
+            hasMore={commits.length >= commitLimit}
+            onLoadMore={handleLoadMore}
+            onRefresh={handleRefreshHistory}
+            onCheckoutCommit={handleCheckoutCommit}
+            onCherryPick={handleCherryPick}
+            onRevertCommit={handleRevertCommit}
+            onReset={handleResetCommit}
+            onCreateBranchAt={handleCreateBranchAt}
+            onCreateTagAt={handleCreateTagAt}
+            onDeleteTag={handleDeleteTag}
+            onSwitchBranch={handleSwitchBranch}
+            onDeleteBranch={handleDeleteBranch}
+            onRenameBranch={openRenameModal}
+            onMergeBranch={handleMergeBranchByName}
+          />
+        </Tabs.Panel>
+      </Tabs>
       <Modal
         opened={createBranchOpen}
         onClose={() => setCreateBranchOpen(false)}
@@ -1874,132 +2035,6 @@ export const GitPanel: React.FC<GitPanelProps> = React.memo(({
           </Group>
         </Stack>
       </Modal>
-
-      {/* Stash List Section - Collapsible */}
-      {stashes.length > 0 && (
-        <Box mt="xs">
-          <Group
-            gap="xs"
-            mb={4}
-            style={{ cursor: "pointer" }}
-            onClick={() => setShowStashes(!showStashes)}
-          >
-            <FontAwesomeIcon
-              icon={showStashes ? faChevronDown : faChevronRight}
-              size="xs"
-            />
-            <Text size="xs" fw={500} tt="uppercase" c="dimmed">
-              Stashes ({stashes.length})
-            </Text>
-          </Group>
-          <Collapse in={showStashes}>
-            <Stack gap={2}>
-              {stashes.map((stash) => (
-                <Paper key={stash.commit_id} p={4} withBorder>
-                  <Group justify="space-between" wrap="nowrap">
-                    <Text size="xs" truncate flex={1}>
-                      {stash.message}
-                    </Text>
-                    <Group gap={2}>
-                      <Tooltip label="Apply">
-                        <ActionIcon
-                          size="xs"
-                          variant="subtle"
-                          onClick={() => handleApplyStash(stash.index)}
-                        >
-                          <FontAwesomeIcon icon={faCheck} />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label="Pop">
-                        <ActionIcon
-                          size="xs"
-                          variant="subtle"
-                          color="green"
-                          onClick={() => handlePopStash(stash.index)}
-                        >
-                          <FontAwesomeIcon icon={faUndo} />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label="Drop">
-                        <ActionIcon
-                          size="xs"
-                          variant="subtle"
-                          color="red"
-                          onClick={() => handleDropStash(stash.index)}
-                        >
-                          <FontAwesomeIcon icon={faTrash} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                  </Group>
-                </Paper>
-              ))}
-            </Stack>
-          </Collapse>
-        </Box>
-      )}
-
-      {/* Tags Section */}
-      <Box mt="xs">
-        <Group
-          gap="xs"
-          mb={4}
-          style={{ cursor: "pointer" }}
-          onClick={() => setShowTags(!showTags)}
-        >
-          <FontAwesomeIcon
-            icon={showTags ? faChevronDown : faChevronRight}
-            size="xs"
-          />
-          <Text size="xs" fw={500} tt="uppercase" c="dimmed">
-            Tags ({tags.length})
-          </Text>
-          <ActionIcon
-            size="xs"
-            variant="subtle"
-            onClick={(e) => {
-              e.stopPropagation();
-              setCreateTagOpen(true);
-            }}
-          >
-            <FontAwesomeIcon icon={faPlus} />
-          </ActionIcon>
-        </Group>
-        <Collapse in={showTags}>
-          <Stack gap={2}>
-            {tags.length === 0 ? (
-              <Text size="xs" c="dimmed">
-                No tags
-              </Text>
-            ) : (
-              tags.map((tag) => (
-                <Paper key={tag.name} p={4} withBorder>
-                  <Group justify="space-between" wrap="nowrap">
-                    <Text size="xs" truncate flex={1}>
-                      {tag.name}
-                    </Text>
-                    <Group gap={2}>
-                      <Badge size="xs" variant="light" color="gray">
-                        {tag.commit_id.slice(0, 7)}
-                      </Badge>
-                      <Tooltip label="Delete">
-                        <ActionIcon
-                          size="xs"
-                          variant="subtle"
-                          color="red"
-                          onClick={() => handleDeleteTag(tag.name)}
-                        >
-                          <FontAwesomeIcon icon={faTrash} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                  </Group>
-                </Paper>
-              ))
-            )}
-          </Stack>
-        </Collapse>
-      </Box>
 
       {/* Create Tag Modal */}
       <Modal

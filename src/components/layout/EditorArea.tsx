@@ -50,6 +50,9 @@ import { writeText, readText } from "@tauri-apps/plugin-clipboard-manager";
 import { AppTab } from "./Sidebar";
 import { StartPage } from "./StartPage";
 import { EditorToolbar } from "./EditorToolbar";
+import { WorkspacePane } from "../workspace/WorkspacePane";
+import { SolutionEditor, SOLUTION_SCHEME, type SolutionSession } from "../workspace/SolutionEditor";
+import type { SolutionDetails, SolutionLibrary } from "../workspace/useSolutionLibrary";
 import { DocumentActions } from "./DocumentActions";
 import { LeftMathToolbar } from "./LeftMathToolbar";
 import { SymbolPanel } from "./SymbolPanel";
@@ -83,7 +86,7 @@ const EDITOR_HOST_PLACEHOLDER_PATH = "inmemory://datatex/editor-host.tex";
  * compare the persistent host against the previous behaviour. Normal builds
  * always use the host.
  */
-const EDITOR_HOST_ENABLED = (() => {
+export const EDITOR_HOST_ENABLED = (() => {
   const env = import.meta.env as Record<string, string | undefined>;
   return !(env.VITE_PERF_PROBE === "1" && env.VITE_PERF_EDITOR_HOST === "0");
 })();
@@ -125,6 +128,18 @@ const AIReviewTab = React.lazy(() =>
 );
 
 interface EditorAreaProps {
+  /** Omit for the normal inline editor; null parks it in a custom layout. */
+  editorTarget?: HTMLElement | null;
+  solutionTarget?: HTMLElement | null;
+  onSolutionSession?: (session: SolutionSession | null) => void;
+  onSolutionSave?: (details?: SolutionDetails) => void;
+  solutions?: SolutionLibrary;
+  onSolutionDirty?: (value: boolean) => void;
+  compilingSolution?: boolean;
+  activeDraft?: SolutionSession | null;
+  sourceLocked?: boolean;
+  layoutSelector?: React.ReactNode;
+  workspace?: React.ReactNode;
   files: AppTab[];
   activeFileId: string;
   onFileSelect: (id: string) => void;
@@ -399,6 +414,17 @@ const TabItem = React.memo(
 
 export const EditorArea = React.memo<EditorAreaProps>(
   ({
+    editorTarget,
+    solutionTarget,
+    onSolutionSession,
+    onSolutionSave,
+    solutions,
+    onSolutionDirty,
+    compilingSolution,
+    activeDraft,
+    sourceLocked = false,
+    layoutSelector,
+    workspace,
     files,
     activeFileId,
     onFileSelect,
@@ -440,7 +466,8 @@ export const EditorArea = React.memo<EditorAreaProps>(
   }) => {
     const { t } = useTranslation();
     const activeFile = files.find((f) => f.id === activeFileId);
-    const [editorInstance, setEditorInstance] = React.useState<any>(null);
+    const [sourceEditor, setSourceEditor] = React.useState<any>(null);
+    const editorInstance = activeDraft?.editor ?? sourceEditor;
     const editorBehavior = useSettingsStore(
       (state) => state.settings.editorBehavior,
     );
@@ -456,10 +483,12 @@ export const EditorArea = React.memo<EditorAreaProps>(
     // layout instead of a fresh create. Mounted after the first paint so
     // startup does not pay for it.
     const isEditorTab = activeFile?.type === "editor";
+    const toolsVisible = editorTarget !== null || Boolean(solutionTarget);
     const [editorHostReady, setEditorHostReady] = React.useState(false);
-    const editorHostParkRef = React.useRef<HTMLDivElement | null>(null);
-    const editorHostSlotRef = React.useRef<HTMLDivElement | null>(null);
-    const editorHostRef = React.useRef<HTMLDivElement | null>(null);
+    const [inlineSlot, setInlineSlot] = React.useState<HTMLDivElement | null>(null);
+    const editorSlot = isEditorTab
+      ? editorTarget === undefined ? inlineSlot : editorTarget
+      : null;
     // Derived during render (a ref, not state) so the first file open swaps the
     // model in the same commit; a state update would add a whole render first.
     const editorHostPathRef = React.useRef<string>(
@@ -493,25 +522,11 @@ export const EditorArea = React.memo<EditorAreaProps>(
       };
     }, []);
 
-    // Moving the DOM node keeps the same Monaco instance (undo stack, view
-    // state, event subscriptions); `automaticLayout` re-measures it in place.
     React.useLayoutEffect(() => {
-      const host = editorHostRef.current;
-      const park = editorHostParkRef.current;
-      if (!host || !park) return;
-      const target = (isEditorTab ? editorHostSlotRef.current : null) ?? park;
-      if (host.parentElement !== target) {
-        target.appendChild(host);
-        // A parked editor must not keep keyboard focus (Ctrl+F, typing) while a
-        // start page or a table is the visible tab.
-        if (target === park) {
-          (editorInstance as { getDomNode?: () => HTMLElement | null } | null)
-            ?.getDomNode?.()
-            ?.blur?.();
-        }
-        markPerf("editor:host:attach", { active: target !== park });
+      if (editorHostReady && EDITOR_HOST_ENABLED) {
+        markPerf("editor:host:attach", { active: Boolean(editorSlot) });
       }
-    }, [isEditorTab, activeFile?.id, editorHostReady]);
+    }, [editorSlot, editorHostReady]);
 
     React.useEffect(() => {
       if (!editorHostReady || !isEditorTab || !activeFile?.id) return;
@@ -581,8 +596,9 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const onSaveRef = React.useRef(onSave);
     onSaveRef.current = onSave;
     const handleSaveClick = useCallback(async () => {
+      if (activeDraft) return activeDraft.save();
       const { formatOnSave } = useSettingsStore.getState().settings.editorBehavior;
-      if (formatOnSave && editorInstance) {
+      if (formatOnSave && editorInstance && !sourceLocked) {
         try {
           const action = editorInstance.getAction?.("editor.action.formatDocument");
           if (action?.isSupported?.()) await action.run();
@@ -591,7 +607,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
         }
       }
       onSaveRef.current?.();
-    }, [editorInstance]);
+    }, [editorInstance, activeDraft, sourceLocked]);
 
     // Collection Status
     const allResources = useDatabaseStore((state) => state.allLoadedResources);
@@ -612,7 +628,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
     onSyncTexForwardRef.current = onSyncTexForward;
 
     const handleEditorMount: OnMount = (editor, monaco) => {
-      setEditorInstance(editor);
+      setSourceEditor(editor);
 
       // Listen for cursor changes
       editor.onDidChangeCursorPosition((e) => {
@@ -661,11 +677,14 @@ export const EditorArea = React.memo<EditorAreaProps>(
       const saveBinding = getMonacoKeyBinding(saveShortcut, monaco);
 
       if (saveBinding) {
-        editor.addCommand(saveBinding, () => {
-          const run = async () => {
+        editor.addAction({
+          id: "datatex.saveSource",
+          label: t("menu.file.save"),
+          keybindings: [saveBinding],
+          run: async () => {
             const { formatOnSave } =
               useSettingsStore.getState().settings.editorBehavior;
-            if (formatOnSave) {
+            if (formatOnSave && !editor.getOption(monaco.editor.EditorOption.readOnly)) {
               try {
                 const action = editor.getAction?.("editor.action.formatDocument");
                 if (action?.isSupported?.()) await action.run();
@@ -674,8 +693,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
               }
             }
             onSaveRef.current?.();
-          };
-          void run();
+          },
         });
       }
 
@@ -697,10 +715,10 @@ export const EditorArea = React.memo<EditorAreaProps>(
     };
 
     React.useEffect(() => {
-      if (!editorInstance || !monacoInstance) return;
-      const disposable = attachCitationDiagnostics(editorInstance, monacoInstance);
+      if (!sourceEditor || !monacoInstance) return;
+      const disposable = attachCitationDiagnostics(sourceEditor, monacoInstance);
       return () => disposable.dispose();
-    }, [editorInstance, monacoInstance]);
+    }, [sourceEditor, monacoInstance]);
 
     const handleEditorHostBeforeMount: typeof handleMonacoBeforeMount = (
       monaco,
@@ -710,7 +728,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
     };
 
     const handleEditorHostChange = (value: string | undefined) => {
-      if (activeFile?.type !== "editor") return;
+      if (activeFile?.type !== "editor" || sourceLocked) return;
       onContentChange(activeFile.id, value || "");
     };
 
@@ -721,13 +739,14 @@ export const EditorArea = React.memo<EditorAreaProps>(
       if (!monacoInstance || !isEditorTab) return;
       const models = monacoInstance.editor.getModels();
       if (models.length <= 3) return;
-      const keep = new Set<string>([
+      const keep = new Set([
         editorHostPath,
         EDITOR_HOST_PLACEHOLDER_PATH,
         ...files.map((file) => file.id),
-      ]);
+      ].map((path) => monacoInstance.Uri.parse(path).toString()));
       for (const model of models.slice(0, models.length - 3)) {
-        if (!keep.has(model.uri.toString())) model.dispose();
+        if (model.uri.scheme !== SOLUTION_SCHEME && !model.isAttachedToEditor() &&
+          !keep.has(model.uri.toString())) model.dispose();
       }
       markPerf("editor:models:count", {
         count: monacoInstance.editor.getModels().length,
@@ -737,7 +756,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
     // --- LSP Integration Effect ---
     // This runs when lspClient becomes ready or editorInstance changes
     React.useEffect(() => {
-      if (!editorInstance || !monacoInstance || !lspClient) {
+      if (!sourceEditor || !monacoInstance || !lspClient) {
         return;
       }
 
@@ -745,7 +764,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
       const disposables: Monaco.IDisposable[] = [];
 
       // Notify LSP that document is open
-      const model = editorInstance.getModel();
+      const model = sourceEditor.getModel();
       const currentUri = model?.uri?.toString();
       if (currentUri && model && lspClient.isReady()) {
         lspClient.didOpen(currentUri, "latex", model.getValue());
@@ -876,10 +895,10 @@ export const EditorArea = React.memo<EditorAreaProps>(
 
       // Listen for content changes and notify LSP
       // Listen for content changes and notify LSP
-      const changeDisposable = editorInstance.onDidChangeModelContent(
+      const changeDisposable = sourceEditor.onDidChangeModelContent(
         (e: Monaco.editor.IModelContentChangedEvent) => {
           if (!lspClient.isReady()) return;
-          const currentModel = editorInstance.getModel();
+          const currentModel = sourceEditor.getModel();
           if (currentModel) {
             lspClient.didChange(currentModel.uri.toString(), e.changes);
           }
@@ -891,12 +910,12 @@ export const EditorArea = React.memo<EditorAreaProps>(
       return () => {
         disposables.forEach((d) => d.dispose());
       };
-    }, [editorInstance, monacoInstance, lspClient]);
+    }, [sourceEditor, monacoInstance, lspClient]);
 
     // Update editor options when settings change
     React.useEffect(() => {
-      if (editorInstance && editorSettings) {
-        editorInstance.updateOptions({
+      if (sourceEditor && editorSettings) {
+        sourceEditor.updateOptions({
           fontSize: editorSettings.fontSize,
           fontFamily: editorSettings.fontFamily,
           wordWrap: editorSettings.wordWrap,
@@ -922,7 +941,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
         });
         // Theme is set globally in App.tsx via monaco.editor.setTheme
       }
-    }, [editorInstance, editorSettings, editorBehavior, accessibility]);
+    }, [sourceEditor, editorSettings, editorBehavior, accessibility]);
 
     // Enable spellcheck on Monaco's hidden textarea.
     React.useEffect(() => {
@@ -1028,7 +1047,17 @@ export const EditorArea = React.memo<EditorAreaProps>(
       [editorSettings, editorBehavior, accessibility],
     );
 
+    const paired = Boolean(activeFile?.solutionMode);
+    const sourceOptions = useMemo(() => ({
+      ...editorOptions,
+      readOnly: sourceLocked,
+      readOnlyMessage: { value: t("solution.locked") },
+      ariaLabel: paired ? t("workspace.pair.source") : t("workspace.single.source"),
+    }), [editorOptions, sourceLocked, paired, t]);
+
     // Shared by the persistent host (park) and the A/B cold path (slot).
+    // The React wrapper calls setValue for read-only value updates, wiping undo.
+    // Seed new locked models without replacing existing ones on tab switches.
     const editorView = (
       <MonacoEditor
         path={editorHostPath}
@@ -1036,10 +1065,11 @@ export const EditorArea = React.memo<EditorAreaProps>(
         defaultLanguage="my-latex"
         beforeMount={handleEditorHostBeforeMount}
         theme={editorSettings?.theme ?? "data-tex-dark"}
-        value={editorHostValue}
+        defaultValue={sourceLocked ? editorHostValue : undefined}
+        value={sourceLocked ? undefined : editorHostValue}
         onMount={wrappedEditorMount}
         onChange={handleEditorHostChange}
-        options={editorOptions}
+        options={sourceOptions}
       />
     );
 
@@ -1420,8 +1450,10 @@ export const EditorArea = React.memo<EditorAreaProps>(
                   )}
                 </Group>
 
+                {layoutSelector}
                 {activeFile?.type === "editor" && isTexFile && (
                   <DocumentActions
+                    solution={compilingSolution}
                     isTexFile={isTexFile}
                     isCompiling={isCompiling}
                     selectedEngine={selectedEngine}
@@ -1445,7 +1477,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
               </Group>
 
               {/* Text tools only: clipboard, search, insert and view toggles */}
-              {activeFile?.type === "editor" && isTexFile && (
+              {activeFile?.type === "editor" && isTexFile && toolsVisible && (
                   <Group
                     role="group"
                     aria-label={t("editorActionBar.toolbarLabel")}
@@ -1713,7 +1745,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
             {activeFile?.type === "editor" &&
               isTexFile &&
               editorInstance &&
-              showTopEditorToolbar && <EditorToolbar editor={editorInstance} />}
+              toolsVisible && showTopEditorToolbar && <EditorToolbar editor={editorInstance} />}
           </Stack>
         )}
 
@@ -1761,23 +1793,21 @@ export const EditorArea = React.memo<EditorAreaProps>(
                   overflow: "hidden",
                 }}
               >
-                {isTexFile && editorInstance && showLeftMathToolbar && (
+                {toolsVisible && isTexFile && editorInstance && showLeftMathToolbar && (
                   <LeftMathToolbar editor={editorInstance} />
                 )}
                 {/* The persistent host is moved into this slot; the slot only
                     reserves the space. The A/B build renders the cold path. */}
-                <Box
-                  ref={editorHostSlotRef}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: "100%",
-                    position: "relative",
-                  }}
-                >
-                  {!EDITOR_HOST_ENABLED && editorView}
-                </Box>
-                {isTexFile && showSymbolPanel && (
+                {(editorTarget === undefined || !EDITOR_HOST_ENABLED) && (
+                  <Box
+                    ref={setInlineSlot}
+                    style={{ flex: 1, minWidth: 0, height: "100%", position: "relative" }}
+                  >
+                    {!EDITOR_HOST_ENABLED && editorView}
+                  </Box>
+                )}
+                {workspace}
+                {toolsVisible && isTexFile && showSymbolPanel && (
                   <SymbolPanel
                     activeCategory={symbolCategory}
                     onSelectCategory={handleSelectSymbolCategory}
@@ -1850,28 +1880,28 @@ export const EditorArea = React.memo<EditorAreaProps>(
           </React.Suspense>
         </Box>
 
-        {/* Park for the persistent editor host: it is created here once (after
-            the first paint) and moved into the editor slot when needed. */}
-        <Box
-          ref={editorHostParkRef}
-          style={{
-            position: "absolute",
-            left: -10000,
-            top: 0,
-            width: 800,
-            height: 600,
-            visibility: "hidden",
-            pointerEvents: "none",
-          }}
-        >
-          {EDITOR_HOST_ENABLED && editorHostReady && (
-            <React.Suspense fallback={null}>
-              <Box ref={editorHostRef} style={{ width: "100%", height: "100%" }}>
-                {editorView}
-              </Box>
-            </React.Suspense>
-          )}
-        </Box>
+        {EDITOR_HOST_ENABLED && editorHostReady && (
+          <WorkspacePane target={editorSlot} prewarm>
+            <React.Suspense fallback={null}>{editorView}</React.Suspense>
+          </WorkspacePane>
+        )}
+        {monacoInstance && onSolutionSession && (
+          <WorkspacePane target={solutionTarget ?? null} prewarm={paired}>
+            <SolutionEditor
+              monaco={monacoInstance}
+              sourceId={activeFile?.solutionMode && solutions?.current ? activeFile.id : undefined}
+              file={solutions?.current}
+              busy={solutions?.busy}
+              persist={solutions?.save}
+              onDirty={onSolutionDirty}
+              options={editorOptions}
+              files={files}
+              saveShortcut={shortcuts?.["file.save"] || "Ctrl+S"}
+              onSession={onSolutionSession}
+              onManualSave={onSolutionSave}
+            />
+          </WorkspacePane>
+        )}
       </Stack>
     );
   },

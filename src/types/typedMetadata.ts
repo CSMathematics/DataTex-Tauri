@@ -13,6 +13,7 @@ export interface FileMetadata {
   difficulty?: number; // 1-5
   date?: string;
   solvedProoved?: boolean;
+  solutionManaged?: boolean;
   solutionId?: string;
   bibliography?: string;
   fileContent?: string;

@@ -30,7 +30,19 @@ pub struct GraphNode {
     pub kind: String,  // Resource kind (document, package, etc.)
     pub collection: String,
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solution: Option<GraphSolution>,
     pub val: f64, // Node size based on centrality
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphSolution {
+    pub id: String,
+    pub source_path: String,
+    pub finalized: bool,
+    pub preferred: bool,
+    pub archived: bool,
 }
 
 /// A link in the graph
@@ -80,13 +92,7 @@ struct ResourceRow {
     title: Option<String>,
     kind: Option<String>,
     collection: String,
-}
-
-/// Internal link structure from database
-struct LinkRow {
-    source_id: String,
-    target_id: String,
-    link_type: String,
+    solution: Option<GraphSolution>,
 }
 
 /// Process graph data with filtering and centrality calculation
@@ -105,7 +111,12 @@ pub async fn process_graph_data(
     // 1. Fetch resources from specified collections
     let placeholders: Vec<String> = collections.iter().map(|_| "?".to_string()).collect();
     let query = format!(
-        "SELECT id, path, title, type as kind, collection FROM resources WHERE collection IN ({})",
+        "SELECT r.id, r.path, COALESCE(NULLIF(s.title,''),r.title) AS title,
+                COALESCE(s.kind,r.type) AS kind, r.collection, s.id AS solution_id,
+                s.source_path,s.finalized,s.archived,d.preferred
+         FROM resources r LEFT JOIN solution_files s ON s.path=r.path AND r.type='file'
+         LEFT JOIN solution_details d ON d.solution_id=s.id
+         WHERE r.collection IN ({})",
         placeholders.join(", ")
     );
 
@@ -127,23 +138,20 @@ pub async fn process_graph_data(
             title: row.get("title"),
             kind: row.get("kind"),
             collection: row.get("collection"),
+            solution: row
+                .get::<Option<String>, _>("solution_id")
+                .map(|id| GraphSolution {
+                    id,
+                    source_path: row.get("source_path"),
+                    finalized: row.get("finalized"),
+                    preferred: row.get("preferred"),
+                    archived: row.get("archived"),
+                }),
         })
         .collect();
 
     // 2. Fetch all dependencies (links)
-    let links_rows = sqlx::query("SELECT source_id, target_id, relation_type FROM dependencies")
-        .fetch_all(&manager.pool)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let all_links: Vec<LinkRow> = links_rows
-        .iter()
-        .map(|row| LinkRow {
-            source_id: row.get("source_id"),
-            target_id: row.get("target_id"),
-            link_type: row.get("relation_type"),
-        })
-        .collect();
+    let all_links = manager.get_all_dependencies().await?;
 
     // 3. Filter resources by extension (allowed list)
     let active_resources: Vec<&ResourceRow> = resources
@@ -212,12 +220,12 @@ pub async fn process_graph_data(
 
     // 6. Filter links to only include those with both endpoints in our node set
     let filtered_links: Vec<GraphLinkOutput> = all_links
-        .iter()
-        .filter(|l| node_ids.contains(&l.source_id) && node_ids.contains(&l.target_id))
-        .map(|l| GraphLinkOutput {
-            source: l.source_id.clone(),
-            target: l.target_id.clone(),
-            link_type: l.link_type.clone(),
+        .into_iter()
+        .filter(|(source, target, _)| node_ids.contains(source) && node_ids.contains(target))
+        .map(|(source, target, link_type)| GraphLinkOutput {
+            source,
+            target,
+            link_type,
         })
         .collect();
 
@@ -252,6 +260,7 @@ pub async fn process_graph_data(
                 kind,
                 collection: r.collection.clone(),
                 path: r.path.clone(),
+                solution: r.solution.clone(),
                 val,
             }
         })

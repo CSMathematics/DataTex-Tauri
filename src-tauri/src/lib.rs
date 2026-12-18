@@ -20,6 +20,9 @@ mod pdf_renderer;
 mod preambles;
 pub mod perf_native;
 mod search;
+mod solution_preview;
+mod solutions;
+mod tags;
 mod texlab_downloader;
 mod tools;
 mod vectors;
@@ -628,6 +631,37 @@ async fn resolve_citation_keys_cmd(
         .await
 }
 
+async fn assigned_preamble(
+    db: &DatabaseManager,
+    resource: &Resource,
+) -> Result<Option<String>, String> {
+    if let Some(metadata) = &resource.metadata {
+        if let Some(id) = ["preambleId", "preamble"]
+            .iter()
+            .filter_map(|key| metadata.get(*key).and_then(|value| value.as_str()))
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+        {
+            return Ok(Some(id.to_owned()));
+        }
+    }
+    // Older rows keep the typed preamble only in the extension table.
+    let table = match resource.kind.as_str() {
+        "file" => "resource_files",
+        "document" => "resource_documents",
+        _ => return Ok(None),
+    };
+    let query = format!("SELECT preamble_id FROM {} WHERE resource_id = ?", table);
+    Ok(sqlx::query_scalar::<_, Option<String>>(&query)
+        .bind(&resource.id)
+        .fetch_optional(&db.pool)
+        .await
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty()))
+}
+
 #[tauri::command]
 async fn compile_resource_cmd(
     id: String,
@@ -669,32 +703,11 @@ async fn compile_resource_cmd(
             .metadata
             .clone()
             .unwrap_or(serde_json::Value::Null);
-        let mut preamble_id = ["preambleId", "preamble"]
-            .iter()
-            .filter_map(|key| metadata.get(*key).and_then(|value| value.as_str()))
-            .map(str::trim)
-            .find(|value| !value.is_empty())
-            .map(str::to_owned);
-
-        // Older rows keep the typed preamble only in the extension table.
-        if !body_has_class && preamble_override.is_none() && preamble_id.is_none() {
-            let table = match resource.kind.as_str() {
-                "file" => Some("resource_files"),
-                "document" => Some("resource_documents"),
-                _ => None,
-            };
-            if let Some(table) = table {
-                let query = format!("SELECT preamble_id FROM {} WHERE resource_id = ?", table);
-                preamble_id = sqlx::query_scalar::<_, Option<String>>(&query)
-                    .bind(&id)
-                    .fetch_optional(&db.pool)
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .flatten()
-                    .map(|value| value.trim().to_owned())
-                    .filter(|value| !value.is_empty());
-            }
-        }
+        let preamble_id = if !body_has_class && preamble_override.is_none() {
+            assigned_preamble(db, &resource).await?
+        } else {
+            None
+        };
 
         let preamble_id = preambles::external_selection(
             preamble_id, default_preamble, &resource.kind, body_has_class,
@@ -1245,6 +1258,10 @@ async fn write_preamble_resource_cmd(
 async fn find_latex_resource_id_cmd(path: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
     let guard = state.db_manager.lock().await;
     let Some(db) = guard.as_ref() else { return Ok(None) };
+    latex_resource_id(db, &path).await
+}
+
+async fn latex_resource_id(db: &DatabaseManager, path: &str) -> Result<Option<String>, String> {
     sqlx::query_scalar("SELECT id FROM resources WHERE path = ? AND type IN ('file', 'document')")
         .bind(path)
         .fetch_optional(&db.pool)
@@ -1368,9 +1385,9 @@ async fn get_collection_stats_cmd(
 
     // 3. Tags count distinct tags in use, the way a user expects.
     let tags_sql = format!(
-        "SELECT r.collection, COUNT(DISTINCT t.tag)
+        "SELECT r.collection, COUNT(DISTINCT rt.tag_id)
          FROM resources r
-         JOIN resource_file_tags t ON t.resource_id = r.id
+         JOIN resource_tags rt ON rt.resource_id = r.id
          WHERE r.collection IN ({})
          GROUP BY r.collection",
         placeholders
@@ -1759,6 +1776,7 @@ async fn create_resource_cmd(
         title: Some(file_name),
         content_hash: None,
         metadata: Some(metadata.unwrap_or(serde_json::json!({}))),
+        solution_links: Vec::new(),
         created_at: None,
         updated_at: None,
     };
@@ -1801,6 +1819,7 @@ async fn create_preamble_resource(
         title: Some(title),
         content_hash: None,
         metadata: Some(serde_json::json!({})),
+        solution_links: Vec::new(),
         created_at: None,
         updated_at: None,
     };
@@ -1964,6 +1983,7 @@ async fn create_folder_cmd(
         title: Some(file_name),
         content_hash: None,
         metadata: Some(serde_json::json!({})),
+        solution_links: Vec::new(),
         created_at: None,
         updated_at: None,
     };
@@ -2076,6 +2096,7 @@ async fn import_file_cmd(
         title: Some(final_file_name),
         content_hash: None,
         metadata: Some(serde_json::json!({})),
+        solution_links: Vec::new(),
         created_at: None,
         updated_at: None,
     };
@@ -3763,6 +3784,19 @@ async fn save_typed_metadata_in_pool(
     resource_type: String,
     metadata: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    save_typed_metadata_on(&mut conn, resource_id, resource_type, metadata).await
+}
+
+// Inside a solution change begin() creates a savepoint. All typed rows and
+// tags then commit (or roll back) together with the file and its association.
+async fn save_typed_metadata_on(
+    conn: &mut sqlx::SqliteConnection,
+    resource_id: String,
+    resource_type: String,
+    metadata: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use sqlx::Connection;
     // The editor sends a complete metadata snapshot. Normalize every
     // relationship field up front so a missing/null/non-array value means an
     // empty selection. This makes clearing the final checkbox/list item delete
@@ -4017,6 +4051,19 @@ async fn save_typed_metadata_in_pool(
         _ => return Err(format!("Unknown resource type: {}", resource_type)),
     };
 
+    // Tags have their own immediate-save picker. A metadata save that does not
+    // include `customTags` must leave the resource's tags untouched. Mirror
+    // the stored tags into the legacy JSON snapshot so older readers still see
+    // the same list.
+    let tags_supported = relation_keys.contains(&"customTags");
+    let tags_supplied = metadata
+        .get("customTags")
+        .is_some_and(serde_json::Value::is_array);
+    let preserved_tags = if tags_supported && !tags_supplied {
+        Some(crate::tags::service::load_resource_tag_names(&mut *conn, &resource_id).await?)
+    } else {
+        None
+    };
     let mut metadata = metadata;
     let metadata_object = metadata
         .as_object_mut()
@@ -4028,6 +4075,9 @@ async fn save_typed_metadata_in_pool(
         {
             metadata_object.insert((*key).to_string(), serde_json::Value::Array(Vec::new()));
         }
+    }
+    if let Some(names) = preserved_tags {
+        metadata_object.insert("customTags".to_string(), serde_json::json!(names));
     }
     if resource_type == "bibliography"
         && !metadata_object
@@ -4161,7 +4211,7 @@ async fn save_typed_metadata_in_pool(
         metadata_object.insert("environment".to_string(), serde_json::json!("tabular"));
     }
 
-    let mut transaction = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut transaction = conn.begin().await.map_err(|e| e.to_string())?;
 
     // Keep JSON-only/legacy fields while replacing every key owned by the
     // typed editor. Reading the resource in this transaction also guarantees
@@ -4181,6 +4231,25 @@ async fn save_typed_metadata_in_pool(
             "Resource type mismatch for {resource_id}: database has \
              '{stored_resource_type}', save requested '{resource_type}'"
         ));
+    }
+    if resource_type == "file" {
+        let path: String = resource_row.try_get("path").map_err(|e| e.to_string())?;
+        let managed: Option<bool> = sqlx::query_scalar(
+            "SELECT solved FROM solution_completion WHERE source_path=?",
+        )
+        .bind(path)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some(solved) = managed {
+            metadata["solvedProoved"] = serde_json::json!(solved);
+            metadata["solutionManaged"] = serde_json::json!(true);
+        } else if metadata["solutionManaged"] == true {
+            // An inspector may have stayed open while the final relation was
+            // removed. Never reinstate its stale managed flag or completion.
+            metadata["solutionManaged"] = serde_json::json!(false);
+            metadata["solvedProoved"] = serde_json::json!(false);
+        }
     }
     if resource_type == "preamble" {
         // A preamble's `.tex` file is the source of truth. Typed metadata forms
@@ -4376,29 +4445,10 @@ async fn save_typed_metadata_in_pool(
             }
 
             // Save custom tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_file_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        // Ensure tag exists
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-
-                        sqlx::query("INSERT OR IGNORE INTO resource_file_tags (resource_id, tag) VALUES (?, ?)")
-                            .bind(&resource_id)
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
         }
@@ -4535,28 +4585,10 @@ async fn save_typed_metadata_in_pool(
             }
 
             // Save custom tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_document_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-
-                        sqlx::query("INSERT OR IGNORE INTO resource_document_tags (resource_id, tag) VALUES (?, ?)")
-                            .bind(&resource_id)
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
         }
@@ -4818,28 +4850,10 @@ async fn save_typed_metadata_in_pool(
             }
 
             // Tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_figure_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-
-                        sqlx::query("INSERT OR IGNORE INTO resource_figure_tags (resource_id, tag) VALUES (?, ?)")
-                            .bind(&resource_id)
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
         }
@@ -4910,21 +4924,10 @@ async fn save_typed_metadata_in_pool(
             }
 
             // Tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_command_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        sqlx::query("INSERT OR IGNORE INTO resource_command_tags (resource_id, tag) VALUES (?, ?)").bind(&resource_id).bind(tag_str).execute(&mut *transaction).await.map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
             // Packages
@@ -5086,28 +5089,10 @@ async fn save_typed_metadata_in_pool(
             }
 
             // Save custom tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_table_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-
-                        sqlx::query("INSERT OR IGNORE INTO resource_table_tags (resource_id, tag) VALUES (?, ?)")
-                            .bind(&resource_id)
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
         }
@@ -5173,26 +5158,10 @@ async fn save_typed_metadata_in_pool(
             // Junctions
 
             // Custom Tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_package_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        sqlx::query("INSERT OR IGNORE INTO resource_package_tags (resource_id, tag) VALUES (?, ?)")
-                            .bind(&resource_id)
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
 
@@ -5323,26 +5292,10 @@ async fn save_typed_metadata_in_pool(
             // Junctions
 
             // Custom Tags
-            if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                sqlx::query("DELETE FROM resource_class_tags WHERE resource_id = ?")
-                    .bind(&resource_id)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                for tag in tags {
-                    if let Some(tag_str) = tag.as_str() {
-                        sqlx::query("INSERT OR IGNORE INTO custom_tags (tag) VALUES (?)")
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        sqlx::query("INSERT OR IGNORE INTO resource_class_tags (resource_id, tag) VALUES (?, ?)")
-                            .bind(&resource_id)
-                            .bind(tag_str)
-                            .execute(&mut *transaction)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
+            if tags_supplied {
+                if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
                 }
             }
 
@@ -5765,7 +5718,9 @@ async fn load_typed_metadata_with_manager(
         "file" => {
             // Load main record
             let main_row = sqlx::query(
-                "SELECT file_type_id, field_id, difficulty, solved_prooved, build_command, file_description, preamble_id
+                "SELECT file_type_id, field_id, difficulty, solved_prooved, build_command, file_description, preamble_id,
+                    EXISTS(SELECT 1 FROM solution_files s JOIN resources r ON r.path=s.source_path
+                           WHERE r.id=resource_files.resource_id) AS solution_managed
                  FROM resource_files WHERE resource_id = ?"
             )
             .bind(&resource_id)
@@ -5844,19 +5799,16 @@ async fn load_typed_metadata_with_manager(
                     et_rows.iter().map(|r| r.get("exercise_type_id")).collect();
 
                 // Load custom tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_file_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows.iter().map(|r| r.get("tag")).collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 return Ok(Some(serde_json::json!({
                     "fileTypeId": file_type_id,
                     "fieldId": field_id,
                     "difficulty": difficulty,
                     "solvedProoved": solved_prooved,
+                    "solutionManaged": row.try_get::<bool, _>("solution_managed").unwrap_or(false),
                     "buildCommand": build_command,
                     "fileDescription": file_description,
                     "preambleId": preamble_id,
@@ -5920,16 +5872,9 @@ async fn load_typed_metadata_with_manager(
                     .collect();
 
                 // Fetch custom tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_document_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows
-                    .iter()
-                    .filter_map(|r| r.try_get("tag").ok())
-                    .collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 let mut preamble_id: Option<String> = row
                     .try_get::<Option<String>, _>("preamble_id")
@@ -6074,13 +6019,9 @@ async fn load_typed_metadata_with_manager(
                 let packages: Vec<String> = pkg_rows.iter().map(|r| r.get("package_id")).collect();
 
                 // Tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_figure_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows.iter().map(|r| r.get("tag")).collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 // Fetch Hierarchy (Chapters, Sections, Subsections)
                 let chapter_rows = sqlx::query(
@@ -6170,13 +6111,9 @@ async fn load_typed_metadata_with_manager(
                     package_rows.iter().map(|r| r.get("package_id")).collect();
 
                 // Tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_command_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows.iter().map(|r| r.get("tag")).collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 return Ok(Some(serde_json::json!({
                     "name": name,
@@ -6212,13 +6149,9 @@ async fn load_typed_metadata_with_manager(
                 let packages: Vec<String> = pkg_rows.iter().map(|r| r.get("package_id")).collect();
 
                 // Load tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_table_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows.iter().map(|r| r.get("tag")).collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 // Fetch Hierarchy
                 let chapter_rows = sqlx::query(
@@ -6310,13 +6243,9 @@ async fn load_typed_metadata_with_manager(
                 let example: Option<String> = r.try_get("example").ok();
 
                 // Tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_package_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows.iter().map(|t| t.get("tag")).collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 // Provided Commands
                 let cmd_rows = sqlx::query(
@@ -6390,13 +6319,9 @@ async fn load_typed_metadata_with_manager(
                 let languages: Option<String> = r.try_get("languages").ok();
 
                 // Tags
-                let tag_rows =
-                    sqlx::query("SELECT tag FROM resource_class_tags WHERE resource_id = ?")
-                        .bind(&resource_id)
-                        .fetch_all(&manager.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                let custom_tags: Vec<String> = tag_rows.iter().map(|t| t.get("tag")).collect();
+                let custom_tags: Vec<String> =
+                    crate::tags::service::load_resource_tag_names(&manager.pool, &resource_id)
+                        .await?;
 
                 // Required Packages
                 let pkg_rows = sqlx::query(
@@ -6809,11 +6734,13 @@ mod typed_metadata_round_trip_tests {
 
         // This mirrors the forms, which omit an empty selection from JSON.
         // Full-snapshot normalization must still delete every old junction.
+        // Tags need an explicit empty array now because an omitted customTags
+        // leaves the TagPicker-owned tags untouched.
         let cleared = save(
             &manager,
             "file-resource",
             "file",
-            json!({"difficulty": 2, "solvedProoved": false}),
+            json!({"difficulty": 2, "solvedProoved": false, "customTags": []}),
         )
         .await
         .expect("clear file hierarchy");
@@ -6836,6 +6763,97 @@ mod typed_metadata_round_trip_tests {
                 "{relation} JSON was not normalized"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn metadata_save_without_custom_tags_preserves_resource_tags() {
+        let manager = test_manager().await;
+        add_resource(
+            &manager,
+            "tag-preserve-file",
+            "file",
+            json!({"difficulty": 1}),
+        )
+        .await;
+
+        let saved = save(
+            &manager,
+            "tag-preserve-file",
+            "file",
+            json!({"difficulty": 3, "customTags": ["Algebra", "hard"]}),
+        )
+        .await
+        .expect("save metadata with tags");
+        let mut saved_tags: Vec<String> = saved["customTags"]
+            .as_array()
+            .expect("tags array")
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect();
+        saved_tags.sort();
+        assert_eq!(saved_tags, vec!["Algebra", "hard"]);
+
+        // The metadata forms omit customTags now; their save must not clear
+        // tags that the TagPicker saved immediately.
+        let without_tags = save(
+            &manager,
+            "tag-preserve-file",
+            "file",
+            json!({"difficulty": 4, "fileDescription": "Metadata form save"}),
+        )
+        .await
+        .expect("save metadata without customTags");
+        assert_eq!(without_tags["difficulty"], 4);
+
+        let loaded = load(&manager, "tag-preserve-file", "file").await;
+        assert_eq!(loaded["difficulty"], 4);
+        assert_eq!(loaded["fileDescription"], "Metadata form save");
+        let mut loaded_tags: Vec<String> = loaded["customTags"]
+            .as_array()
+            .expect("loaded tags array")
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect();
+        loaded_tags.sort();
+        assert_eq!(loaded_tags, vec!["Algebra", "hard"]);
+
+        let stored_json: String =
+            sqlx::query_scalar("SELECT metadata FROM resources WHERE id = 'tag-preserve-file'")
+                .fetch_one(&manager.pool)
+                .await
+                .expect("stored resource metadata");
+        let stored: Value = serde_json::from_str(&stored_json).expect("valid stored JSON");
+        let mut stored_tags: Vec<String> = stored
+            .get("customTags")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|value| value.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        stored_tags.sort();
+        assert_eq!(
+            stored_tags,
+            vec!["Algebra", "hard"],
+            "legacy metadata snapshot must keep the tags too"
+        );
+
+        // An explicit empty array still clears tags.
+        let cleared = save(
+            &manager,
+            "tag-preserve-file",
+            "file",
+            json!({"difficulty": 4, "customTags": []}),
+        )
+        .await
+        .expect("clear tags with explicit empty array");
+        assert_eq!(cleared["customTags"], json!([]));
+        assert_eq!(
+            load(&manager, "tag-preserve-file", "file").await["customTags"],
+            json!([])
+        );
     }
 
     #[tokio::test]
@@ -7471,6 +7489,7 @@ pub fn run() {
     diagnostics::init();
     perf_native::mark("native:diagnostics-init");
     tauri::Builder::default()
+        .manage(solution_preview::Previews::default())
         .manage(AppState {
             db_manager: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
             lsp_manager: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
@@ -7564,6 +7583,12 @@ pub fn run() {
             open_project,
             get_db_path,
             compile_tex,
+            solution_preview::compile_solution_cmd,
+            solutions::list_solutions_cmd,
+            solutions::change_solution_cmd,
+            solutions::plan_solution_move_cmd,
+            solutions::move_solution_source_cmd,
+            solution_preview::release_solution_preview_cmd,
             stop_compile,
             run_synctex_command,
             run_texcount_command,
@@ -7825,10 +7850,28 @@ pub fn run() {
             git_get_side_by_side_diff_cmd,
             // Advanced Branch Ops
             git_merge_branch_cmd,
+            git_branch_at_commit_cmd,
+            git_reset_cmd,
+            git_commit_details_cmd,
             commands::outline::get_outline,
             commands::project_files::get_project_files,
             commands::dtex::load_dtex_cmd,
             commands::dtex::save_dtex_cmd,
+            // Tag Studio Commands
+            tags::commands::list_tags_cmd,
+            tags::commands::create_tag_cmd,
+            tags::commands::update_tag_cmd,
+            tags::commands::delete_tag_cmd,
+            tags::commands::merge_tags_cmd,
+            tags::commands::reorder_tags_cmd,
+            tags::commands::set_tag_favorite_cmd,
+            tags::commands::get_resource_tags_bulk_cmd,
+            tags::commands::set_resource_tags_cmd,
+            tags::commands::set_resource_tags_by_names_cmd,
+            tags::commands::add_tags_to_resources_cmd,
+            tags::commands::remove_tags_from_resources_cmd,
+            tags::commands::create_and_assign_tag_cmd,
+            tags::commands::query_resource_ids_by_tags_cmd,
             diagnostics::frontend_debug_log_cmd,
             pdf_renderer::pdfium_renderer_status_cmd,
             pdf_renderer::pdfium_open_document_cmd,
@@ -7841,9 +7884,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
             if matches!(event, tauri::RunEvent::Ready) {
                 perf_native::mark("native:event-loop-ready");
+            } else if matches!(event, tauri::RunEvent::Exit) {
+                app_handle.state::<solution_preview::Previews>().clear();
             }
         });
 }
@@ -8072,9 +8117,32 @@ fn git_log_cmd(
     repo_path: String,
     limit: Option<i32>,
     all: Option<bool>,
+    branch: Option<String>,
 ) -> Result<Vec<git::GitCommitInfo>, String> {
     let all = all.unwrap_or(false);
-    git::get_log(&repo_path, limit, all)
+    git::get_log(&repo_path, limit, all, branch.as_deref())
+}
+
+#[tauri::command]
+fn git_branch_at_commit_cmd(
+    repo_path: String,
+    name: String,
+    commit_id: String,
+) -> Result<(), String> {
+    git::create_branch_at(&repo_path, &name, &commit_id)
+}
+
+#[tauri::command]
+fn git_reset_cmd(repo_path: String, commit_id: String, mode: String) -> Result<(), String> {
+    git::reset_to_commit(&repo_path, &commit_id, &mode)
+}
+
+#[tauri::command]
+fn git_commit_details_cmd(
+    repo_path: String,
+    commit_id: String,
+) -> Result<git::GitCommitDetails, String> {
+    git::get_commit_details(&repo_path, &commit_id)
 }
 
 #[tauri::command]
@@ -8254,6 +8322,9 @@ fn git_delete_tag_cmd(repo_path: String, name: String) -> Result<(), String> {
 fn git_revert_commit_cmd(repo_path: String, commit_id: String) -> Result<String, String> {
     git::revert_commit(&repo_path, &commit_id)
 }
+
+// Graph helpers: create_branch_at / reset / commit details live above
+
 
 // ============================================================================
 // Conflict Detection & Side-by-side Diff Commands

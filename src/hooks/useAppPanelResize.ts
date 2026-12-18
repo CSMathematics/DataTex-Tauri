@@ -353,9 +353,9 @@ export function useAppPanelResize({
     cursor: "col-resize",
     onStart: (event) => {
       const layout = event.currentTarget.parentElement;
-      const panel = event.currentTarget
-        .previousElementSibling as HTMLElement | null;
-      const editor = event.currentTarget.nextElementSibling as HTMLElement | null;
+      // The left layout uses row-reverse so Monaco always stays first in DOM.
+      const panel = event.currentTarget.nextElementSibling as HTMLElement | null;
+      const editor = event.currentTarget.previousElementSibling as HTMLElement | null;
       if (!layout || !panel) return false;
 
       const startSize = panel.getBoundingClientRect().width;

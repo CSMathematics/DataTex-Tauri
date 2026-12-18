@@ -36,6 +36,11 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
   file: [
     ...STANDARD_COLUMNS,
     ...HIERARCHY_COLUMNS,
+    { key: "solutionState", label: "Κατάσταση", priority: 8, formatType: "badge" },
+    { key: "solutionCount", label: "Οριστικές λύσεις", priority: 9 },
+    { key: "draftCount", label: "Πρόχειρα", priority: 9 },
+    { key: "solutionMethod", label: "Μέθοδος", priority: 16 },
+    { key: "solutionSource", label: "Εκφώνηση", priority: 17 },
     {
       key: "difficulty",
       label: "Δυσκολία",
@@ -73,6 +78,7 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
       priority: 22,
       formatType: "tags",
     },
+    { key: "customTags", label: "Tags", priority: 30, formatType: "tags" },
   ],
 
   document: [
@@ -146,6 +152,7 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
       priority: 20,
       formatType: "tags",
     },
+    { key: "customTags", label: "Tags", priority: 30, formatType: "tags" },
   ],
 
   command: [
@@ -176,6 +183,7 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
       priority: 20,
       formatType: "tags",
     },
+    { key: "customTags", label: "Tags", priority: 30, formatType: "tags" },
   ],
 
   preamble: [
@@ -206,6 +214,7 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
       priority: 21,
       formatType: "tags",
     },
+    { key: "customTags", label: "Tags", priority: 30, formatType: "tags" },
   ],
 
   class: [
@@ -250,6 +259,7 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
       priority: 21,
       formatType: "tags",
     },
+    { key: "customTags", label: "Tags", priority: 30, formatType: "tags" },
   ],
 
   ins: [
@@ -266,6 +276,7 @@ export const COLUMN_SCHEMAS: Record<string, ColumnDef[]> = {
       priority: 11,
       formatType: "tags",
     },
+    { key: "customTags", label: "Tags", priority: 30, formatType: "tags" },
   ],
 };
 
@@ -297,7 +308,7 @@ export function getColumnsWithDiscoveredMeta(
   // Add any metadata keys not already in schema
   const extraColumns: ColumnDef[] = [];
   metaKeys.forEach((key) => {
-    if (!schemaKeys.has(key)) {
+    if (key !== "solutionManaged" && !schemaKeys.has(key)) {
       extraColumns.push({
         key,
         label: key.charAt(0).toUpperCase() + key.slice(1),

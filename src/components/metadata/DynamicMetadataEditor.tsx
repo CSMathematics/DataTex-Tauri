@@ -209,6 +209,16 @@ const metadataReferenceDiagnostics = (metadata: unknown) => {
  * Convert legacy resource/.dtex aliases to the keys consumed by the typed
  * forms. Unknown keys stay intact so format-specific metadata is not lost.
  */
+export const stripCustomTags = (metadata: any) => {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return metadata;
+  }
+  if (!("customTags" in metadata)) return metadata;
+  const next = { ...metadata };
+  delete next.customTags;
+  return next;
+};
+
 const normalizeMetadataForEditor = (
   source: unknown,
   resourceType: ResourceType,
@@ -343,13 +353,15 @@ export const DynamicMetadataEditor: React.FC<DynamicMetadataEditorProps> = ({
           // to the active database.
           reconcileLegacyBeforeSaveRef.current = !skipDatabaseSave;
           setMetadata(
-            skipDatabaseSave
-              ? normalized
-              : reconcileLegacyLookupMetadata(
-                  normalized,
-                  resourceType,
-                  useTypedMetadataStore.getState(),
-                ),
+            stripCustomTags(
+              skipDatabaseSave
+                ? normalized
+                : reconcileLegacyLookupMetadata(
+                    normalized,
+                    resourceType,
+                    useTypedMetadataStore.getState(),
+                  ),
+            ),
           );
         } else {
           // Load existing metadata from database
@@ -367,13 +379,15 @@ export const DynamicMetadataEditor: React.FC<DynamicMetadataEditorProps> = ({
           const isLegacyFallback = existingMetadata == null;
           reconcileLegacyBeforeSaveRef.current = isLegacyFallback;
           setMetadata(
-            isLegacyFallback
-              ? reconcileLegacyLookupMetadata(
-                  normalized,
-                  resourceType,
-                  useTypedMetadataStore.getState(),
-                )
-              : normalized,
+            stripCustomTags(
+              isLegacyFallback
+                ? reconcileLegacyLookupMetadata(
+                    normalized,
+                    resourceType,
+                    useTypedMetadataStore.getState(),
+                  )
+                : normalized,
+            ),
           );
         }
       } catch (err) {
@@ -401,7 +415,7 @@ export const DynamicMetadataEditor: React.FC<DynamicMetadataEditorProps> = ({
 
       // Save to database (unless skipDatabaseSave is true for standalone .dtex files)
       if (!skipDatabaseSave) {
-        const metadataToSave = reconcileLegacyBeforeSaveRef.current
+        let metadataToSave = reconcileLegacyBeforeSaveRef.current
           ? reconcileLegacyLookupMetadata(
               metadata,
               resourceType,
@@ -409,6 +423,7 @@ export const DynamicMetadataEditor: React.FC<DynamicMetadataEditorProps> = ({
             )
           : metadata;
         attemptedMetadata = metadataToSave;
+        metadataToSave = stripCustomTags(metadataToSave);
         if (metadataToSave !== metadata) setMetadata(metadataToSave);
 
         // The backend persists typed tables and resources.metadata in one

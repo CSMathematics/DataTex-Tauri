@@ -266,6 +266,7 @@ export const HeaderContent: React.FC<HeaderProps> = ({
                   />
                 }
                 onClick={onSaveAs}
+                disabled={!onSaveAs}
                 rightSection={
                   <Text size="xs" c="dimmed">
                     Ctrl+Shift+S

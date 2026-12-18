@@ -21,6 +21,7 @@ export interface DocumentCollection {
 }
 
 interface DocumentActionsProps {
+  solution?: boolean;
   isTexFile: boolean;
   isCompiling?: boolean;
   selectedEngine: string;
@@ -101,6 +102,7 @@ const RowAction: React.FC<RowActionProps> = ({ title, icon, variant, onClick }) 
 );
 
 export const DocumentActions: React.FC<DocumentActionsProps> = ({
+  solution = false,
   isTexFile,
   isCompiling = false,
   selectedEngine,
@@ -120,11 +122,13 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
   const isStoppable = isCompiling && Boolean(onStopCompile);
   const compileDisabled = !isTexFile || (isCompiling && !onStopCompile);
 
-  const compileTooltip = !isTexFile
-    ? t("documentActions.compileUnavailable")
-    : isCompiling
-      ? t("documentActions.compiling")
-      : t("editorActionBar.compileTooltip", { engine: selectedEngine });
+  const compileTooltip = solution
+    ? `${t(isStoppable ? "solution.stop" : "solution.compile")} (${selectedEngine})`
+    : !isTexFile
+      ? t("documentActions.compileUnavailable")
+      : isCompiling
+        ? t("documentActions.compiling")
+        : t("editorActionBar.compileTooltip", { engine: selectedEngine });
 
   const handleConfirmRemove = async () => {
     if (window.confirm(t("editorActionBar.confirmRemoveFromCollection"))) {
@@ -150,7 +154,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
               data-perf-target="compile-document"
               onClick={isStoppable ? onStopCompile : onCompile}
               disabled={compileDisabled}
-              aria-label={t("editorActionBar.compileAria", {
+              aria-label={solution ? compileTooltip : t("editorActionBar.compileAria", {
                 engine: selectedEngine,
               })}
             >
@@ -184,7 +188,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
           </Menu.Target>
           <Menu.Dropdown bg="var(--mantine-color-default)">
             <Menu.Label>{t("editorActionBar.selectEngineLabel")}</Menu.Label>
-            {PRIMARY_ENGINES.map((engine) => (
+            {PRIMARY_ENGINES.filter((engine) => !solution || engine.id !== "pythontex").map((engine) => (
               <EngineItem
                 key={engine.id}
                 id={engine.id}
@@ -193,8 +197,8 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
                 onSelect={onSelectEngine}
               />
             ))}
-            <Menu.Divider />
-            {AUX_ENGINES.map((engine) => (
+            {!solution && <Menu.Divider />}
+            {!solution && AUX_ENGINES.map((engine) => (
               <EngineItem
                 key={engine.id}
                 id={engine.id}
@@ -324,7 +328,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
 
       {/* PDF preview toggle */}
       {onTogglePdf && (
-        <Tooltip label={t("editorActionBar.togglePdfTooltip")}>
+        <Tooltip label={t(solution ? "workspace.pair.solutionPdf" : "editorActionBar.togglePdfTooltip")}>
           <button
             type="button"
             className={`${classes.iconButton} ${
@@ -332,7 +336,7 @@ export const DocumentActions: React.FC<DocumentActionsProps> = ({
             }`}
             onClick={onTogglePdf}
             aria-pressed={Boolean(showPdf)}
-            aria-label={t("editorActionBar.togglePdfAria")}
+            aria-label={t(solution ? "workspace.pair.solutionPdf" : "editorActionBar.togglePdfAria")}
           >
             <FontAwesomeIcon icon={faFilePdf} className={classes.icon} style={{ width: 22, height: 22 }} />
           </button>

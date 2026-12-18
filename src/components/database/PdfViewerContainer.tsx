@@ -106,10 +106,20 @@ export interface PdfViewerAnnotation {
   comment?: string | null;
 }
 
+export interface PdfViewMemory {
+  zoom?: Exclude<ZoomMode, "custom"> | number;
+}
+
 interface PdfViewerContainerProps {
   pdfPath?: string | null;
+  /** Logical document identity when each preview revision has a new path. */
+  documentKey?: string;
+  /** Owned by the preview, so switching documents can release the native viewer. */
+  viewMemory?: PdfViewMemory;
   pdfUrl: string | null;
   isVisible?: boolean;
+  workspaceSplit?: "x" | "y";
+  onWorkspaceSplit?: () => void;
   annotations?: PdfViewerAnnotation[];
   onSyncTexInverse?: (page: number, x: number, y: number) => void;
   syncTexCoords?: {
@@ -312,6 +322,16 @@ const getCurrentViewportPage = (
     numPages,
   );
 };
+
+const viewportBookmark = (
+  page: number,
+  { top, left, stride }: { top: number; left: number; stride: number },
+  pageCount: number,
+) => ({
+  page: clampPage(page, pageCount),
+  offset: top === 0 ? null : (top - PAGE_PADDING - (page - 1) * stride) / stride,
+  left,
+});
 
 // Memoized toolbar - completely stable, only updates via props
 const PdfToolbar = memo(
@@ -779,8 +799,12 @@ PdfToolbar.displayName = "PdfToolbar";
 export const PdfViewerContainer = memo(
   ({
     pdfPath,
+    documentKey = pdfPath ?? undefined,
+    viewMemory,
     pdfUrl,
     isVisible = true,
+    workspaceSplit,
+    onWorkspaceSplit,
     annotations,
     onSyncTexInverse,
     syncTexCoords,
@@ -984,7 +1008,7 @@ export const PdfViewerContainer = memo(
 
     // The displayed snapshot belongs to the path, not to an individual open
     // request. Hold its native reference until a replacement is ready.
-    const sourcePath = pdfUrl ? pdfPath : null;
+    const sourcePath = pdfUrl ? documentKey : null;
     useLayoutEffect(() => () => {
       if (activeDocIdRef.current) releaseDocument(activeDocIdRef.current);
       activeDocIdRef.current = null;
@@ -1125,7 +1149,7 @@ export const PdfViewerContainer = memo(
           if (!previousDocId) {
             try {
               const stored = Number.parseInt(
-                window.localStorage.getItem(lastPageStorageKey(pdfPath)) ??
+                window.localStorage.getItem(lastPageStorageKey(documentKey ?? pdfPath)) ??
                   "",
                 10,
               );
@@ -1139,17 +1163,10 @@ export const PdfViewerContainer = memo(
             // Snapshot at swap time, so scrolling while the file opens counts.
             const viewport = containerRef.current;
             const page = currentPageRef.current;
-            const { top, left, stride } = viewport?.clientHeight && viewport.clientWidth
+            const position = viewport?.clientHeight && viewport.clientWidth
               ? { top: viewport.scrollTop, left: viewport.scrollLeft, stride: rowStrideRef.current }
               : lastViewportRef.current;
-            const offset = top === 0
-              ? null
-              : (top - PAGE_PADDING - (page - 1) * stride) / stride;
-            pendingRestoreRef.current = {
-              page: clampPage(page, document.numPages),
-              offset,
-              left,
-            };
+            pendingRestoreRef.current = viewportBookmark(page, position, document.numPages);
             // Recompute the fit and virtual range before requesting pages.
             // In particular, the previous page may no longer exist.
             setViewportMeasured(false);
@@ -1224,6 +1241,7 @@ export const PdfViewerContainer = memo(
       };
     }, [
       documentGeneration,
+      documentKey,
       openRetryKey,
       pdfPath,
       pdfUrl,
@@ -1239,6 +1257,11 @@ export const PdfViewerContainer = memo(
 
     useLayoutEffect(() => {
       if (!isVisible) {
+        // A detached pane can lose its DOM scroll offsets. Save the logical
+        // position before the next layout refits the pages to a new slot.
+        if (viewportMeasured && layoutReady && !pendingRestoreRef.current) {
+          pendingRestoreRef.current = viewportBookmark(currentPage, lastViewportRef.current, numPages);
+        }
         setViewportMeasured(false);
         return;
       }
@@ -1257,7 +1280,7 @@ export const PdfViewerContainer = memo(
         if (!page) return false;
         // A kept-mounted tab may have changed size while hidden. Refit before
         // mounting its first image, retaining any explicit zoom selection.
-        const preference = layoutReady ? zoomMode : defaultZoomRef.current ?? "actual";
+        const preference = layoutReady ? zoomMode : viewMemory?.zoom ?? defaultZoomRef.current ?? "actual";
         const mode = typeof preference === "number" ? "custom" : preference;
         if (!layoutReady) {
           pendingRestoreRef.current = { page: currentPage, offset: null, left: 0 };
@@ -1279,8 +1302,14 @@ export const PdfViewerContainer = memo(
       });
       observer.observe(viewport);
       return () => observer.disconnect();
-    }, [commitScale, currentPage, documentGeneration, isVisible, layoutReady,
-      pageDimensions, pdfiumDocument, rotation, viewportMeasured, zoomMode]);
+    }, [commitScale, currentPage, documentGeneration, isVisible, layoutReady, numPages,
+      pageDimensions, pdfiumDocument, rotation, viewportMeasured, viewMemory, zoomMode]);
+
+    useLayoutEffect(() => {
+      if (viewMemory && layoutReady && loadedDocumentGenerationRef.current === documentGeneration) {
+        viewMemory.zoom = zoomMode === "custom" ? scale : zoomMode;
+      }
+    }, [documentGeneration, layoutReady, scale, viewMemory, zoomMode]);
 
     // Preserve the document position at the viewport centre when zoom or the
     // measured base page size changes the virtual row stride.
@@ -1677,18 +1706,18 @@ export const PdfViewerContainer = memo(
     // Remember the last viewed page for each PDF path.
     useEffect(() => {
       if (
-        !pdfPath || numPages <= 0 || currentPage < 1 ||
+        !documentKey || numPages <= 0 || currentPage < 1 ||
         loadedDocumentGenerationRef.current !== documentGeneration
       ) return;
       try {
         window.localStorage.setItem(
-          lastPageStorageKey(pdfPath),
+          lastPageStorageKey(documentKey),
           String(currentPage),
         );
       } catch {
         // Storage can be unavailable; remembering the page is optional.
       }
-    }, [currentPage, documentGeneration, numPages, pdfPath]);
+    }, [currentPage, documentGeneration, numPages, documentKey]);
 
     const notifyClipboard = useCallback(
       (message: string) => {
@@ -2276,8 +2305,8 @@ export const PdfViewerContainer = memo(
             sidePanel={sidePanel}
             syncTexEnabled={scrollSync}
             canInvertSyncTex={Boolean(onSyncTexInverse)}
-            splitVertical={splitViewMode === "vertical"}
-            onToggleSplitView={handleToggleSplitView}
+            splitVertical={workspaceSplit ? workspaceSplit === "y" : splitViewMode === "vertical"}
+            onToggleSplitView={onWorkspaceSplit ?? handleToggleSplitView}
             onPageChange={handlePageChange}
             onZoomIn={handleZoomIn}
             onZoomOut={handleZoomOut}

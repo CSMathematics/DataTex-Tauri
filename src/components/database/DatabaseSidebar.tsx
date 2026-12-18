@@ -699,10 +699,10 @@ export const DatabaseSidebar = ({
       const parentDir = renameTarget.path.replace(/[\\/][^\\/]*$/, "");
       const newPath = `${parentDir}${separator}${newName}`;
 
+      const { moveLinkedSource } = await import("../../services/solutionMove");
+      if (await moveLinkedSource(renameTarget.path, newPath)) return;
       await renameFs(renameTarget.path, newPath);
       try {
-        // Keep an open editor tab pointing at the renamed file.
-        renameTab(renameTarget.path, newPath, newName);
         // The tree renders `resources` rows, so a disk-only rename would
         // disappear on the next reload.
         await invoke("update_cell_cmd", {
@@ -711,13 +711,15 @@ export const DatabaseSidebar = ({
           column: "path",
           value: newPath,
         });
-        await fetchResourcesForLoadedCollections();
       } catch (err) {
         // The file is already renamed on disk at this point. Put it back so the
         // tree and the filesystem never disagree.
         await renameFs(newPath, renameTarget.path).catch(() => undefined);
         throw err;
       }
+      // Move the open tab and local solution recovery only after both writes.
+      renameTab(renameTarget.path, newPath, newName);
+      await fetchResourcesForLoadedCollections();
     }, "database.renameFailed", "Rename failed: {{message}}");
 
     if (ok) {

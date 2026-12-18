@@ -68,6 +68,9 @@ impl DatabaseManager {
             include_str!("../../migrations/022_bibliography_federation.sql"), // 21
             include_str!("../../migrations/023_package_studio_presets.sql"), // 22
             include_str!("../../migrations/024_local_file_history.sql"), // 23
+            include_str!("../../migrations/025_tag_studio.sql"), // 24
+            include_str!("../../migrations/026_solution_files.sql"), // 25
+            include_str!("../../migrations/027_solution_details.sql"), // 26
         ];
 
         // `user_version` is the number of successfully applied entries in `schemas`.
@@ -172,11 +175,7 @@ impl DatabaseManager {
         &self,
         collection: &str,
     ) -> Result<Vec<Resource>, String> {
-        sqlx::query_as::<_, Resource>("SELECT * FROM resources WHERE collection = ?")
-            .bind(collection)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| e.to_string())
+        self.get_resources_by_collections(&[collection.to_owned()]).await
     }
 
     /// Batch fetch resources for multiple collections in a single query
@@ -201,7 +200,9 @@ impl DatabaseManager {
             q = q.bind(collection);
         }
 
-        q.fetch_all(&self.pool).await.map_err(|e| e.to_string())
+        let mut rows = q.fetch_all(&self.pool).await.map_err(|e| e.to_string())?;
+        crate::solutions::attach_links(&self.pool, collections, &mut rows).await?;
+        Ok(rows)
     }
 
     pub async fn create_collection(&self, collection: &Collection) -> Result<(), String> {
@@ -463,7 +464,15 @@ impl DatabaseManager {
     }
 
     pub async fn get_all_dependencies(&self) -> Result<Vec<(String, String, String)>, String> {
-        let rows = sqlx::query("SELECT source_id, target_id, relation_type FROM dependencies")
+        let rows = sqlx::query(
+            "SELECT source_id, target_id, relation_type FROM dependencies
+             UNION
+             SELECT owner.id, answer.id, s.kind
+             FROM solution_files s
+             JOIN resources owner ON owner.path=s.source_path AND owner.type='file'
+             JOIN resources answer ON answer.path=s.path AND answer.type='file'
+             WHERE NOT s.archived",
+        )
             .fetch_all(&self.pool)
             .await
             .map_err(|e| e.to_string())?;
@@ -557,8 +566,10 @@ mod tests {
             .await
             .expect("fresh schema should initialize");
 
-        assert_eq!(user_version(&pool).await, 23);
+        assert_eq!(user_version(&pool).await, 26);
         for table in [
+            "solution_details",
+            "solution_files",
             "resources",
             "resource_files",
             "resource_documents",
@@ -651,7 +662,7 @@ mod tests {
             .await
             .expect("idempotent replay should succeed");
 
-        assert_eq!(user_version(&pool).await, 23);
+        assert_eq!(user_version(&pool).await, 26);
         let title: (String,) =
             sqlx::query_as("SELECT title FROM resources WHERE id = 'legacy-resource'")
                 .fetch_one(&pool)
@@ -675,7 +686,7 @@ mod tests {
             .await
             .expect("legacy sentinel should replay safely");
 
-        assert_eq!(user_version(&pool).await, 23);
+        assert_eq!(user_version(&pool).await, 26);
     }
 
     #[tokio::test]
@@ -684,7 +695,7 @@ mod tests {
         DatabaseManager::init_schema(&pool)
             .await
             .expect("initial schema");
-        sqlx::query("PRAGMA user_version = 24")
+        sqlx::query("PRAGMA user_version = 27")
             .execute(&pool)
             .await
             .expect("simulate newer application schema");
@@ -694,7 +705,7 @@ mod tests {
             .expect_err("newer schema must be rejected");
 
         assert!(error.to_string().contains("newer than supported"));
-        assert_eq!(user_version(&pool).await, 24);
+        assert_eq!(user_version(&pool).await, 27);
     }
 
     #[tokio::test]
@@ -724,6 +735,7 @@ mod tests {
             title: Some("Original".into()),
             content_hash: Some("one".into()),
             metadata: Some(json!({"revision": 1})),
+            solution_links: Vec::new(),
             created_at: None,
             updated_at: None,
         };
@@ -886,7 +898,7 @@ mod tests {
             .await
             .expect("safe JSON backfill");
 
-        assert_eq!(user_version(&pool).await, 23);
+        assert_eq!(user_version(&pool).await, 26);
         let existing_description: (Option<String>,) = sqlx::query_as(
             "SELECT file_description FROM resource_files WHERE resource_id = 'existing-file'",
         )
@@ -1029,6 +1041,250 @@ mod tests {
         .await
         .expect("existing row after repeat");
         assert_eq!(existing_after_repeat.0.as_deref(), Some("keep typed data"));
+        assert_eq!(user_version(&pool).await, 26);
+    }
+
+    #[tokio::test]
+    async fn tag_studio_migration_merges_legacy_tags_and_replays_safely() {
+        let pool = in_memory_pool().await;
+        let legacy_schemas = [
+            include_str!("../../migrations/init.sql"),
+            include_str!("../../migrations/002_common_infrastructure.sql"),
+            include_str!("../../migrations/003_resource_files.sql"),
+            include_str!("../../migrations/004_resource_documents.sql"),
+            include_str!("../../migrations/005_resource_tables.sql"),
+            include_str!("../../migrations/006_resource_figures.sql"),
+            include_str!("../../migrations/007_resource_commands.sql"),
+            include_str!("../../migrations/008_resource_packages.sql"),
+            include_str!("../../migrations/009_resource_preambles.sql"),
+            include_str!("../../migrations/010_resource_classes.sql"),
+            include_str!("../../migrations/012_resource_bibliographies.sql"),
+            include_str!("../../migrations/013_resource_dtx_ins.sql"),
+            include_str!("../../migrations/014_json_metadata_backfill.sql"),
+            include_str!("../../migrations/015_preserve_exercise_types.sql"),
+            include_str!("../../migrations/016_bibliography_core.sql"),
+            include_str!("../../migrations/017_bibliography_tags.sql"),
+            include_str!("../../migrations/018_bibliography_fts_history.sql"),
+            include_str!("../../migrations/019_bibliography_notes.sql"),
+            include_str!("../../migrations/020_bibliography_attachments.sql"),
+            include_str!("../../migrations/021_bibliography_pdf_annotations.sql"),
+            include_str!("../../migrations/022_bibliography_federation.sql"),
+            include_str!("../../migrations/023_package_studio_presets.sql"),
+            include_str!("../../migrations/024_local_file_history.sql"),
+        ];
+        for (i, script) in legacy_schemas.iter().enumerate() {
+            DatabaseManager::apply_migration(&pool, i + 1, script)
+                .await
+                .expect("legacy schema migration");
+        }
         assert_eq!(user_version(&pool).await, 23);
+
+        sqlx::query("INSERT INTO collections (name, type) VALUES ('db', 'files')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, path, kind, title) in [
+            ("r-file", "/a.tex", "file", "A"),
+            ("r-doc", "/doc.tex", "document", "Doc"),
+            ("r-class", "/c.cls", "class", "Class"),
+            ("r-bib", "/refs.bib", "bibliography", "Refs"),
+        ] {
+            sqlx::query(
+                "INSERT INTO resources (id, path, type, collection, title) VALUES (?, ?, ?, 'db', ?)",
+            )
+            .bind(id)
+            .bind(path)
+            .bind(kind)
+            .bind(title)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO resource_files (resource_id, file_type_id) VALUES ('r-file', 'exercise')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO resource_documents (resource_id, title) VALUES ('r-doc', 'Doc')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO resource_classes (resource_id, name) VALUES ('r-class', 'Class')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for tag in ["Algebra", "hard"] {
+            sqlx::query("INSERT INTO custom_tags (tag) VALUES (?)")
+                .bind(tag)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (resource, tag) in [
+            ("r-file", "Algebra"),
+            ("r-file", "hard"),
+            ("r-doc", "Algebra"),
+            ("r-class", "hard"),
+        ] {
+            let table = match resource {
+                "r-file" => "resource_file_tags",
+                "r-doc" => "resource_document_tags",
+                _ => "resource_class_tags",
+            };
+            sqlx::query(&format!(
+                "INSERT INTO {table} (resource_id, tag) VALUES (?, ?)"
+            ))
+            .bind(resource)
+            .bind(tag)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO bib_sources (id, resource_id, source_kind, path, parse_status)
+             VALUES ('bib-src', 'r-bib', 'file', '/refs.bib', 'ok')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO bib_entries (id, source_id, entry_type, citation_key, title)
+             VALUES ('bib-e1', 'bib-src', 'article', 'key1', 'Title')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO bib_tags (id, name, color) VALUES
+             ('bt-alg', 'Algebra', '#123456'),
+             ('bt-review', 'Needs Review', NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO bib_entry_tags (entry_id, tag_id) VALUES
+             ('bib-e1', 'bt-alg'), ('bib-e1', 'bt-review')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Apply migration 025.
+        DatabaseManager::init_schema(&pool)
+            .await
+            .expect("tag studio migration");
+        assert_eq!(user_version(&pool).await, 26);
+
+        let assert_state = |pool: Pool<Sqlite>| async move {
+            let tags: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT id, name_key, color FROM tags ORDER BY name_key",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                tags.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
+                vec!["algebra", "hard", "needs review"]
+            );
+            let algebra_color = tags
+                .iter()
+                .find(|t| t.1 == "algebra")
+                .and_then(|t| t.2.clone());
+            assert!(algebra_color.is_some());
+
+            let assignments: Vec<(String, String)> = sqlx::query_as(
+                "SELECT rt.resource_id, t.name_key
+                 FROM resource_tags rt JOIN tags t ON t.id = rt.tag_id
+                 ORDER BY rt.resource_id, t.name_key",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                assignments,
+                vec![
+                    ("r-class".to_string(), "hard".to_string()),
+                    ("r-doc".to_string(), "algebra".to_string()),
+                    ("r-file".to_string(), "algebra".to_string()),
+                    ("r-file".to_string(), "hard".to_string()),
+                ]
+            );
+
+            let bib_assignments: Vec<(String, String)> = sqlx::query_as(
+                "SELECT et.entry_id, t.name_key
+                 FROM bib_entry_tags et JOIN tags t ON t.id = et.tag_id
+                 ORDER BY t.name_key",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                bib_assignments,
+                vec![
+                    ("bib-e1".to_string(), "algebra".to_string()),
+                    ("bib-e1".to_string(), "needs review".to_string()),
+                ]
+            );
+
+            let (total, files, documents, classes, bib_entries): (i64, i64, i64, i64, i64) =
+                sqlx::query_as(
+                    "SELECT total, files, documents, classes, bib_entries
+                     FROM v_tag_counts WHERE tag_id = (SELECT id FROM tags WHERE name_key = 'algebra')",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!((total, files, documents, classes, bib_entries), (2, 1, 1, 0, 1));
+        };
+
+        assert_state(pool.clone()).await;
+
+        // Replay all migrations from an unversioned database (legacy zero).
+        sqlx::query("PRAGMA user_version = 0")
+            .execute(&pool)
+            .await
+            .unwrap();
+        DatabaseManager::init_schema(&pool)
+            .await
+            .expect("replay migrations");
+        assert_eq!(user_version(&pool).await, 26);
+        assert_state(pool.clone()).await;
+
+        // Replay 025 a second time directly.
+        DatabaseManager::apply_migration(
+            &pool,
+            24,
+            include_str!("../../migrations/025_tag_studio.sql"),
+        )
+        .await
+        .expect("repeat migration 025");
+        assert_state(pool.clone()).await;
+
+        // A rename done after migration must survive a replay of 025.
+        sqlx::query("UPDATE tags SET name = 'Higher Algebra', name_key = 'higher algebra' WHERE name_key = 'algebra'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        DatabaseManager::apply_migration(
+            &pool,
+            24,
+            include_str!("../../migrations/025_tag_studio.sql"),
+        )
+        .await
+        .expect("repeat after rename");
+        let algebra_names: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM tags WHERE name_key IN ('algebra', 'higher algebra') ORDER BY name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(algebra_names, vec!["Higher Algebra".to_string()]);
     }
 }

@@ -80,6 +80,13 @@ function sanitizeSnapEnvironment(source) {
 }
 
 const { env, sanitized } = sanitizeSnapEnvironment(process.env);
+
+// On Linux without FUSE, linuxdeploy cannot mount the AppImage tooling.
+// Extract-and-run mode works without FUSE. Keep existing user values.
+if (process.platform === "linux" && process.argv[2] === "build") {
+  env.APPIMAGE_EXTRACT_AND_RUN ??= "1";
+  env.NO_STRIP ??= "true";
+}
 if (sanitized) {
   console.warn(
     "[DataTeX] Snap-hosted terminal detected; using host GTK/GStreamer libraries for Tauri.",

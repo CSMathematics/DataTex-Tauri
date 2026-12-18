@@ -268,6 +268,11 @@ export function useProjectFiles({
         const separator = node.path.includes("\\") ? "\\" : "/";
         const newPath = `${parentDir}${separator}${newName}`;
 
+        const { moveLinkedSource } = await import("../services/solutionMove");
+        if (node.type === "file" && await moveLinkedSource(node.path, newPath)) {
+          void reloadProjectFiles(projectRootsRef.current);
+          return;
+        }
         await renameFs(node.path, newPath);
 
         if (node.type === "file") {
@@ -321,6 +326,11 @@ export function useProjectFiles({
 
         if (sourcePath === newPath) return;
 
+        const { moveLinkedSource } = await import("../services/solutionMove");
+        if (await moveLinkedSource(sourcePath, newPath)) {
+          void reloadProjectFiles(projectRootsRef.current);
+          return;
+        }
         await renameFs(sourcePath, newPath);
 
         // Update tabs if open

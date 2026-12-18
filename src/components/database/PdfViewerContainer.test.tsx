@@ -10,6 +10,7 @@ import i18n from "../../i18n";
 
 const SOURCES = [
   "./PdfViewerContainer.tsx",
+  "./PdfPreview.tsx",
   "./ResourceInspector.tsx",
   "../../components/settings/PdfViewerSettings.tsx",
 ];

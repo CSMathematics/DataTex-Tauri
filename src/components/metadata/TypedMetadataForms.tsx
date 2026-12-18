@@ -11,6 +11,8 @@ import {
 } from "@mantine/core";
 
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
+import { useDatabaseStore } from "../../stores/databaseStore";
+import { useTranslation } from "react-i18next";
 import { readPreambleReference } from "../../data/preambles";
 import { FilePreambleField } from "../preambles/FilePreambleField";
 import type { FileMetadata } from "../../types/typedMetadata";
@@ -204,6 +206,13 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
   collectionName,
 }) => {
   const [metadata, setMetadata] = useState<FileMetadata>(initialMetadata);
+  const { t } = useTranslation();
+  // Keep the read-only flag live without reinitializing unrelated form edits.
+  const resource = useDatabaseStore((state) =>
+    state.allLoadedResources.find((row) => row.id === resourceId) ??
+    state.resources.find((row) => row.id === resourceId));
+  const owned = resource?.solutionLinks?.filter((item) => item.sourcePath === resource.path);
+  const managed = owned ? owned.length > 0 : resource?.metadata?.solutionManaged ?? metadata.solutionManaged;
 
   // The backend returns the canonical snapshot after save. Keep the form's
   // local editing buffer aligned when that snapshot (or the resource) changes.
@@ -342,25 +351,17 @@ export const FileMetadataForm: React.FC<FileMetadataFormProps> = ({
       />
 
       <Checkbox
-        label="Solved / Prooved"
-        checked={metadata.solvedProoved || false}
-        onChange={(e) => handleChange("solvedProoved", e.currentTarget.checked)}
+        label={t("database.columns.solvedProoved")}
+        disabled={managed}
+        checked={managed ? (owned?.some((item) => item.finalized && !item.archived) ?? !!metadata.solvedProoved)
+          : metadata.solutionManaged ? false : !!metadata.solvedProoved}
+        onChange={(e) => {
+          const next = { ...metadata, solutionManaged: false, solvedProoved: e.currentTarget.checked };
+          setMetadata(next);
+          onChange?.(next);
+        }}
       />
 
-      {/* Custom Tags - Freeform Creatable */}
-      <CreatableMultiSelect
-        label="Custom Tags"
-        placeholder="Type and create custom tags..."
-        data={(metadata.customTags || []).map((tag) => ({
-          id: tag,
-          name: tag,
-        }))}
-        value={metadata.customTags || []}
-        onChange={(value) =>
-          handleChange("customTags", value.length > 0 ? value : undefined)
-        }
-        onCreate={async (name) => ({ id: name, name })} // Freeform - no backend
-      />
     </Stack>
   );
 };

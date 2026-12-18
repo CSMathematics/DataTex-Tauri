@@ -47,7 +47,8 @@ import {
   faChevronDown,
 } from "@fortawesome/free-solid-svg-icons";
 import { EmptyState } from "../ui";
-import { useDatabaseStore } from "../../stores/databaseStore";
+import { useDatabaseStore, type Resource } from "../../stores/databaseStore";
+import { solutionColumns, solutionInfo, type OpenSolution } from "./solutionLinks";
 import { useSettingsStore } from "../../stores/settingsStore";
 import {
   useInsertBasketStore,
@@ -56,6 +57,11 @@ import {
 import { NewDocumentFromBasketModal } from "./NewDocumentFromBasketModal";
 import { markPerf } from "../../services/perfMarks";
 import { useTypedMetadataStore } from "../../stores/typedMetadataStore";
+import { useTagStore } from "../../stores/tagStore";
+import { TagFilterBar } from "../tags/TagFilterBar";
+import { BulkTagMenu } from "../tags/BulkTagMenu";
+import { TagCellEditor } from "../tags/TagCellEditor";
+import { filterResourcesByTags } from "./tagFiltering";
 import { invoke } from "@tauri-apps/api/core";
 import {
   KIND_OPTIONS,
@@ -72,6 +78,7 @@ const VisualGraphView = React.lazy(() =>
 );
 
 interface DatabaseViewProps {
+  onOpenSolution?: OpenSolution;
   onOpenFile?: (path: string) => void;
   onOpenTemplateModal?: () => void;
   canInsert?: boolean;
@@ -93,6 +100,7 @@ interface SortState {
 export const DatabaseView = React.memo(
   ({
     onOpenFile,
+    onOpenSolution,
     onOpenTemplateModal,
     canInsert,
     insertTargetTitle,
@@ -145,6 +153,12 @@ export const DatabaseView = React.memo(
     const documentTypes = useTypedMetadataStore((state) => state.documentTypes);
     const tableTypes = useTypedMetadataStore((state) => state.tableTypes);
     const figureTypes = useTypedMetadataStore((state) => state.figureTypes);
+    const tagCatalog = useTagStore((state) => state.tags);
+    const resourceTags = useTagStore((state) => state.resourceTags);
+    const loadTags = useTagStore((state) => state.loadTags);
+    const loadResourceTags = useTagStore((state) => state.loadResourceTags);
+    const tagFilter = useTagStore((state) => state.tableTagFilter);
+    const setTagFilter = useTagStore((state) => state.setTableTagFilter);
 
     // Lookup maps for quick ID-to-name conversion
     const lookupMaps = useMemo(
@@ -175,6 +189,11 @@ export const DatabaseView = React.memo(
     // Helper function to convert ID(s) to name(s) for display and filtering
     const getDisplayValue = useCallback(
       (colKey: string, rawValue: any): string => {
+        if (colKey === "solvedProoved" && typeof rawValue === "boolean") {
+          return t(rawValue ? "solution.solved" : "solution.unsolved");
+        }
+        if (colKey === "solutionState" && rawValue) return t(`solution.${rawValue}`);
+        if (rawValue === 0) return "0";
         if (!rawValue) return "";
 
         const lookupMap = lookupMaps[colKey as keyof typeof lookupMaps];
@@ -194,7 +213,7 @@ export const DatabaseView = React.memo(
         // Handle single value (fieldId, fileTypeId, etc.)
         return lookupMap.get(rawValue) || rawValue;
       },
-      [lookupMaps],
+      [lookupMaps, t],
     );
 
     const [globalSearch, setGlobalSearch] = useState("");
@@ -239,7 +258,7 @@ export const DatabaseView = React.memo(
       const saved = loadColumnPreferences().visibleColumns;
       return saved.length > 0
         ? saved
-        : ["title", "collection", "kind", "fieldId", "chapters", "difficulty"];
+        : ["title", "collection", "kind", "fieldId", "chapters", "difficulty", "solutionState", "solutionCount"];
     });
 
     // Save preferences when they change
@@ -261,6 +280,11 @@ export const DatabaseView = React.memo(
 
       loadData();
     }, [loadedCollections]);
+
+    useEffect(() => {
+      void loadTags();
+      void loadResourceTags();
+    }, [loadedCollections, loadTags, loadResourceTags]);
 
     useEffect(() => {
       // Scroll to active resource when switching to table view or changing selection
@@ -290,7 +314,10 @@ export const DatabaseView = React.memo(
       if (kindFilter && kindFilter !== "all") {
         result = result.filter((r) => r.kind === kindFilter);
       }
-      return result;
+      return result.map((row) => {
+        const computed = solutionColumns(row);
+        return Object.keys(computed).length ? { ...row, metadata: { ...row.metadata, ...computed } } : row;
+      });
     }, [allLoadedResources, kindFilter]);
 
     // Scan all resources to find all unique metadata keys
@@ -373,12 +400,17 @@ export const DatabaseView = React.memo(
               resource.collection,
               resource.path,
               JSON.stringify(resource.metadata ?? {}),
+              getDisplayValue("solutionState", resource.metadata?.solutionState),
+              resource.solutionLinks?.map((link) => `${link.title} ${link.method ?? ""}`).join(" "),
+              (resourceTags[resource.id] || [])
+                .map((tag) => tag.name)
+                .join(" "),
             ]
               .join("\0")
               .toLowerCase(),
           ]),
         ),
-      [filteredByKind],
+      [filteredByKind, resourceTags, getDisplayValue],
     );
 
     const filteredData = useMemo(() => {
@@ -392,6 +424,9 @@ export const DatabaseView = React.memo(
         if (col === "kind") return row.kind;
         return row.metadata?.[col];
       };
+
+      // 0. Tag filter (AND / OR / NOT) runs before column filters.
+      result = filterResourcesByTags(result, resourceTags, tagFilter);
 
       // 1. Global Search
       if (deferredGlobalSearch) {
@@ -416,6 +451,9 @@ export const DatabaseView = React.memo(
         result = [...result].sort((a, b) => {
           const rawA = getRawValue(a, sort.column!);
           const rawB = getRawValue(b, sort.column!);
+          if (typeof rawA === "number" && typeof rawB === "number") {
+            return sort.direction === "asc" ? rawA - rawB : rawB - rawA;
+          }
 
           const valA = getDisplayValue(sort.column!, rawA).toLowerCase();
           const valB = getDisplayValue(sort.column!, rawB).toLowerCase();
@@ -434,6 +472,8 @@ export const DatabaseView = React.memo(
       sort,
       globalSearchText,
       getDisplayValue,
+      tagFilter,
+      resourceTags,
     ]);
 
     // Runs after the rows are in the DOM, before the browser paints them.
@@ -511,12 +551,14 @@ export const DatabaseView = React.memo(
     }, [onAddToDocument, basketItems]);
 
     const openRow = useCallback(
-      (path: string) => {
-        if (!onOpenFile) return;
+      (row: Resource) => {
+        const { path } = row;
         markPerf("db:open-dispatch", { path });
-        onOpenFile(path);
+        const answer = solutionInfo(row).answer;
+        if (answer && onOpenSolution) onOpenSolution(answer.sourcePath, answer.id);
+        else onOpenFile?.(path);
       },
-      [onOpenFile],
+      [onOpenFile, onOpenSolution],
     );
 
     // Roving tabindex: only one row is a tab stop. Arrow keys move between rows.
@@ -548,7 +590,8 @@ export const DatabaseView = React.memo(
     );
 
     const handleRowClick = useCallback(
-      (id: string, path: string, event: React.MouseEvent) => {
+      (row: Resource, event: React.MouseEvent) => {
+        const { id } = row;
         // Multi-selection logic
         if (event.ctrlKey || event.metaKey) {
           setSelectedIds((prev) => {
@@ -585,12 +628,9 @@ export const DatabaseView = React.memo(
           markPerf("db:selected", { id });
         }
 
-        if (onOpenFile && !event.ctrlKey && !event.shiftKey) {
-          markPerf("db:open-dispatch", { path });
-          onOpenFile(path);
-        }
+        if (!event.ctrlKey && !event.metaKey && !event.shiftKey) openRow(row);
       },
-      [selectResource, onOpenFile, filteredData, lastClickedId],
+      [selectResource, openRow, filteredData, lastClickedId],
     );
 
     const activeResource = useMemo(
@@ -627,10 +667,8 @@ export const DatabaseView = React.memo(
     }, [activeResourceId, deleteResource, t]);
 
     const handleOpenInEditor = useCallback(() => {
-      if (activeResource && onOpenFile) {
-        onOpenFile(activeResource.path);
-      }
-    }, [activeResource, onOpenFile]);
+      if (activeResource) openRow(activeResource);
+    }, [activeResource, openRow]);
 
     const createFileWithContent = async (content: string) => {
       const collection = loadedCollections[0];
@@ -823,6 +861,10 @@ export const DatabaseView = React.memo(
                     </ActionIcon>
                   </Tooltip>
                 </>
+              )}
+
+              {viewMode === "table" && selectedIds.size > 0 && (
+                <BulkTagMenu selectedIds={Array.from(selectedIds)} />
               )}
 
               {/* Column Visibility */}
@@ -1036,6 +1078,20 @@ export const DatabaseView = React.memo(
             minHeight: 0,
           }}
         >
+          {viewMode === "table" && (
+            <Box
+              p="xs"
+              style={{
+                borderBottom: "1px solid var(--mantine-color-default-border)",
+              }}
+            >
+              <TagFilterBar
+                tags={tagCatalog}
+                filter={tagFilter}
+                onChange={setTagFilter}
+              />
+            </Box>
+          )}
           {viewMode === "graph" ? (
             <React.Suspense
               fallback={
@@ -1046,7 +1102,7 @@ export const DatabaseView = React.memo(
                 </Box>
               }
             >
-              <VisualGraphView onOpenFile={onOpenFile} />
+              <VisualGraphView onOpenFile={onOpenFile} onOpenSolution={onOpenSolution} />
             </React.Suspense>
           ) : (
             <>
@@ -1195,11 +1251,12 @@ export const DatabaseView = React.memo(
                             setFocusRowId(row.id);
                             if (isLatexResource) preloadLocalMonaco();
                           }}
-                          onClick={(e) => handleRowClick(row.id, row.path, e)}
+                          onClick={(e) => handleRowClick(row, e)}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (e.key === "Enter") {
                               e.preventDefault();
-                              openRow(row.path);
+                              openRow(row);
                               return;
                             }
                             if (
@@ -1260,10 +1317,62 @@ export const DatabaseView = React.memo(
                             else if (col.key === "collection")
                               rawVal = row.collection;
                             else if (col.key === "kind") rawVal = row.kind;
+                            else if (col.key === "customTags")
+                              rawVal =
+                                resourceTags[row.id]?.map((tag) => tag.name) ||
+                                row.metadata?.[col.key];
                             else rawVal = row.metadata?.[col.key];
 
                             // Convert to display value using lookup maps
                             const displayVal = getDisplayValue(col.key, rawVal);
+
+                            if (col.key === "solutionState" && displayVal) {
+                              return <Table.Td key={col.key}>
+                                <Badge size="sm" variant="light" color={
+                                  ["complete", "final"].includes(rawVal) ? "teal" :
+                                  ["inProgress", "draft"].includes(rawVal) ? "blue" : "gray"
+                                }>{displayVal}</Badge>
+                              </Table.Td>;
+                            }
+                            if (col.key === "solutionCount" && rawVal != null && onOpenSolution) {
+                              return <Table.Td key={col.key}>
+                                <Button size="compact-xs" variant="subtle"
+                                  aria-label={`${t("database.columns.solutionCount")}: ${displayVal} · ${row.title || filename}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    selectResource(row.id);
+                                    const { preferred, final, active } = solutionInfo(row);
+                                    onOpenSolution(row.path, (preferred ?? final[0] ?? active[0])?.id);
+                                  }}>{displayVal}</Button>
+                              </Table.Td>;
+                            }
+                            if (col.key === "customTags") {
+                              const names: string[] =
+                                resourceTags[row.id]?.map((tag) => tag.name) ||
+                                ((row.metadata?.customTags as string[] | undefined) || []);
+                              return (
+                                <Table.Td key={`${row.id}-${col.key}`}>
+                                  <TagCellEditor
+                                    resourceId={row.id}
+                                    value={names}
+                                    onTagClick={(name) => {
+                                      const key = name.trim().toLowerCase();
+                                      setTagFilter({
+                                        ...tagFilter,
+                                        allOf: tagFilter.allOf.includes(name)
+                                          ? tagFilter.allOf.filter((v) => v !== name)
+                                          : tagFilter.allOf.some(
+                                                (v) =>
+                                                  v.trim().toLowerCase() === key,
+                                              )
+                                            ? tagFilter.allOf
+                                            : [...tagFilter.allOf, name],
+                                      });
+                                    }}
+                                  />
+                                </Table.Td>
+                              );
+                            }
 
                             return (
                               <Table.Td key={`${row.id}-${col.key}`}>

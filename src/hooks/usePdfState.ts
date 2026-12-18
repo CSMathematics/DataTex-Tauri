@@ -92,18 +92,6 @@ export function usePdfState({
       pdfLoadStatus.path !== expectedPdfPath ||
       pdfLoadStatus.version !== pdfRefreshTrigger ||
       pdfLoadStatus.status === "loading");
-  const [syncTexCoords, setSyncTexCoords] = useState<{
-    page: number;
-    x: number;
-    y: number;
-    requestId?: number;
-  } | null>(null);
-  const syncTexRequestIdRef = useRef(0);
-  useLayoutEffect(() => {
-    setSyncTexCoords(null);
-    return () => { syncTexRequestIdRef.current++; };
-  }, [activeTab?.id, isTexFile, pdfRefreshTrigger]);
-
   useEffect(() => {
     let cancelled = false;
 
@@ -191,13 +179,34 @@ export function usePdfState({
     pdfRefreshTrigger,
   ]);
 
+  const sync = usePdfSync(
+    isTexFile ? activeTab?.id : null, pdfRefreshTrigger, loadedPdfRef,
+    setCompileError, onRequirePanelOpen,
+  );
+  return { pdfPath: expectedPdfPath, pdfUrl, pdfLoading, ...sync };
+}
+
+/** A native preview is already validated and needs no filesystem polling. */
+export function usePdfSync(
+  texPath: string | null,
+  revision: number,
+  loaded: React.RefObject<{ path: string } | null> | null,
+  setCompileError: UsePdfStateOptions["setCompileError"],
+  onRequirePanelOpen?: () => void,
+) {
+  const [syncTexCoords, setSyncTexCoords] = useState<UsePdfStateReturn["syncTexCoords"]>(null);
+  const syncTexRequestIdRef = useRef(0);
+  useLayoutEffect(() => {
+    setSyncTexCoords(null);
+    return () => { syncTexRequestIdRef.current++; };
+  }, [texPath, revision]);
+
   const handleSyncTexForward = useCallback(
     async (line: number, column: number) => {
-      if (!activeTab || !activeTab.id || !isTexFile) return;
+      if (!texPath) return;
       const requestId = ++syncTexRequestIdRef.current;
 
       try {
-        const texPath = activeTab.id;
         const pdfPath = toPdfPath(texPath);
         if (!pdfPath) return;
         const lastSlash = texPath.lastIndexOf(
@@ -205,7 +214,7 @@ export function usePdfState({
         );
         const cwd = texPath.substring(0, lastSlash);
 
-        const pdfExists = loadedPdfRef.current?.path === pdfPath || await exists(pdfPath);
+        const pdfExists = !loaded || loaded.current?.path === pdfPath || await exists(pdfPath);
         if (requestId !== syncTexRequestIdRef.current) return;
 
         if (!pdfExists) {
@@ -255,7 +264,7 @@ export function usePdfState({
         }
       }
     },
-    [activeTab?.id, isTexFile, setCompileError, onRequirePanelOpen],
+    [texPath, loaded, setCompileError, onRequirePanelOpen],
   );
 
   const handleSyncTexInverse = useCallback(
@@ -264,11 +273,10 @@ export function usePdfState({
       x: number,
       y: number,
     ): Promise<{ file: string; line: number } | null> => {
-      if (!activeTab || !activeTab.id || !isTexFile) return null;
+      if (!texPath) return null;
       const requestId = ++syncTexRequestIdRef.current;
 
       try {
-        const texPath = activeTab.id;
         const pdfPath = toPdfPath(texPath);
         if (!pdfPath) return null;
         const lastSlash = texPath.lastIndexOf(
@@ -299,13 +307,10 @@ export function usePdfState({
         return null;
       }
     },
-    [activeTab?.id, isTexFile],
+    [texPath],
   );
 
   return {
-    pdfPath: expectedPdfPath,
-    pdfUrl,
-    pdfLoading,
     syncTexCoords,
     setSyncTexCoords,
     handleSyncTexForward,

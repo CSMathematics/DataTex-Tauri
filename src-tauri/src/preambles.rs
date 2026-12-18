@@ -134,6 +134,22 @@ pub fn has_document_start(content: &str) -> bool {
     has_document_boundary(content, "\\begin")
 }
 
+/// Keep the original line endings and ignore commented-out document starts.
+pub fn embedded_preamble(source: &str) -> Option<&str> {
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let code = uncommented_line(line);
+        for (index, _) in code.match_indices("\\begin") {
+            if code[index + "\\begin".len()..].trim_start().starts_with("{document}") {
+                let prefix = &source[..offset + index];
+                return has_document_class(prefix).then_some(prefix.trim_end());
+            }
+        }
+        offset += line.len();
+    }
+    None
+}
+
 /// Validates LaTeX that is meant to be used as a preamble. The Preambles
 /// Manager calls this before a test compile and before saving.
 pub fn validate_preamble(content: &str) -> Result<(), String> {

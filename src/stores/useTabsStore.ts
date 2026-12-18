@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
+import { moveSolutionRecovery } from "../services/solutionRecovery";
 
 // Re-export the AppTab type for external use
 export interface AppTab {
@@ -17,6 +18,8 @@ export interface AppTab {
   tableName?: string;
   language?: string;
   isDirty?: boolean;
+  /** Editing a draft is a view of this tab, not another source document. */
+  solutionMode?: { locked: boolean };
   gitData?: {
     repoPath: string;
     filePath: string;
@@ -51,6 +54,8 @@ interface TabsState {
   closeTab: (id: string) => boolean; // returns false if needs confirmation
   closeTabsById: (ids: string[]) => void;
   setActiveTab: (id: string) => void;
+  toggleSolutionMode: (id: string) => void;
+  toggleSourceLock: (id: string) => void;
   updateTabContent: (id: string, content: string) => void;
   markDirty: (id: string, isDirty: boolean) => void;
   renameTab: (oldId: string, newId: string, newTitle: string) => void;
@@ -173,6 +178,22 @@ export const useTabsStore = create<TabsState>()(
       }
     },
 
+    toggleSolutionMode: (id) => set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === "editor" && /\.tex$/i.test(tab.title)
+          ? { ...tab, solutionMode: tab.solutionMode ? undefined : { locked: true } }
+          : tab,
+      ),
+    })),
+
+    toggleSourceLock: (id) => set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.solutionMode
+          ? { ...tab, solutionMode: { locked: !tab.solutionMode.locked } }
+          : tab,
+      ),
+    })),
+
     // Update tab content (used when syncing from editor)
     updateTabContent: (id: string, content: string) => {
       set((state) => ({
@@ -191,6 +212,7 @@ export const useTabsStore = create<TabsState>()(
 
     // Rename tab (used after file rename)
     renameTab: (oldId: string, newId: string, newTitle: string) => {
+      if (/\.tex$/i.test(oldId)) moveSolutionRecovery(oldId, newId);
       const { activeTabId } = get();
       set((state) => ({
         tabs: state.tabs.map((t) =>
