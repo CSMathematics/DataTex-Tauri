@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Modal,
   Stack,
@@ -22,11 +23,13 @@ export const AgentEditor: React.FC<AgentEditorProps> = ({
   onClose,
   agentToEdit,
 }) => {
+  const { t } = useTranslation();
   const { createAgent, updateAgent } = useAIStore();
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
+  const [touchedName, setTouchedName] = useState(false);
 
   useEffect(() => {
     if (agentToEdit) {
@@ -36,26 +39,36 @@ export const AgentEditor: React.FC<AgentEditorProps> = ({
     } else {
       setName("");
       setDescription("");
-      setSystemPrompt("You are a helpful AI assistant specialized in...");
+      setSystemPrompt("");
     }
+    setTouchedName(false);
   }, [agentToEdit, opened]);
 
-  const handleSave = () => {
-    if (!name.trim()) return;
+  const nameError = !name.trim() && touchedName;
+  const canSave = name.trim().length > 0;
+
+  const handleSave = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setTouchedName(true);
+    if (!canSave) return;
+
+    const trimmedName = name.trim();
+    const trimmedDescription = description.trim();
+    const trimmedPrompt = systemPrompt.trim();
 
     if (agentToEdit) {
       updateAgent({
         ...agentToEdit,
-        name,
-        description,
-        systemPrompt,
+        name: trimmedName,
+        description: trimmedDescription,
+        systemPrompt: trimmedPrompt,
       });
     } else {
       createAgent({
         id: uuidv4(),
-        name,
-        description,
-        systemPrompt,
+        name: trimmedName,
+        description: trimmedDescription,
+        systemPrompt: trimmedPrompt,
       });
     }
     onClose();
@@ -65,39 +78,53 @@ export const AgentEditor: React.FC<AgentEditorProps> = ({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={agentToEdit ? "Edit Agent" : "Create New Agent"}
+      title={agentToEdit ? t("ai.agentEditor.editTitle") : t("ai.agentEditor.createTitle")}
       size="lg"
+      centered
     >
-      <Stack>
-        <TextInput
-          label="Name"
-          placeholder="e.g., Geometry Expert"
-          value={name}
-          onChange={(e) => setName(e.currentTarget.value)}
-          required
-        />
-        <TextInput
-          label="Description"
-          placeholder="Short description of what this agent does"
-          value={description}
-          onChange={(e) => setDescription(e.currentTarget.value)}
-        />
-        <Textarea
-          label="System Instructions"
-          placeholder="Describe the agent's persona and rules..."
-          minRows={6}
-          autosize
-          value={systemPrompt}
-          onChange={(e) => setSystemPrompt(e.currentTarget.value)}
-          description="The AI will follow these instructions. It also has access to database tools."
-        />
-        <Group justify="flex-end" mt="md">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={handleSave}>Save Agent</Button>
-        </Group>
-      </Stack>
+      <form onSubmit={handleSave} noValidate>
+        <Stack gap="sm">
+          <TextInput
+            label={t("ai.agentEditor.name")}
+            placeholder={t("ai.agentEditor.namePlaceholder")}
+            value={name}
+            onChange={(e) => {
+              setName(e.currentTarget.value);
+              if (!touchedName) setTouchedName(true);
+            }}
+            onBlur={() => setTouchedName(true)}
+            error={
+              nameError ? t("ai.agentEditor.nameRequired") : undefined
+            }
+            aria-required="true"
+            required
+            autoFocus
+          />
+          <TextInput
+            label={t("ai.agentEditor.description")}
+            placeholder={t("ai.agentEditor.descriptionPlaceholder")}
+            value={description}
+            onChange={(e) => setDescription(e.currentTarget.value)}
+          />
+          <Textarea
+            label={t("ai.agentEditor.systemInstructions")}
+            placeholder={t("ai.agentEditor.systemInstructionsPlaceholder")}
+            minRows={6}
+            autosize
+            value={systemPrompt}
+            onChange={(e) => setSystemPrompt(e.currentTarget.value)}
+            description={t("ai.agentEditor.systemInstructionsHint")}
+          />
+          <Group justify="flex-end" mt="xs" gap="xs">
+            <Button variant="default" type="button" onClick={onClose}>
+              {t("ai.cancel")}
+            </Button>
+            <Button type="submit" disabled={!canSave}>
+              {t("ai.agentEditor.save")}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
     </Modal>
   );
 };

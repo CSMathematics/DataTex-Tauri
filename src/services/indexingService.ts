@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useDatabaseStore } from "../stores/databaseStore";
-import { useAIStore } from "../stores/aiStore";
 import { notifications } from "@mantine/notifications";
+import { buildActiveEmbeddingConfig } from "./providerService";
 
 export const indexingService = {
   isIndexing: false,
@@ -58,26 +58,8 @@ export const indexingService = {
         return;
       }
 
-      // 2. Prepare Config
-      const aiState = useAIStore.getState();
-      const config = {
-        provider: aiState.provider,
-        api_key:
-          aiState.provider === "openai"
-            ? aiState.openaiKey
-            : aiState.provider === "gemini"
-              ? aiState.geminiKey
-              : undefined,
-        model:
-          aiState.provider === "openai"
-            ? aiState.openaiModel
-            : aiState.provider === "gemini"
-              ? aiState.geminiModel
-              : aiState.provider === "ollama"
-                ? aiState.ollamaModel
-                : undefined,
-        url: aiState.provider === "ollama" ? aiState.ollamaUrl : undefined,
-      };
+      // 2. Prepare Config (backend resolves keychain keys by provider id)
+      const config = buildActiveEmbeddingConfig();
 
       // 3. Invoke Rust Command
       // Note: passing the WHOLE file list might be large, but usually fine for a few thousand files.

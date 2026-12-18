@@ -1,4 +1,5 @@
 import { useAIStore, Message } from "../stores/aiStore";
+import { buildRuntimeProviderConfig } from "./providerService";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { notifications } from "@mantine/notifications";
@@ -19,24 +20,7 @@ export const aiProxy = {
     onStream: (chunk: string) => void,
   ): Promise<string> {
     const store = useAIStore.getState();
-    const config = {
-      provider: store.provider,
-      api_key:
-        store.provider === "openai"
-          ? store.openaiKey
-          : store.provider === "gemini"
-            ? store.geminiKey
-            : undefined,
-      model:
-        store.provider === "openai"
-          ? store.openaiModel
-          : store.provider === "gemini"
-            ? store.geminiModel
-            : store.provider === "ollama"
-              ? store.ollamaModel
-              : undefined,
-      url: store.provider === "ollama" ? store.ollamaUrl : undefined,
-    };
+    const config = buildRuntimeProviderConfig(store.provider);
 
     let fullResponse = "";
     const listeners: (() => void)[] = [];
@@ -142,16 +126,16 @@ export const aiProxy = {
 // Compatibility Shim for legacy components
 export const currentProvider = {
   getModels: async (): Promise<string[]> => {
-    // Return standard models for now until backend command is ready
-    return ["gpt-4o", "gpt-4-turbo", "gemini-1.5-flash", "llama3"];
+    const providerId = useAIStore.getState().provider;
+    try {
+      const { listProviderModels } = await import("./providerService");
+      return await listProviderModels(providerId);
+    } catch {
+      const { getProviderDefinition } = await import("./aiProviders");
+      return getProviderDefinition(providerId)?.suggestedModels ?? [];
+    }
   },
   chat: async (messages: Message[]): Promise<string> => {
-    // Call aiProxy.chat with the FULL history.
-    return await aiProxy.chat(messages, (_chunk) => {
-      // If we want to support streaming in the legacy UI, we'd need to emit events differently
-      // or rely on the fact that aiProxy.chat already emits global events which the Sidebar might listen to?
-      // Actually, the new Agent uses global events 'agent-thought', 'agent-response'.
-      // So even without this callback, the UI might update if it listens to those events.
-    });
+    return await aiProxy.chat(messages, (_chunk) => {});
   },
 };

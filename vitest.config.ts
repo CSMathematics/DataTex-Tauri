@@ -22,6 +22,7 @@ export default defineConfig({
       "src/components/metadata/**/*.test.{ts,tsx}",
       "src/services/**/*.test.{ts,tsx}",
       "src/data/**/*.test.{ts,tsx}",
+      "src/components/ai/**/*.test.{ts,tsx}",
     ],
   },
 });

@@ -1,0 +1,362 @@
+export type ProviderProtocol =
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "ollama"
+  | "mock";
+
+export type ProviderAuthType = "api-key" | "url" | "none";
+
+export type ProviderCategory =
+  | "frontier"
+  | "gateway"
+  | "local"
+  | "custom"
+  | "developer";
+
+export interface ProviderCapabilities {
+  chat: boolean;
+  tools: boolean;
+  embeddings: boolean;
+}
+
+export interface ProviderDefinition {
+  id: string;
+  name: string;
+  /** Optional i18n key for providers whose label should be translated. */
+  labelKey?: string;
+  aliases: string[];
+  protocol: ProviderProtocol;
+  authType: ProviderAuthType;
+  /** Keys are optional (e.g. local OpenAI-compatible servers). */
+  keyOptional?: boolean;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  suggestedModels: string[];
+  capabilities: ProviderCapabilities;
+  category: ProviderCategory;
+  popular?: boolean;
+  /** Whether the user may edit the base URL in provider settings. */
+  editableUrl?: boolean;
+  /** Whether the user may edit the provider display name. */
+  editableName?: boolean;
+  descriptionKey: string;
+}
+
+export interface ProviderConfigState {
+  model: string;
+  baseUrl?: string;
+  customName?: string;
+}
+
+export type EffortLevel = "auto" | "off" | "low" | "medium" | "high";
+
+export interface GenerationSettings {
+  effort: EffortLevel;
+  thinkingBudget?: number;
+  maxOutputTokens?: number;
+  showReasoning: boolean;
+}
+
+export interface RuntimeProviderConfig {
+  provider: string;
+  protocol: ProviderProtocol;
+  api_key?: string;
+  model?: string;
+  url?: string;
+  effort?: string;
+  thinking?: boolean;
+  thinking_budget?: number;
+  max_output_tokens?: number;
+  context_window?: number;
+}
+
+export const PROVIDER_CATEGORIES: ProviderCategory[] = [
+  "frontier",
+  "gateway",
+  "local",
+  "custom",
+  "developer",
+];
+
+export const PROVIDER_DEFINITIONS: ProviderDefinition[] = [
+  {
+    id: "openai",
+    name: "OpenAI",
+    aliases: ["gpt", "chatgpt", "codex"],
+    protocol: "openai",
+    authType: "api-key",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o",
+    suggestedModels: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3-mini"],
+    capabilities: { chat: true, tools: true, embeddings: true },
+    category: "frontier",
+    popular: true,
+    descriptionKey: "ai.settings.providerInfo.openai",
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    aliases: ["google", "gemini", "google ai"],
+    protocol: "gemini",
+    authType: "api-key",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com",
+    defaultModel: "gemini-1.5-flash",
+    suggestedModels: [
+      "gemini-2.5-flash",
+      "gemini-2.5-pro",
+      "gemini-2.0-flash",
+      "gemini-1.5-flash",
+    ],
+    capabilities: { chat: true, tools: true, embeddings: true },
+    category: "frontier",
+    popular: true,
+    descriptionKey: "ai.settings.providerInfo.gemini",
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    aliases: ["claude"],
+    protocol: "anthropic",
+    authType: "api-key",
+    defaultBaseUrl: "https://api.anthropic.com/v1",
+    defaultModel: "claude-sonnet-4-20250514",
+    suggestedModels: [
+      "claude-sonnet-4-20250514",
+      "claude-3-7-sonnet-latest",
+      "claude-3-5-haiku-latest",
+    ],
+    capabilities: { chat: true, tools: true, embeddings: false },
+    category: "frontier",
+    popular: true,
+    descriptionKey: "ai.settings.providerInfo.anthropic",
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    aliases: ["router", "open router"],
+    protocol: "openai",
+    authType: "api-key",
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "openai/gpt-4o-mini",
+    suggestedModels: [
+      "openai/gpt-4o-mini",
+      "anthropic/claude-sonnet-4",
+      "google/gemini-2.5-flash",
+      "meta-llama/llama-3.3-70b-instruct",
+    ],
+    capabilities: { chat: true, tools: true, embeddings: false },
+    category: "gateway",
+    popular: true,
+    descriptionKey: "ai.settings.providerInfo.openrouter",
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    aliases: ["groqcloud"],
+    protocol: "openai",
+    authType: "api-key",
+    defaultBaseUrl: "https://api.groq.com/openai/v1",
+    defaultModel: "llama-3.3-70b-versatile",
+    suggestedModels: [
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant",
+      "qwen/qwen3-32b",
+    ],
+    capabilities: { chat: true, tools: true, embeddings: false },
+    category: "gateway",
+    descriptionKey: "ai.settings.providerInfo.groq",
+  },
+  {
+    id: "mistral",
+    name: "Mistral AI",
+    aliases: ["mistral", "codestral"],
+    protocol: "openai",
+    authType: "api-key",
+    defaultBaseUrl: "https://api.mistral.ai/v1",
+    defaultModel: "mistral-large-latest",
+    suggestedModels: [
+      "mistral-large-latest",
+      "mistral-small-latest",
+      "codestral-latest",
+    ],
+    capabilities: { chat: true, tools: true, embeddings: false },
+    category: "frontier",
+    descriptionKey: "ai.settings.providerInfo.mistral",
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    aliases: ["deep seek"],
+    protocol: "openai",
+    authType: "api-key",
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+    capabilities: { chat: true, tools: true, embeddings: false },
+    category: "frontier",
+    descriptionKey: "ai.settings.providerInfo.deepseek",
+  },
+  {
+    id: "xai",
+    name: "xAI",
+    aliases: ["grok", "x ai"],
+    protocol: "openai",
+    authType: "api-key",
+    defaultBaseUrl: "https://api.x.ai/v1",
+    defaultModel: "grok-3-mini",
+    suggestedModels: ["grok-3-mini", "grok-3", "grok-2-latest"],
+    capabilities: { chat: true, tools: true, embeddings: false },
+    category: "frontier",
+    descriptionKey: "ai.settings.providerInfo.xai",
+  },
+  {
+    id: "ollama",
+    name: "Ollama",
+    labelKey: "ai.settings.providerInfo.ollamaTitle",
+    aliases: ["local", "llama", "localhost"],
+    protocol: "ollama",
+    authType: "url",
+    defaultBaseUrl: "http://localhost:11434",
+    defaultModel: "llama3",
+    suggestedModels: ["llama3", "llama3.1", "mistral", "qwen2.5-coder"],
+    capabilities: { chat: true, tools: true, embeddings: true },
+    category: "local",
+    popular: true,
+    editableUrl: true,
+    descriptionKey: "ai.settings.providerInfo.ollama",
+  },
+  {
+    id: "custom",
+    name: "Custom provider",
+    labelKey: "ai.provider.custom",
+    aliases: ["openai compatible", "local server", "lm studio", "vllm", "gateway"],
+    protocol: "openai",
+    authType: "api-key",
+    keyOptional: true,
+    defaultBaseUrl: "",
+    defaultModel: "",
+    suggestedModels: [],
+    capabilities: { chat: true, tools: true, embeddings: true },
+    category: "custom",
+    popular: true,
+    editableUrl: true,
+    editableName: true,
+    descriptionKey: "ai.settings.providerInfo.custom",
+  },
+  {
+    id: "mock",
+    name: "Mock AI (Debug)",
+    labelKey: "ai.provider.mock",
+    aliases: ["debug", "test", "mock"],
+    protocol: "mock",
+    authType: "none",
+    defaultBaseUrl: "",
+    defaultModel: "",
+    suggestedModels: [],
+    capabilities: { chat: true, tools: false, embeddings: false },
+    category: "developer",
+    descriptionKey: "ai.settings.providerInfo.mock",
+  },
+];
+
+const PROVIDER_MAP = new Map(
+  PROVIDER_DEFINITIONS.map((definition) => [definition.id, definition]),
+);
+
+export function getProviderDefinition(
+  providerId: string,
+): ProviderDefinition | undefined {
+  return PROVIDER_MAP.get(providerId);
+}
+
+export function getProviderDisplayName(
+  definition: ProviderDefinition,
+  translate: (key: string) => string,
+  config?: ProviderConfigState,
+): string {
+  if (definition.editableName && config?.customName?.trim()) {
+    return config.customName.trim();
+  }
+  if (definition.labelKey) {
+    const translated = translate(definition.labelKey);
+    if (translated && translated !== definition.labelKey) return translated;
+  }
+  return definition.name;
+}
+
+export function getDefaultProviderConfig(
+  definition: ProviderDefinition,
+): ProviderConfigState {
+  return {
+    model: definition.defaultModel,
+    baseUrl: definition.editableUrl ? definition.defaultBaseUrl : undefined,
+    customName: undefined,
+  };
+}
+
+export function getProviderBaseUrl(
+  definition: ProviderDefinition,
+  config?: ProviderConfigState,
+): string {
+  return (config?.baseUrl?.trim() || definition.defaultBaseUrl).replace(
+    /\/+$/,
+    "",
+  );
+}
+
+export function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+export function isValidBaseUrl(url: string): boolean {
+  const normalized = normalizeBaseUrl(url);
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isLocalBaseUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(normalizeBaseUrl(url));
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]" ||
+      hostname === "0.0.0.0" ||
+      hostname.endsWith(".local")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function providerRequiresKey(
+  definition: ProviderDefinition,
+): boolean {
+  return definition.authType === "api-key" && !definition.keyOptional;
+}
+
+export function providerSupportsKey(
+  definition: ProviderDefinition,
+): boolean {
+  return definition.protocol !== "mock" && definition.authType !== "url" && definition.authType !== "none";
+}
+
+export function matchesProviderSearch(
+  definition: ProviderDefinition,
+  query: string,
+): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  return (
+    definition.name.toLowerCase().includes(normalized) ||
+    definition.id.toLowerCase().includes(normalized) ||
+    definition.aliases.some((alias) => alias.includes(normalized))
+  );
+}

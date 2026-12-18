@@ -3,12 +3,40 @@ import { persist } from "zustand/middleware";
 import { v4 as uuidv4 } from "uuid";
 
 import { Agent, getBuiltInAgents } from "../services/agentService";
+import {
+  getDefaultProviderConfig,
+  getProviderDefinition,
+  GenerationSettings,
+  ProviderConfigState,
+} from "../services/aiProviders";
+import {
+  ModelOverride,
+  modelOverrideKey,
+  resolveModelInfo,
+} from "../services/modelCatalog";
+import type { ProviderModelEntry } from "../services/providerService";
+import {
+  addUsageToAggregate,
+  dateKey,
+  estimateCostUsd,
+  splitUsageBucketKey,
+  UsageAggregate,
+  UsageInfo,
+  usageBucketKey,
+} from "../services/aiUsage";
 
-export type AIProviderId = "mock" | "openai" | "gemini" | "ollama";
+export type AIProviderId = string;
 
 export interface Message {
   role: "user" | "assistant" | "system";
   content: string;
+  createdAt?: number;
+  model?: string;
+  providerId?: string;
+  modelId?: string;
+  usage?: UsageInfo;
+  contextTokens?: number;
+  isError?: boolean;
 }
 
 export interface PendingWrite {
@@ -20,18 +48,67 @@ export interface Conversation {
   id: string;
   title: string;
   messages: Message[];
+  /** Rolling summary of compacted older messages. */
+  summary?: string;
+  summaryUpdatedAt?: number;
+  summaryCoveredMessages?: number;
   createdAt: number;
   updatedAt: number;
 }
 
+export interface CompactionSettings {
+  enabled: boolean;
+  thresholdPercent: number;
+  keepRecentMessages: number;
+}
+
+export interface RecentModelEntry {
+  providerId: string;
+  modelId: string;
+}
+
+export interface ProviderModelsCache {
+  models: ProviderModelEntry[];
+  fetchedAt: number;
+  error?: string;
+}
+
+export interface LegacySecrets {
+  openaiKey?: string;
+  geminiKey?: string;
+}
+
+export function createDefaultProviderConfigs(): Record<
+  string,
+  ProviderConfigState
+> {
+  const configs: Record<string, ProviderConfigState> = {};
+  for (const id of ["openai", "gemini", "ollama"]) {
+    const definition = getProviderDefinition(id);
+    if (definition) {
+      configs[id] = getDefaultProviderConfig(definition);
+    }
+  }
+  return configs;
+}
+
 interface AIState {
   provider: AIProviderId;
-  openaiKey: string;
-  openaiModel: string;
-  geminiKey: string;
-  geminiModel: string;
-  ollamaUrl: string;
-  ollamaModel: string;
+  providerConfigs: Record<string, ProviderConfigState>;
+  /** Ephemeral: whether a key is stored in the OS keychain or session. */
+  keyStatus: Record<string, boolean>;
+  /** Ephemeral fallback when the OS keychain is unavailable. */
+  sessionKeys: Record<string, string>;
+  keychainAvailable: boolean | null;
+  /** Keys migrated from v1 storage, removed once saved to the keychain. */
+  legacySecrets: LegacySecrets | null;
+  generation: GenerationSettings;
+  modelOverrides: Record<string, ModelOverride>;
+  usageDaily: Record<string, UsageAggregate>;
+  compaction: CompactionSettings;
+  providerModels: Record<string, ProviderModelsCache>;
+  recentModels: RecentModelEntry[];
+  favoriteModels: string[];
 
   // Agents
   builtInAgents: Agent[];
@@ -44,12 +121,39 @@ interface AIState {
   activeConversationId: string | null;
 
   setProvider: (provider: AIProviderId) => void;
-  setOpenAIKey: (key: string) => void;
-  setOpenAIModel: (model: string) => void;
-  setGeminiKey: (key: string) => void;
-  setGeminiModel: (model: string) => void;
-  setOllamaUrl: (url: string) => void;
-  setOllamaModel: (model: string) => void;
+  updateProviderConfig: (
+    providerId: AIProviderId,
+    patch: Partial<ProviderConfigState>,
+  ) => void;
+  setKeyStatus: (providerId: AIProviderId, hasKey: boolean) => void;
+  setSessionKey: (providerId: AIProviderId, key: string) => void;
+  setKeychainAvailable: (available: boolean | null) => void;
+  clearLegacySecret: (providerId: AIProviderId) => void;
+  setGeneration: (patch: Partial<GenerationSettings>) => void;
+  setModelOverride: (
+    key: string,
+    override: ModelOverride | null,
+  ) => void;
+  recordUsage: (
+    providerId: string,
+    modelId: string,
+    usage: UsageInfo,
+  ) => void;
+  clearUsageHistory: () => void;
+  setCompaction: (patch: Partial<CompactionSettings>) => void;
+  setProviderModels: (
+    providerId: string,
+    models: ProviderModelEntry[],
+    error?: string,
+  ) => void;
+  addRecentModel: (providerId: string, modelId: string) => void;
+  toggleFavoriteModel: (key: string) => void;
+  compactConversation: (
+    id: string,
+    summary: string,
+    keptMessages: Message[],
+    coveredCount: number,
+  ) => void;
 
   createAgent: (agent: Agent) => void;
   updateAgent: (agent: Agent) => void;
@@ -60,11 +164,12 @@ interface AIState {
   // Conversation Actions
   createConversation: (title?: string) => string;
   deleteConversation: (id: string) => void;
+  deleteAllConversations: () => void;
   setActiveConversation: (id: string) => void;
   updateConversationTitle: (id: string, title: string) => void;
 
   // Active Conversation Message Actions
-  getMessages: () => Message[]; // Helper to get current messages
+  getMessages: () => Message[];
   addMessage: (msg: Message) => void;
   addMessageToConversation: (id: string, msg: Message) => void;
   setMessages: (msgs: Message[]) => void;
@@ -72,16 +177,115 @@ interface AIState {
   clearMessages: () => void;
 }
 
+const LEGACY_SECRET_FIELDS: Record<string, keyof LegacySecrets> = {
+  openai: "openaiKey",
+  gemini: "geminiKey",
+};
+
+export function migratePersistedAIState(
+  persistedState: any,
+  version: number,
+): any {
+  if (version >= 2) return persistedState;
+
+  const old = persistedState ?? {};
+  const providerConfigs = createDefaultProviderConfigs();
+  if (typeof old.openaiModel === "string" && old.openaiModel.trim()) {
+    providerConfigs.openai = {
+      ...providerConfigs.openai,
+      model: old.openaiModel,
+    };
+  }
+  if (typeof old.geminiModel === "string" && old.geminiModel.trim()) {
+    providerConfigs.gemini = {
+      ...providerConfigs.gemini,
+      model: old.geminiModel,
+    };
+  }
+  if (typeof old.ollamaModel === "string" && old.ollamaModel.trim()) {
+    providerConfigs.ollama = {
+      ...providerConfigs.ollama,
+      model: old.ollamaModel,
+    };
+  }
+  if (typeof old.ollamaUrl === "string" && old.ollamaUrl.trim()) {
+    providerConfigs.ollama = {
+      ...providerConfigs.ollama,
+      baseUrl: old.ollamaUrl,
+    };
+  }
+
+  const legacySecrets: LegacySecrets = {};
+  if (typeof old.openaiKey === "string" && old.openaiKey.trim()) {
+    legacySecrets.openaiKey = old.openaiKey;
+  }
+  if (typeof old.geminiKey === "string" && old.geminiKey.trim()) {
+    legacySecrets.geminiKey = old.geminiKey;
+  }
+
+  let provider = old.provider ?? "mock";
+  if (provider === "openai" || provider === "gemini" || provider === "ollama") {
+    if (!providerConfigs[provider]) {
+      const definition = getProviderDefinition(provider);
+      if (definition) providerConfigs[provider] = getDefaultProviderConfig(definition);
+    }
+  }
+
+  let conversations = Array.isArray(old.conversations)
+    ? old.conversations
+    : [];
+  let activeConversationId = old.activeConversationId ?? null;
+
+  if (version === 0 || !version) {
+    const oldMessages = Array.isArray(old.messages) ? old.messages : [];
+    if (conversations.length === 0 && oldMessages.length > 0) {
+      const newId = uuidv4();
+      conversations = [
+        {
+          id: newId,
+          title: "Previous Chat",
+          messages: oldMessages,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+      ];
+      activeConversationId = newId;
+    }
+  }
+
+  return {
+    provider,
+    providerConfigs,
+    legacySecrets:
+      Object.keys(legacySecrets).length > 0 ? legacySecrets : null,
+    agents: Array.isArray(old.agents) ? old.agents : [],
+    activeAgentId: old.activeAgentId ?? "latex_expert",
+    pendingWrite: old.pendingWrite ?? null,
+    conversations,
+    activeConversationId,
+  };
+}
+
 export const useAIStore = create<AIState>()(
   persist(
     (set, get) => ({
       provider: "mock",
-      openaiKey: "",
-      openaiModel: "gpt-4o",
-      geminiKey: "",
-      geminiModel: "gemini-1.5-flash",
-      ollamaUrl: "http://localhost:11434",
-      ollamaModel: "llama3",
+      providerConfigs: createDefaultProviderConfigs(),
+      keyStatus: {},
+      sessionKeys: {},
+      keychainAvailable: null,
+      legacySecrets: null,
+      generation: { effort: "auto", showReasoning: true },
+      modelOverrides: {},
+      usageDaily: {},
+      compaction: {
+        enabled: true,
+        thresholdPercent: 80,
+        keepRecentMessages: 6,
+      },
+      providerModels: {},
+      recentModels: [],
+      favoriteModels: [],
 
       builtInAgents: getBuiltInAgents(),
       agents: [],
@@ -91,13 +295,175 @@ export const useAIStore = create<AIState>()(
       conversations: [],
       activeConversationId: null,
 
-      setProvider: (provider) => set({ provider }),
-      setOpenAIKey: (openaiKey) => set({ openaiKey }),
-      setOpenAIModel: (openaiModel) => set({ openaiModel }),
-      setGeminiKey: (geminiKey) => set({ geminiKey }),
-      setGeminiModel: (geminiModel) => set({ geminiModel }),
-      setOllamaUrl: (ollamaUrl) => set({ ollamaUrl }),
-      setOllamaModel: (ollamaModel) => set({ ollamaModel }),
+      setProvider: (provider) =>
+        set((state) => {
+          if (state.providerConfigs[provider]) {
+            return { provider };
+          }
+          const definition = getProviderDefinition(provider);
+          return {
+            provider,
+            providerConfigs: {
+              ...state.providerConfigs,
+              [provider]: definition
+                ? getDefaultProviderConfig(definition)
+                : { model: "" },
+            },
+          };
+        }),
+
+      updateProviderConfig: (providerId, patch) =>
+        set((state) => {
+          const existing =
+            state.providerConfigs[providerId] ??
+            (() => {
+              const definition = getProviderDefinition(providerId);
+              return definition
+                ? getDefaultProviderConfig(definition)
+                : { model: "" };
+            })();
+          return {
+            providerConfigs: {
+              ...state.providerConfigs,
+              [providerId]: { ...existing, ...patch },
+            },
+          };
+        }),
+
+      setKeyStatus: (providerId, hasKey) =>
+        set((state) => ({
+          keyStatus: { ...state.keyStatus, [providerId]: hasKey },
+        })),
+
+      setSessionKey: (providerId, key) =>
+        set((state) => {
+          const next = { ...state.sessionKeys };
+          if (key.trim()) {
+            next[providerId] = key;
+          } else {
+            delete next[providerId];
+          }
+          return { sessionKeys: next };
+        }),
+
+      setKeychainAvailable: (keychainAvailable) => set({ keychainAvailable }),
+
+      setGeneration: (patch) =>
+        set((state) => ({
+          generation: { ...state.generation, ...patch },
+        })),
+
+      setModelOverride: (key, override) =>
+        set((state) => {
+          const next = { ...state.modelOverrides };
+          if (
+            !override ||
+            (override.contextWindow === undefined &&
+              override.maxOutputTokens === undefined &&
+              override.supportsReasoning === undefined)
+          ) {
+            delete next[key];
+          } else {
+            next[key] = override;
+          }
+          return { modelOverrides: next };
+        }),
+
+      recordUsage: (providerId, modelId, usage) =>
+        set((state) => {
+          const override =
+            state.modelOverrides[modelOverrideKey(providerId, modelId)];
+          const info = resolveModelInfo(providerId, modelId, override);
+          const cost = estimateCostUsd(info, usage);
+          const bucket = usageBucketKey(providerId, modelId, dateKey());
+          const next: Record<string, UsageAggregate> = {
+            ...state.usageDaily,
+            [bucket]: addUsageToAggregate(state.usageDaily[bucket], usage, cost),
+          };
+
+          const cutoff = new Date();
+          cutoff.setDate(cutoff.getDate() - 120);
+          const cutoffKey = dateKey(cutoff);
+          for (const key of Object.keys(next)) {
+            if (splitUsageBucketKey(key).date < cutoffKey) {
+              delete next[key];
+            }
+          }
+          return { usageDaily: next };
+        }),
+
+      clearUsageHistory: () => set({ usageDaily: {} }),
+
+      setCompaction: (patch) =>
+        set((state) => ({
+          compaction: { ...state.compaction, ...patch },
+        })),
+
+      setProviderModels: (providerId, models, error) =>
+        set((state) => ({
+          providerModels: {
+            ...state.providerModels,
+            [providerId]: {
+              models,
+              fetchedAt: Date.now(),
+              ...(error ? { error } : {}),
+            },
+          },
+        })),
+
+      addRecentModel: (providerId, modelId) =>
+        set((state) => {
+          if (!modelId.trim()) return {};
+          const next = [
+            { providerId, modelId },
+            ...state.recentModels.filter(
+              (entry) =>
+                !(
+                  entry.providerId === providerId &&
+                  entry.modelId === modelId
+                ),
+            ),
+          ].slice(0, 10);
+          return { recentModels: next };
+        }),
+
+      toggleFavoriteModel: (key) =>
+        set((state) => ({
+          favoriteModels: state.favoriteModels.includes(key)
+            ? state.favoriteModels.filter((item) => item !== key)
+            : [...state.favoriteModels, key],
+        })),
+
+      compactConversation: (id, summary, keptMessages, coveredCount) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === id
+              ? {
+                  ...conversation,
+                  summary,
+                  summaryUpdatedAt: Date.now(),
+                  summaryCoveredMessages:
+                    (conversation.summaryCoveredMessages ?? 0) + coveredCount,
+                  messages: keptMessages.map((message) => ({
+                    ...message,
+                    contextTokens: undefined,
+                  })),
+                  updatedAt: Date.now(),
+                }
+              : conversation,
+          ),
+        })),
+
+      clearLegacySecret: (providerId) =>
+        set((state) => {
+          const field = LEGACY_SECRET_FIELDS[providerId];
+          if (!field || !state.legacySecrets?.[field]) return {};
+          const next: LegacySecrets = { ...state.legacySecrets };
+          delete next[field];
+          return {
+            legacySecrets: Object.keys(next).length > 0 ? next : null,
+          };
+        }),
 
       createAgent: (agent) =>
         set((state) => ({ agents: [...state.agents, agent] })),
@@ -143,6 +509,9 @@ export const useAIStore = create<AIState>()(
           };
         }),
 
+      deleteAllConversations: () =>
+        set({ conversations: [], activeConversationId: null }),
+
       setActiveConversation: (id) => set({ activeConversationId: id }),
 
       updateConversationTitle: (id, title) =>
@@ -162,16 +531,7 @@ export const useAIStore = create<AIState>()(
 
       addMessage: (msg) =>
         set((state) => {
-          if (!state.activeConversationId) return {}; // Should check if we need to auto-create? Better to handle in UI or auto-create here.
-
-          // If no active conversation, create one?
-          // For now, let's assume one exists or we create one on the fly if strictly necessary,
-          // but strictly adhering to explicit creation is better.
-          // However, to mimic previous behavior where specific ID wasn't needed:
-          let activeId = state.activeConversationId;
-          let conversations = state.conversations;
-
-          if (!activeId) {
+          if (!state.activeConversationId) {
             const id = uuidv4();
             const newConv: Conversation = {
               id,
@@ -181,14 +541,14 @@ export const useAIStore = create<AIState>()(
               updatedAt: Date.now(),
             };
             return {
-              conversations: [newConv, ...conversations],
+              conversations: [newConv, ...state.conversations],
               activeConversationId: id,
             };
           }
 
           return {
             conversations: state.conversations.map((c) =>
-              c.id === activeId
+              c.id === state.activeConversationId
                 ? {
                     ...c,
                     messages: [...c.messages, msg],
@@ -246,7 +606,14 @@ export const useAIStore = create<AIState>()(
           return {
             conversations: state.conversations.map((c) =>
               c.id === state.activeConversationId
-                ? { ...c, messages: [], updatedAt: Date.now() }
+                ? {
+                    ...c,
+                    messages: [],
+                    summary: undefined,
+                    summaryUpdatedAt: undefined,
+                    summaryCoveredMessages: undefined,
+                    updatedAt: Date.now(),
+                  }
                 : c,
             ),
           };
@@ -254,36 +621,26 @@ export const useAIStore = create<AIState>()(
     }),
     {
       name: "datatex-ai-storage",
-      version: 1, // Increment version
+      version: 2,
       partialize: (state) => ({
-        ...state,
-        builtInAgents: undefined,
+        provider: state.provider,
+        providerConfigs: state.providerConfigs,
+        legacySecrets: state.legacySecrets ?? undefined,
+        generation: state.generation,
+        modelOverrides: state.modelOverrides,
+        usageDaily: state.usageDaily,
+        compaction: state.compaction,
+        providerModels: state.providerModels,
+        recentModels: state.recentModels,
+        favoriteModels: state.favoriteModels,
+        agents: state.agents,
+        activeAgentId: state.activeAgentId,
+        pendingWrite: state.pendingWrite,
+        conversations: state.conversations,
+        activeConversationId: state.activeConversationId,
       }),
-      migrate: (persistedState: any, version) => {
-        if (version === 0 || !version) {
-          // Migration from version 0 (or no version)
-          // Old state had `messages: Message[]`
-          const oldMessages = persistedState.messages || [];
-          const newId = uuidv4();
-
-          const defaultConv: Conversation = {
-            id: newId,
-            title: "Previous Chat",
-            messages: oldMessages,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          };
-
-          return {
-            ...persistedState,
-            conversations: [defaultConv],
-            activeConversationId: newId,
-            // Clean up old key if possible, though Zustand merge might keep it if not careful.
-            // But we return the new state which adheres to the new shape (mostly).
-          };
-        }
-        return persistedState;
-      },
+      migrate: (persistedState: any, version: number) =>
+        migratePersistedAIState(persistedState, version),
     },
   ),
 );

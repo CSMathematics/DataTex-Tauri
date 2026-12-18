@@ -1,29 +1,30 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Stack,
   ActionIcon,
-  Title,
-  Select,
-  PasswordInput,
-  TextInput,
   Button,
+  Drawer,
   Group,
+  Modal,
+  Select,
   Text,
-  Autocomplete,
-  Box,
-  Divider,
-  Progress,
+  Tooltip,
 } from "@mantine/core";
-import { indexingService } from "../../services/indexingService";
-import { IconTrash } from "@tabler/icons-react";
-import { currentProvider } from "../../services/aiService";
+import {
+  IconHistory,
+  IconPlus,
+  IconSettings,
+  IconSparkles,
+  IconTrash,
+} from "@tabler/icons-react";
 import { ChatPanel } from "./ChatPanel";
 import { AgentEditor } from "./AgentEditor";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCog, faArrowLeft } from "@fortawesome/free-solid-svg-icons";
-import { useAIStore, AIProviderId } from "../../stores/aiStore";
+import { ConversationList } from "./ConversationList";
+import { AISettingsPanel } from "./settings/AISettingsPanel";
+import { useAIStore } from "../../stores/aiStore";
 import { Agent } from "../../services/agentService";
+import { initializeProviderKeys } from "../../services/providerService";
+import styles from "./AISidebar.module.css";
 
 interface AISidebarProps {
   onInsertCode: (code: string) => void;
@@ -36,82 +37,31 @@ export const AISidebar: React.FC<AISidebarProps> = ({
 }) => {
   const { t } = useTranslation();
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialCategory, setSettingsInitialCategory] = useState<
+    "providers" | "usage" | undefined
+  >(undefined);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 
-  // Indexing State
-  const [isIndexing, setIsIndexing] = useState(false);
-  const [indexProgress, setIndexProgress] = useState(0);
-
-  // Store hooks
   const {
-    provider,
-    setProvider,
-    openaiKey,
-    setOpenAIKey,
-    openaiModel,
-    setOpenAIModel,
-    geminiKey,
-    setGeminiKey,
-    geminiModel,
-    setGeminiModel,
-    ollamaUrl,
-    setOllamaUrl,
-    ollamaModel,
-    setOllamaModel,
     agents,
     builtInAgents,
-    deleteAgent,
     activeAgentId,
     setActiveAgent,
+    conversations,
+    activeConversationId,
+    createConversation,
+    clearMessages,
   } = useAIStore();
 
-  const [availableModels, setAvailableModels] = useState<string[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
+  useEffect(() => {
+    void initializeProviderKeys();
+  }, []);
 
-  const handleFetchModels = async () => {
-    setLoadingModels(true);
-    setAvailableModels([]);
-    try {
-      if (currentProvider.getModels) {
-        const models = await currentProvider.getModels();
-        if (models && models.length > 0) {
-          setAvailableModels(models);
-        } else {
-          console.warn("No models found");
-        }
-      }
-    } catch (e) {
-      console.error("Failed to fetch models", e);
-    } finally {
-      setLoadingModels(false);
-    }
-  };
-
-  const renderModelSelection = (
-    currentModel: string,
-    setModel: (val: string) => void,
-    placeholder: string,
-  ) => (
-    <Group align="flex-end" gap="xs">
-      <Autocomplete
-        style={{ flex: 1 }}
-        label={t("ai.model")}
-        placeholder={placeholder}
-        data={availableModels.length > 0 ? availableModels : [currentModel]}
-        value={currentModel}
-        onChange={(val) => setModel(val || "")}
-        maxDropdownHeight={300}
-      />
-      <Button
-        variant="light"
-        onClick={handleFetchModels}
-        loading={loadingModels}
-        title={t("ai.fetchModelsTooltip")}
-      >
-        {t("ai.fetch")}
-      </Button>
-    </Group>
+  const activeConversation = conversations.find(
+    (c) => c.id === activeConversationId,
   );
 
   return (
@@ -122,242 +72,175 @@ export const AISidebar: React.FC<AISidebarProps> = ({
         agentToEdit={editingAgent}
       />
 
-      {showSettings ? (
-        <Stack gap="md" p="md" h="100%" style={{ overflowY: "auto" }}>
-          <Group>
-            <ActionIcon variant="subtle" onClick={() => setShowSettings(false)}>
-              <FontAwesomeIcon icon={faArrowLeft} />
-            </ActionIcon>
-            <Title order={5}>{t("ai.settings.title")}</Title>
-          </Group>
+      <Drawer
+        opened={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={t("ai.conversations")}
+        padding="md"
+        size="xs"
+        position="left"
+        withCloseButton
+        overlayProps={{ backgroundOpacity: 0.5, blur: 4 }}
+      >
+        <ConversationList onClose={() => setDrawerOpen(false)} />
+      </Drawer>
 
-          <Select
-            label={t("ai.settings.provider")}
-            data={[
-              { value: "mock", label: t("ai.provider.mock") },
-              { value: "openai", label: t("ai.provider.openai") },
-              { value: "gemini", label: t("ai.provider.gemini") },
-              { value: "ollama", label: t("ai.provider.ollama") },
-            ]}
-            value={provider}
-            onChange={(val) => {
-              setProvider(val as AIProviderId);
-              setAvailableModels([]); // Reset models on provider change
-            }}
-          />
-
-          {provider === "openai" && (
-            <>
-              <PasswordInput
-                label={t("ai.settings.openaiKey")}
-                placeholder="sk-..."
-                value={openaiKey}
-                onChange={(e) => setOpenAIKey(e.currentTarget.value)}
-              />
-              {renderModelSelection(openaiModel, setOpenAIModel, "gpt-4o")}
-            </>
-          )}
-
-          {provider === "gemini" && (
-            <>
-              <PasswordInput
-                label={t("ai.settings.geminiKey")}
-                placeholder="AIza..."
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.currentTarget.value)}
-              />
-              {renderModelSelection(
-                geminiModel,
-                setGeminiModel,
-                "gemini-1.5-flash",
-              )}
-            </>
-          )}
-
-          {provider === "ollama" && (
-            <>
-              <TextInput
-                label={t("ai.settings.ollamaUrl")}
-                placeholder="http://localhost:11434"
-                value={ollamaUrl}
-                onChange={(e) => setOllamaUrl(e.currentTarget.value)}
-              />
-              {renderModelSelection(ollamaModel, setOllamaModel, "llama3")}
-            </>
-          )}
-
-          {provider === "ollama" && (
-            <>
-              <TextInput
-                label={t("ai.settings.ollamaUrl")}
-                placeholder="http://localhost:11434"
-                value={ollamaUrl}
-                onChange={(e) => setOllamaUrl(e.currentTarget.value)}
-              />
-              {renderModelSelection(ollamaModel, setOllamaModel, "llama3")}
-            </>
-          )}
-
-          <Divider my="md" labelPosition="center" />
-
-          <Title order={6} size="sm" c="dimmed" mb="xs">
-            Knowledge Base (RAG)
-          </Title>
-          <Box>
-            <Group justify="space-between" mb="xs">
-              <Text size="sm">Project Indexing</Text>
-              <Button
-                size="xs"
-                variant="light"
-                onClick={async () => {
-                  if (indexingService.isIndexing) {
-                    indexingService.stop();
-                    setIsIndexing(false);
-                  } else {
-                    setIsIndexing(true);
-                    await indexingService.buildIndex((current, total) => {
-                      setIndexProgress((current / total) * 100);
-                    });
-                    setIsIndexing(false);
-                  }
-                }}
-                color={isIndexing ? "red" : "blue"}
-              >
-                {isIndexing ? "Stop" : "Build Index"}
-              </Button>
-            </Group>
-            {indexProgress > 0 && (
-              <Progress value={indexProgress} size="sm" animated={isIndexing} />
-            )}
-            <Text size="xs" c="dimmed" mt={4}>
-              Generates embeddings for your project files to enable semantic
-              search.
-            </Text>
-          </Box>
-
-          <Divider my="md" labelPosition="center" />
-
-          <Title order={6} size="sm" c="dimmed" mb="xs">
-            {t("ai.settings.builtInAgents", "Built-in Agents")}
-          </Title>
-          <Stack gap="xs" mb="md">
-            {builtInAgents.map((agent) => (
-              <Group key={agent.id} justify="space-between">
-                <Box>
-                  <Text size="sm" fw={500}>
-                    {agent.name}
-                  </Text>
-                  <Text size="xs" c="dimmed" lineClamp={1}>
-                    {agent.description}
-                  </Text>
-                </Box>
-                <Group gap={4}>{/* Built-in agents are read-only */}</Group>
-              </Group>
-            ))}
-          </Stack>
-
-          <Title order={6} size="sm" c="dimmed" mb="xs">
-            {t("ai.settings.customAgents", "Custom Agents")}
-          </Title>
-
-          <Stack gap="xs">
-            {agents.map((agent) => (
-              <Group key={agent.id} justify="space-between">
-                <Box>
-                  <Text size="sm" fw={500}>
-                    {agent.name}
-                  </Text>
-                  <Text size="xs" c="dimmed" lineClamp={1}>
-                    {agent.description}
-                  </Text>
-                </Box>
-                <Group gap={4}>
-                  <ActionIcon
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => {
-                      setEditingAgent(agent);
-                      setEditorOpen(true);
-                    }}
-                  >
-                    <FontAwesomeIcon icon={faCog} />
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="subtle"
-                    color="red"
-                    size="xs"
-                    onClick={() => deleteAgent(agent.id)}
-                  >
-                    <IconTrash size={12} />
-                  </ActionIcon>
-                </Group>
-              </Group>
-            ))}
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => {
-                setEditingAgent(null);
-                setEditorOpen(true);
-              }}
-            >
-              {t("ai.settings.createNewAgent")}
-            </Button>
-          </Stack>
-
-          <Text size="xs" c="dimmed" mt="auto">
-            {t("ai.settings.disclaimer")}
-          </Text>
-        </Stack>
-      ) : (
-        <Stack gap={0} h="100%">
-          {/* Header */}
-          <Box
-            p="xs"
-            style={{
-              borderBottom: "1px solid var(--mantine-color-default-border)",
+      <Modal
+        opened={clearConfirmOpen}
+        onClose={() => setClearConfirmOpen(false)}
+        title={t("ai.clearConfirmTitle")}
+        centered
+        size="xs"
+      >
+        <Text size="xs" c="dimmed" mb="md">
+          {t("ai.clearConfirmMessage")}
+        </Text>
+        <Group justify="flex-end" gap="xs">
+          <Button
+            size="xs"
+            variant="default"
+            onClick={() => setClearConfirmOpen(false)}
+          >
+            {t("ai.cancel")}
+          </Button>
+          <Button
+            size="xs"
+            color="red"
+            onClick={() => {
+              clearMessages();
+              setClearConfirmOpen(false);
             }}
           >
-            <Group justify="space-between" mb="xs">
-              <Title order={5}>{t("ai.assistantTitle")}</Title>
-              <ActionIcon
-                variant="subtle"
-                color="gray.5"
-                size="xs"
-                onClick={() => setShowSettings(true)}
-                title={t("ai.settings.title")}
-              >
-                <FontAwesomeIcon icon={faCog} size="xs" />
-              </ActionIcon>
-            </Group>
+            {t("ai.clearAction")}
+          </Button>
+        </Group>
+      </Modal>
 
-            <Select
-              data={[
-                { value: "standard", label: t("ai.standardAssistant") },
-                ...builtInAgents.map((a) => ({
-                  value: a.id,
-                  label: `${t("ai.agentPrefix")} ${a.name}`,
-                })),
-                ...agents.map((a) => ({
-                  value: a.id,
-                  label: `${t("ai.agentPrefix")} ${a.name}`,
-                })),
-              ]}
-              value={activeAgentId || "standard"}
-              onChange={(val) =>
-                setActiveAgent(val === "standard" ? null : val)
-              }
-              allowDeselect={false}
-              size="xs"
-            />
-          </Box>
+      <div className={styles.panel}>
+        {showSettings ? (
+          <AISettingsPanel
+            initialCategory={settingsInitialCategory}
+            onCloseSettings={() => {
+              setShowSettings(false);
+              setSettingsInitialCategory(undefined);
+            }}
+            onEditAgent={(agent) => {
+              setEditingAgent(agent);
+              setEditorOpen(true);
+            }}
+            onCreateAgent={() => {
+              setEditingAgent(null);
+              setEditorOpen(true);
+            }}
+          />
+        ) : (
+          <div className={styles.chatShell}>
+            <header className={styles.header}>
+              <div className={styles.headerTop}>
+                <div className={styles.brand}>
+                  <span className={styles.brandIcon} aria-hidden="true">
+                    <IconSparkles size={14} />
+                  </span>
+                  <span className={styles.brandTitle}>
+                    {t("ai.assistantTitle")}
+                  </span>
+                  <span className={styles.sessionTitle}>
+                    · {activeConversation?.title || t("ai.newChat")}
+                  </span>
+                </div>
+                <Tooltip label={t("ai.settings.title")}>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="sm"
+                    className={styles.headerIconButton}
+                    onClick={() => setShowSettings(true)}
+                    aria-label={t("ai.settings.title")}
+                  >
+                    <IconSettings size={16} />
+                  </ActionIcon>
+                </Tooltip>
+              </div>
 
-          {/* Content */}
-          <Box style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            <ChatPanel onInsertCode={onInsertCode} />
-          </Box>
-        </Stack>
-      )}
+              <div className={styles.headerActions}>
+                <Select
+                  className={styles.agentSelect}
+                  data={[
+                    { value: "standard", label: t("ai.standardAssistant") },
+                    ...builtInAgents.map((a) => ({
+                      value: a.id,
+                      label: `${t("ai.agentPrefix")} ${a.name}`,
+                    })),
+                    ...agents.map((a) => ({
+                      value: a.id,
+                      label: `${t("ai.agentPrefix")} ${a.name}`,
+                    })),
+                  ]}
+                  value={activeAgentId || "standard"}
+                  onChange={(val) =>
+                    setActiveAgent(val === "standard" ? null : val)
+                  }
+                  allowDeselect={false}
+                  size="xs"
+                  aria-label={t("ai.agentLabel")}
+                />
+                <Group gap={2} wrap="nowrap">
+                  <Tooltip label={t("ai.viewHistory")}>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size="sm"
+                      className={styles.headerIconButton}
+                      onClick={() => setDrawerOpen(true)}
+                      aria-label={t("ai.viewHistory")}
+                    >
+                      <IconHistory size={16} />
+                    </ActionIcon>
+                  </Tooltip>
+                  <Tooltip label={t("ai.newChatTooltip")}>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size="sm"
+                      className={styles.headerIconButton}
+                      onClick={() => createConversation()}
+                      aria-label={t("ai.newChatTooltip")}
+                    >
+                      <IconPlus size={16} />
+                    </ActionIcon>
+                  </Tooltip>
+                  <Tooltip label={t("ai.clearChatTooltip")}>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size="sm"
+                      className={styles.headerIconButton}
+                      onClick={() => setClearConfirmOpen(true)}
+                      aria-label={t("ai.clearChatTooltip")}
+                      disabled={
+                        !activeConversation ||
+                        activeConversation.messages.length === 0
+                      }
+                    >
+                      <IconTrash size={15} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              </div>
+            </header>
+
+            <div className={styles.content}>
+              <ChatPanel
+                onInsertCode={onInsertCode}
+                onOpenSettings={(target) => {
+                  setSettingsInitialCategory(target);
+                  setShowSettings(true);
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
     </>
   );
 };

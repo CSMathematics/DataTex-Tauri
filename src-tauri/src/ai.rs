@@ -1,27 +1,687 @@
 use crate::tools::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: String,
     pub content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<crate::agent::ToolCall>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
 }
 
-pub async fn chat(
-    messages: &[crate::agent::AgentMessage],
-    tools: &[ToolDefinition],
-    config: &ProviderConfig,
-) -> Result<crate::agent::AgentMessage, Box<dyn Error>> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| Box::new(e) as Box<dyn Error>)?;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderConfig {
+    /// Stable provider id, e.g. "openai", "anthropic", "custom".
+    pub provider: String,
+    /// Wire protocol: "openai", "anthropic", "gemini", "ollama" or "mock".
+    /// Optional for backwards compatibility with older frontends.
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Base URL for OpenAI-compatible, Anthropic, Ollama or custom endpoints.
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<bool>,
+    #[serde(default)]
+    pub thinking_budget: Option<u32>,
+    #[serde(default)]
+    pub max_output_tokens: Option<u32>,
+    #[serde(default)]
+    pub context_window: Option<u32>,
+}
 
-    // Map AgentMessage to internal ChatMessage
-    let formatted_messages: Vec<ChatMessage> = messages
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub latency_ms: u64,
+    pub model_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageInfo {
+    pub prompt_tokens: Option<u32>,
+    pub completion_tokens: Option<u32>,
+    pub reasoning_tokens: Option<u32>,
+    pub cached_tokens: Option<u32>,
+    pub total_tokens: Option<u32>,
+    pub latency_ms: u64,
+    pub rate_limit_remaining_tokens: Option<u64>,
+    pub rate_limit_remaining_requests: Option<u64>,
+    pub rate_limit_reset: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryResponse {
+    pub summary: String,
+    pub usage: Option<UsageInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderQuota {
+    pub available: bool,
+    pub kind: String,
+    pub balance: Option<f64>,
+    pub currency: Option<String>,
+    pub total: Option<f64>,
+    pub used: Option<f64>,
+    pub message: Option<String>,
+}
+
+fn effort_level(config: &ProviderConfig) -> Option<String> {
+    config
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|effort| {
+            !effort.is_empty()
+                && !effort.eq_ignore_ascii_case("auto")
+                && !effort.eq_ignore_ascii_case("off")
+        })
+        .map(|effort| effort.to_lowercase())
+}
+
+fn thinking_disabled(config: &ProviderConfig) -> bool {
+    config.thinking == Some(false)
+        || config
+            .effort
+            .as_deref()
+            .map(|effort| effort.eq_ignore_ascii_case("off"))
+            .unwrap_or(false)
+}
+
+fn thinking_requested(config: &ProviderConfig) -> bool {
+    !thinking_disabled(config)
+        && (config.thinking == Some(true) || effort_level(config).is_some())
+}
+
+fn default_thinking_budget(effort: Option<&str>) -> u32 {
+    match effort {
+        Some("low") => 1024,
+        Some("high") => 8192,
+        _ => 4096,
+    }
+}
+
+fn header_u64(headers: &reqwest::header::HeaderMap, names: &[&str]) -> Option<u64> {
+    for name in names {
+        if let Some(value) = headers.get(*name).and_then(|value| value.to_str().ok()) {
+            if let Ok(parsed) = value.trim().parse::<u64>() {
+                return Some(parsed);
+            }
+        }
+    }
+    None
+}
+
+fn header_string(headers: &reqwest::header::HeaderMap, names: &[&str]) -> Option<String> {
+    for name in names {
+        if let Some(value) = headers.get(*name).and_then(|value| value.to_str().ok()) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn rate_limits_from_headers(
+    headers: &reqwest::header::HeaderMap,
+) -> (Option<u64>, Option<u64>, Option<String>) {
+    let remaining_tokens = header_u64(
+        headers,
+        &[
+            "x-ratelimit-remaining-tokens",
+            "anthropic-ratelimit-tokens-remaining",
+        ],
+    );
+    let remaining_requests = header_u64(
+        headers,
+        &[
+            "x-ratelimit-remaining-requests",
+            "anthropic-ratelimit-requests-remaining",
+        ],
+    );
+    let reset = header_string(
+        headers,
+        &[
+            "x-ratelimit-reset-tokens",
+            "x-ratelimit-reset-requests",
+            "anthropic-ratelimit-tokens-reset",
+            "anthropic-ratelimit-requests-reset",
+        ],
+    );
+    (remaining_tokens, remaining_requests, reset)
+}
+
+fn base_usage(latency_ms: u64, rate: (Option<u64>, Option<u64>, Option<String>)) -> UsageInfo {
+    UsageInfo {
+        latency_ms,
+        rate_limit_remaining_tokens: rate.0,
+        rate_limit_remaining_requests: rate.1,
+        rate_limit_reset: rate.2,
+        ..UsageInfo::default()
+    }
+}
+
+fn parse_openai_usage(data: &serde_json::Value, latency_ms: u64, rate: (Option<u64>, Option<u64>, Option<String>)) -> Option<UsageInfo> {
+    let usage = &data["usage"];
+    if !usage.is_object() {
+        return None;
+    }
+    let prompt = usage["prompt_tokens"].as_u64().map(|v| v as u32);
+    let completion = usage["completion_tokens"].as_u64().map(|v| v as u32);
+    let total = usage["total_tokens"]
+        .as_u64()
+        .map(|v| v as u32)
+        .or_else(|| match (prompt, completion) {
+            (Some(p), Some(c)) => Some(p + c),
+            _ => None,
+        });
+    let reasoning = usage["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .map(|v| v as u32);
+    let cached = usage["prompt_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .map(|v| v as u32);
+    let mut info = base_usage(latency_ms, rate);
+    info.prompt_tokens = prompt;
+    info.completion_tokens = completion;
+    info.reasoning_tokens = reasoning;
+    info.cached_tokens = cached;
+    info.total_tokens = total;
+    Some(info)
+}
+
+fn parse_anthropic_usage(data: &serde_json::Value, latency_ms: u64, rate: (Option<u64>, Option<u64>, Option<String>)) -> Option<UsageInfo> {
+    let usage = &data["usage"];
+    if !usage.is_object() {
+        return None;
+    }
+    let prompt = usage["input_tokens"].as_u64().map(|v| v as u32);
+    let completion = usage["output_tokens"].as_u64().map(|v| v as u32);
+    let cached = usage["cache_read_input_tokens"].as_u64().map(|v| v as u32);
+    let total = match (prompt, completion) {
+        (Some(p), Some(c)) => Some(p + c),
+        (Some(p), None) => Some(p),
+        (None, Some(c)) => Some(c),
+        _ => None,
+    };
+    let mut info = base_usage(latency_ms, rate);
+    info.prompt_tokens = prompt;
+    info.completion_tokens = completion;
+    info.cached_tokens = cached;
+    info.total_tokens = total;
+    Some(info)
+}
+
+fn parse_gemini_usage(data: &serde_json::Value, latency_ms: u64, rate: (Option<u64>, Option<u64>, Option<String>)) -> Option<UsageInfo> {
+    let usage = &data["usageMetadata"];
+    if !usage.is_object() {
+        return None;
+    }
+    let prompt = usage["promptTokenCount"].as_u64().map(|v| v as u32);
+    let completion = usage["candidatesTokenCount"].as_u64().map(|v| v as u32);
+    let reasoning = usage["thoughtsTokenCount"].as_u64().map(|v| v as u32);
+    let cached = usage["cachedContentTokenCount"].as_u64().map(|v| v as u32);
+    let total = usage["totalTokenCount"]
+        .as_u64()
+        .map(|v| v as u32)
+        .or_else(|| match (prompt, completion) {
+            (Some(p), Some(c)) => Some(p + c),
+            _ => None,
+        });
+    let mut info = base_usage(latency_ms, rate);
+    info.prompt_tokens = prompt;
+    info.completion_tokens = completion;
+    info.reasoning_tokens = reasoning;
+    info.cached_tokens = cached;
+    info.total_tokens = total;
+    Some(info)
+}
+
+fn parse_ollama_usage(data: &serde_json::Value, latency_ms: u64, rate: (Option<u64>, Option<u64>, Option<String>)) -> Option<UsageInfo> {
+    let prompt = data["prompt_eval_count"].as_u64().map(|v| v as u32);
+    let completion = data["eval_count"].as_u64().map(|v| v as u32);
+    if prompt.is_none() && completion.is_none() {
+        return None;
+    }
+    let total = match (prompt, completion) {
+        (Some(p), Some(c)) => Some(p + c),
+        (Some(p), None) => Some(p),
+        (None, Some(c)) => Some(c),
+        _ => None,
+    };
+    let mut info = base_usage(latency_ms, rate);
+    info.prompt_tokens = prompt;
+    info.completion_tokens = completion;
+    info.total_tokens = total;
+    Some(info)
+}
+
+fn protocol_for(config: &ProviderConfig) -> String {
+    if let Some(protocol) = config
+        .protocol
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        return protocol.to_lowercase();
+    }
+
+    match config.provider.as_str() {
+        "gemini" => "gemini",
+        "ollama" => "ollama",
+        "anthropic" => "anthropic",
+        "mock" => "mock",
+        _ => "openai",
+    }
+    .to_string()
+}
+
+fn default_openai_base(provider: &str) -> &'static str {
+    match provider {
+        "openrouter" => "https://openrouter.ai/api/v1",
+        "groq" => "https://api.groq.com/openai/v1",
+        "mistral" => "https://api.mistral.ai/v1",
+        "deepseek" => "https://api.deepseek.com/v1",
+        "xai" => "https://api.x.ai/v1",
+        _ => "https://api.openai.com/v1",
+    }
+}
+
+fn default_anthropic_base() -> &'static str {
+    "https://api.anthropic.com/v1"
+}
+
+fn base_url(config: &ProviderConfig, fallback: &str) -> String {
+    config
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or(fallback)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn resolved_protocol_base(config: &ProviderConfig) -> String {
+    let protocol = protocol_for(config);
+    match protocol.as_str() {
+        "openai" => base_url(config, default_openai_base(&config.provider)),
+        "anthropic" => base_url(config, default_anthropic_base()),
+        "gemini" => base_url(config, "https://generativelanguage.googleapis.com"),
+        "ollama" => base_url(config, "http://localhost:11434"),
+        _ => String::new(),
+    }
+}
+
+fn resolve_api_key(config: &ProviderConfig) -> Result<Option<String>, String> {
+    if let Some(key) = config
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        return Ok(Some(key.to_string()));
+    }
+    crate::secrets::get_provider_key_value(&config.provider)
+}
+
+fn require_api_key(config: &ProviderConfig, label: &str) -> Result<String, String> {
+    resolve_api_key(config)?
+        .ok_or_else(|| format!("{label} API key is missing. Add it in AI Settings."))
+}
+
+fn allows_missing_key(config: &ProviderConfig) -> bool {
+    config.provider == "custom"
+}
+
+fn client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("Could not create HTTP client: {e}"))
+}
+
+async fn error_body(response: reqwest::Response) -> String {
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    let body: String = body.chars().take(500).collect();
+    format!("HTTP {status}: {body}")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderModelDetails {
+    pub id: String,
+    pub name: Option<String>,
+    pub context_window: Option<u32>,
+    pub max_output_tokens: Option<u32>,
+    pub supports_reasoning: Option<bool>,
+    pub supports_tools: Option<bool>,
+    pub input_price_per_million: Option<f64>,
+    pub output_price_per_million: Option<f64>,
+}
+
+fn value_u32(value: &serde_json::Value) -> Option<u32> {
+    value.as_u64().map(|v| v.min(u32::MAX as u64) as u32)
+}
+
+fn parse_price_per_million(value: &serde_json::Value) -> Option<f64> {
+    let raw = value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse::<f64>().ok()))?;
+    if !raw.is_finite() || raw < 0.0 {
+        return None;
+    }
+    Some(raw * 1_000_000.0)
+}
+
+fn has_supported_param(item: &serde_json::Value, names: &[&str]) -> Option<bool> {
+    item["supported_parameters"].as_array().map(|params| {
+        params.iter().any(|param| {
+            param
+                .as_str()
+                .map(|value| names.contains(&value))
+                .unwrap_or(false)
+        })
+    })
+}
+
+fn parse_openai_models(
+    data: &serde_json::Value,
+    rich: bool,
+) -> Vec<ProviderModelDetails> {
+    let mut models: Vec<ProviderModelDetails> = data["data"]
+        .as_array()
+        .or_else(|| data["models"].as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["id"]
+                        .as_str()
+                        .or_else(|| item["name"].as_str())?
+                        .to_string();
+                    if !rich {
+                        return Some(ProviderModelDetails {
+                            id,
+                            ..ProviderModelDetails::default()
+                        });
+                    }
+
+                    let supports_tools = has_supported_param(item, &["tools"]);
+                    let supports_reasoning = has_supported_param(
+                        item,
+                        &["reasoning", "reasoning_effort", "include_reasoning"],
+                    );
+                    Some(ProviderModelDetails {
+                        id,
+                        name: item["name"].as_str().map(str::to_string),
+                        context_window: value_u32(&item["context_length"]),
+                        max_output_tokens: value_u32(
+                            &item["top_provider"]["max_completion_tokens"],
+                        ),
+                        supports_reasoning,
+                        supports_tools,
+                        input_price_per_million: parse_price_per_million(
+                            &item["pricing"]["prompt"],
+                        ),
+                        output_price_per_million: parse_price_per_million(
+                            &item["pricing"]["completion"],
+                        ),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
+}
+
+async fn fetch_openai_models(
+    config: &ProviderConfig,
+) -> Result<Vec<ProviderModelDetails>, String> {
+    let key = resolve_api_key(config)?;
+    if key.is_none() && !allows_missing_key(config) {
+        return Err("Provider API key is missing. Add it in AI Settings.".to_string());
+    }
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/models");
+    let mut request = client(20)?.get(&url);
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach provider: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid models response: {e}"))?;
+    Ok(parse_openai_models(&data, config.provider == "openrouter"))
+}
+
+async fn fetch_anthropic_models(
+    config: &ProviderConfig,
+) -> Result<Vec<ProviderModelDetails>, String> {
+    let key = require_api_key(config, "Anthropic")?;
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/models?limit=1000");
+    let response = client(20)?
+        .get(&url)
+        .header("x-api-key", key)
+        .header("anthropic-version", "2023-06-01")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Anthropic: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Anthropic models response: {e}"))?;
+    let mut models: Vec<ProviderModelDetails> = data["data"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item["id"].as_str().map(|id| ProviderModelDetails {
+                        id: id.to_string(),
+                        name: item["display_name"].as_str().map(str::to_string),
+                        ..ProviderModelDetails::default()
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    Ok(models)
+}
+
+async fn fetch_gemini_models(
+    config: &ProviderConfig,
+) -> Result<Vec<ProviderModelDetails>, String> {
+    let key = require_api_key(config, "Gemini")?;
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/v1beta/models?pageSize=1000");
+    let response = client(20)?
+        .get(&url)
+        .header("x-goog-api-key", key)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Gemini: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Gemini models response: {e}"))?;
+    let mut models: Vec<ProviderModelDetails> = data["models"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item["supportedGenerationMethods"]
+                        .as_array()
+                        .map(|methods| {
+                            methods
+                                .iter()
+                                .any(|m| m.as_str() == Some("generateContent"))
+                        })
+                        .unwrap_or(true)
+                })
+                .filter_map(|item| {
+                    let id = item["name"].as_str().map(|name| {
+                        name.strip_prefix("models/")
+                            .unwrap_or(name)
+                            .to_string()
+                    })?;
+                    Some(ProviderModelDetails {
+                        id,
+                        name: item["displayName"].as_str().map(str::to_string),
+                        context_window: value_u32(&item["inputTokenLimit"]),
+                        max_output_tokens: value_u32(&item["outputTokenLimit"]),
+                        supports_tools: Some(true),
+                        ..ProviderModelDetails::default()
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    Ok(models)
+}
+
+async fn fetch_ollama_models(
+    config: &ProviderConfig,
+) -> Result<Vec<ProviderModelDetails>, String> {
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/api/tags");
+    let response = client(10)?
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Ollama: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Ollama response: {e}"))?;
+    let mut models: Vec<ProviderModelDetails> = data["models"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["name"]
+                        .as_str()
+                        .or_else(|| item["model"].as_str())?
+                        .to_string();
+                    Some(ProviderModelDetails {
+                        id,
+                        ..ProviderModelDetails::default()
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    Ok(models)
+}
+
+async fn fetch_models_inner(
+    config: &ProviderConfig,
+) -> Result<Vec<ProviderModelDetails>, String> {
+    match protocol_for(config).as_str() {
+        "openai" => fetch_openai_models(config).await,
+        "anthropic" => fetch_anthropic_models(config).await,
+        "gemini" => fetch_gemini_models(config).await,
+        "ollama" => fetch_ollama_models(config).await,
+        "mock" => Ok(vec![]),
+        other => Err(format!("Protocol '{other}' is not supported.")),
+    }
+}
+
+#[tauri::command]
+pub async fn list_provider_models(config: ProviderConfig) -> Result<Vec<String>, String> {
+    Ok(fetch_models_inner(&config)
+        .await?
+        .into_iter()
+        .map(|model| model.id)
+        .collect())
+}
+
+#[tauri::command]
+pub async fn list_provider_model_details(
+    config: ProviderConfig,
+) -> Result<Vec<ProviderModelDetails>, String> {
+    fetch_models_inner(&config).await
+}
+
+#[tauri::command]
+pub async fn test_provider_connection(
+    config: ProviderConfig,
+) -> Result<ProviderTestResult, String> {
+    let started = Instant::now();
+    let result = fetch_models_inner(&config).await;
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    Ok(match result {
+        Ok(models) => ProviderTestResult {
+            ok: true,
+            message: format!("Connection successful. {} model(s) available.", models.len()),
+            latency_ms,
+            model_count: Some(models.len()),
+        },
+        Err(message) => ProviderTestResult {
+            ok: false,
+            message,
+            latency_ms,
+            model_count: None,
+        },
+    })
+}
+
+fn format_openai_messages(messages: &[crate::agent::AgentMessage]) -> Vec<ChatMessage> {
+    messages
         .iter()
         .map(|m| ChatMessage {
             role: m.role.clone(),
@@ -29,9 +689,11 @@ pub async fn chat(
             tool_calls: m.tool_calls.clone(),
             tool_call_id: m.tool_call_id.clone(),
         })
-        .collect();
+        .collect()
+}
 
-    let tools_json: Vec<serde_json::Value> = tools
+fn tools_to_openai(tools: &[ToolDefinition]) -> Vec<serde_json::Value> {
+    tools
         .iter()
         .map(|t| {
             serde_json::json!({
@@ -43,416 +705,1005 @@ pub async fn chat(
                 }
             })
         })
+        .collect()
+}
+
+async fn chat_openai_compatible(
+    messages: &[crate::agent::AgentMessage],
+    tools: &[ToolDefinition],
+    config: &ProviderConfig,
+) -> Result<crate::agent::AgentMessage, String> {
+    let started = Instant::now();
+    let key = resolve_api_key(config)?;
+    if key.is_none() && !allows_missing_key(config) {
+        return Err("Provider API key is missing. Add it in AI Settings.".to_string());
+    }
+    let base = resolved_protocol_base(config);
+    let url = if base.ends_with("/chat/completions") {
+        base
+    } else {
+        format!("{base}/chat/completions")
+    };
+
+    let formatted_messages = format_openai_messages(messages);
+    let tools_json = tools_to_openai(tools);
+
+    let mut payload = serde_json::json!({
+        "model": config.model.as_deref().unwrap_or("gpt-4o"),
+        "messages": formatted_messages,
+    });
+
+    if !tools_json.is_empty() {
+        payload["tools"] = serde_json::json!(tools_json);
+    }
+
+    let effort = effort_level(config);
+    if let Some(effort) = &effort {
+        if config.provider == "openrouter" {
+            payload["reasoning"] = serde_json::json!({ "effort": effort });
+        } else {
+            payload["reasoning_effort"] = serde_json::json!(effort);
+        }
+    }
+    if let Some(max_tokens) = config.max_output_tokens.filter(|value| *value > 0) {
+        if config.provider == "openrouter" {
+            payload["max_tokens"] = serde_json::json!(max_tokens);
+        } else if effort.is_some() {
+            payload["max_completion_tokens"] = serde_json::json!(max_tokens);
+        } else {
+            payload["max_tokens"] = serde_json::json!(max_tokens);
+        }
+    }
+
+    let mut request = client(120)?.post(&url).json(&payload);
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach provider: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+    let rate_limits = rate_limits_from_headers(response.headers());
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid provider response: {e}"))?;
+    let choice = &data["choices"][0]["message"];
+    if choice.is_null() {
+        return Err(format!("Provider returned an unexpected response: {data}"));
+    }
+
+    let content = choice["content"].as_str().map(str::to_string);
+    let reasoning = choice["reasoning"]
+        .as_str()
+        .or_else(|| choice["reasoning_content"].as_str())
+        .map(str::to_string);
+    let tool_calls = choice["tool_calls"].as_array().map(|arr| {
+        arr.iter()
+            .map(|tc| crate::agent::ToolCall {
+                id: tc["id"].as_str().unwrap_or_default().to_string(),
+                function: crate::agent::ToolCallFunction {
+                    name: tc["function"]["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    arguments: tc["function"]["arguments"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                },
+            })
+            .collect()
+    });
+
+    let usage = parse_openai_usage(
+        &data,
+        started.elapsed().as_millis() as u64,
+        rate_limits,
+    );
+
+    Ok(crate::agent::AgentMessage {
+        role: "assistant".to_string(),
+        content,
+        tool_calls,
+        tool_call_id: None,
+        raw_content: None,
+        reasoning,
+        usage,
+    })
+}
+
+async fn chat_anthropic(
+    messages: &[crate::agent::AgentMessage],
+    tools: &[ToolDefinition],
+    config: &ProviderConfig,
+) -> Result<crate::agent::AgentMessage, String> {
+    let started = Instant::now();
+    let key = require_api_key(config, "Anthropic")?;
+    let base = resolved_protocol_base(config);
+    let url = if base.ends_with("/messages") {
+        base
+    } else {
+        format!("{base}/messages")
+    };
+
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut anthropic_messages: Vec<serde_json::Value> = Vec::new();
+
+    for msg in messages {
+        match msg.role.as_str() {
+            "system" => {
+                if let Some(content) = &msg.content {
+                    if !content.trim().is_empty() {
+                        system_parts.push(content.clone());
+                    }
+                }
+            }
+            "user" => {
+                anthropic_messages.push(serde_json::json!({
+                    "role": "user",
+                    "content": msg.content.clone().unwrap_or_default()
+                }));
+            }
+            "assistant" => {
+                if let Some(raw) = &msg.raw_content {
+                    if raw.is_array() {
+                        anthropic_messages.push(serde_json::json!({
+                            "role": "assistant",
+                            "content": raw
+                        }));
+                        continue;
+                    }
+                }
+                let mut blocks: Vec<serde_json::Value> = Vec::new();
+                if let Some(content) = &msg.content {
+                    if !content.is_empty() {
+                        blocks.push(serde_json::json!({ "type": "text", "text": content }));
+                    }
+                }
+                if let Some(tool_calls) = &msg.tool_calls {
+                    for tc in tool_calls {
+                        let input: serde_json::Value =
+                            serde_json::from_str(&tc.function.arguments)
+                                .unwrap_or_else(|_| serde_json::json!({}));
+                        blocks.push(serde_json::json!({
+                            "type": "tool_use",
+                            "id": tc.id,
+                            "name": tc.function.name,
+                            "input": input
+                        }));
+                    }
+                }
+                if blocks.is_empty() {
+                    blocks.push(serde_json::json!({ "type": "text", "text": "" }));
+                }
+                anthropic_messages.push(serde_json::json!({
+                    "role": "assistant",
+                    "content": blocks
+                }));
+            }
+            "tool" => {
+                anthropic_messages.push(serde_json::json!({
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": msg.tool_call_id.clone().unwrap_or_default(),
+                        "content": msg.content.clone().unwrap_or_default()
+                    }]
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    let anthropic_tools: Vec<serde_json::Value> = tools
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "name": t.name,
+                "description": t.description,
+                "input_schema": t.parameters
+            })
+        })
         .collect();
 
-    match config.provider.as_str() {
-        "openai" => {
-            let api_key = config.api_key.as_deref().ok_or("OpenAI API Key missing")?;
-            println!("[AI] Sending request to OpenAI. Model: {:?}", config.model);
+    let configured_max = config.max_output_tokens.filter(|value| *value > 0);
+    let mut max_tokens = configured_max.unwrap_or(4096);
+    let mut thinking_payload: Option<serde_json::Value> = None;
 
-            let mut payload = serde_json::json!({
-                "model": config.model.as_deref().unwrap_or("gpt-4o"),
-                "messages": formatted_messages,
-            });
+    if thinking_requested(config) {
+        let effort = effort_level(config);
+        let budget = config
+            .thinking_budget
+            .filter(|value| *value >= 1024)
+            .unwrap_or_else(|| default_thinking_budget(effort.as_deref()));
+        max_tokens = max_tokens.max(budget + 1024);
+        thinking_payload = Some(serde_json::json!({
+            "type": "enabled",
+            "budget_tokens": budget
+        }));
+    }
 
-            if !tools_json.is_empty() {
-                payload["tools"] = serde_json::json!(tools_json);
-            }
+    let mut payload = serde_json::json!({
+        "model": config.model.as_deref().unwrap_or("claude-sonnet-4-20250514"),
+        "max_tokens": max_tokens,
+        "messages": anthropic_messages,
+    });
 
-            let response = client
-                .post("https://api.openai.com/v1/chat/completions")
-                .bearer_auth(api_key)
-                .json(&payload)
-                .send()
-                .await?;
+    if let Some(thinking) = thinking_payload {
+        payload["thinking"] = thinking;
+    }
 
-            if !response.status().is_success() {
-                let err_text = response.text().await?;
-                println!("[AI] OpenAI Error Response: {}", err_text);
-                return Err(format!("OpenAI Chat Error: {}", err_text).into());
-            }
+    if !system_parts.is_empty() {
+        payload["system"] = serde_json::json!(system_parts.join("\n\n"));
+    }
+    if !anthropic_tools.is_empty() {
+        payload["tools"] = serde_json::json!(anthropic_tools);
+    }
 
-            let data: serde_json::Value = response.json().await?;
-            let choice = &data["choices"][0]["message"];
+    let response = client(120)?
+        .post(&url)
+        .header("x-api-key", key)
+        .header("anthropic-version", "2023-06-01")
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Anthropic: {e}"))?;
 
-            let content = choice["content"].as_str().map(|s| s.to_string());
-            let tool_calls = choice["tool_calls"].as_array().map(|arr| {
-                arr.iter()
-                    .map(|tc| crate::agent::ToolCall {
-                        id: tc["id"].as_str().unwrap_or_default().to_string(),
-                        function: crate::agent::ToolCallFunction {
-                            name: tc["function"]["name"]
-                                .as_str()
-                                .unwrap_or_default()
-                                .to_string(),
-                            arguments: tc["function"]["arguments"]
-                                .as_str()
-                                .unwrap_or_default()
-                                .to_string(),
-                        },
-                    })
-                    .collect()
-            });
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+    let rate_limits = rate_limits_from_headers(response.headers());
 
-            println!(
-                "[AI] Response parsed successfully. Content present: {}, Tool calls: {}",
-                content.is_some(),
-                tool_calls
-                    .as_ref()
-                    .map_or(0, |v: &Vec<crate::agent::ToolCall>| v.len())
-            );
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Anthropic response: {e}"))?;
 
-            Ok(crate::agent::AgentMessage {
-                role: "assistant".to_string(),
-                content,
-                tool_calls,
-                tool_call_id: None,
-            })
-        }
-        "ollama" => {
-            let base_url = config.url.as_deref().unwrap_or("http://localhost:11434");
-            let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
-            let model = config.model.as_deref().unwrap_or("llama3");
+    let mut content_text = String::new();
+    let mut reasoning_text = String::new();
+    let mut tool_calls: Vec<crate::agent::ToolCall> = Vec::new();
 
-            println!("[AI] Sending request to Ollama. Model: {}", model);
-
-            let mut payload = serde_json::json!({
-                "model": model,
-                "messages": formatted_messages,
-                "stream": false
-            });
-
-            if !tools_json.is_empty() {
-                payload["tools"] = serde_json::json!(tools_json);
-            }
-
-            let response = client.post(&url).json(&payload).send().await?;
-
-            if !response.status().is_success() {
-                let err_text = response.text().await?;
-                println!("[AI] Ollama Error Response: {}", err_text);
-                return Err(format!("Ollama Chat Error: {}", err_text).into());
-            }
-
-            let data: serde_json::Value = response.json().await?;
-            let msg = &data["message"];
-
-            let content = msg["content"].as_str().map(|s| s.to_string());
-
-            // Fix arguments serialization if Ollama returns object
-            let tool_calls = if let Some(calls) = msg["tool_calls"].as_array() {
-                let mapped: Vec<crate::agent::ToolCall> = calls
-                    .iter()
-                    .map(|tc| {
-                        let args = &tc["function"]["arguments"];
-                        let args_str = if args.is_string() {
-                            args.as_str().unwrap().to_string()
-                        } else {
-                            args.to_string() // Serialize object to json string
-                        };
-
-                        crate::agent::ToolCall {
-                            id: format!("call_{}", uuid::Uuid::new_v4()),
-                            function: crate::agent::ToolCallFunction {
-                                name: tc["function"]["name"]
-                                    .as_str()
-                                    .unwrap_or_default()
-                                    .to_string(),
-                                arguments: args_str,
-                            },
-                        }
-                    })
-                    .collect();
-                Some(mapped)
-            } else {
-                None
-            };
-
-            Ok(crate::agent::AgentMessage {
-                role: "assistant".to_string(),
-                content,
-                tool_calls,
-                tool_call_id: None,
-            })
-        }
-        "gemini" => {
-            let api_key = config.api_key.as_deref().ok_or("Gemini API Key missing")?;
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-                config.model.as_deref().unwrap_or("gemini-1.5-flash"),
-                api_key
-            );
-
-            println!("[AI] Sending request to Gemini (with tools).");
-
-            // 1. Map Tools to Gemini Format
-            let gemini_tools: Vec<serde_json::Value> = if !tools.is_empty() {
-                let funcs: Vec<serde_json::Value> = tools
-                    .iter()
-                    .map(|t| {
-                        serde_json::json!({
-                            "name": t.name,
-                            "description": t.description,
-                            "parameters": t.parameters // Gemini supports OpenAPI Schema subset, usually compatible
-                        })
-                    })
-                    .collect();
-                vec![serde_json::json!({ "function_declarations": funcs })]
-            } else {
-                vec![]
-            };
-
-            // 2. Map Messages
-            // Gemini roles: "user", "model". "system" -> convert to "user" or "system_instruction".
-            // We'll filter system out and put it into system_instruction field.
-            let mut gemini_contents: Vec<serde_json::Value> = Vec::new();
-            let mut system_instruction: Option<serde_json::Value> = None;
-
-            for msg in messages {
-                match msg.role.as_str() {
-                    "system" => {
-                        // v1beta supports system_instruction
-                        system_instruction = Some(serde_json::json!({
-                            "parts": [{ "text": msg.content.as_deref().unwrap_or("") }]
-                        }));
-                    }
-                    "user" => {
-                        gemini_contents.push(serde_json::json!({
-                            "role": "user",
-                            "parts": [{ "text": msg.content.as_deref().unwrap_or("") }]
-                        }));
-                    }
-                    "assistant" => {
-                        // Check for tool calls
-                        let mut parts = Vec::new();
-                        if let Some(content) = &msg.content {
-                            parts.push(serde_json::json!({ "text": content }));
-                        }
-                        if let Some(tool_calls) = &msg.tool_calls {
-                            for tc in tool_calls {
-                                parts.push(serde_json::json!({
-                                     "functionCall": {
-                                         "name": tc.function.name,
-                                         "args": serde_json::from_str::<serde_json::Value>(&tc.function.arguments).unwrap_or(serde_json::json!({}))
-                                     }
-                                 }));
-                            }
-                        }
-                        gemini_contents.push(serde_json::json!({
-                            "role": "model",
-                            "parts": parts
-                        }));
-                    }
-                    "tool" => {
-                        // Gemini expects tool response in "functionResponse" part
-                        // "role": "function"? No, role is "user" usually (from tool), or "function" role?
-                        // Gemini docs say: role="function" for function responses.
-                        // Wait, docs say: role "user" or "model".
-                        // Actually, for functionResponse, the role is 'function' in some docs, but official API user 'function' role.
-                        // Let's verify:
-                        // It seems we should use 'function' role.
-                        // Content parts: [{ "functionResponse": { "name": ..., "response": ... } }]
-
-                        let _call_id = msg.tool_call_id.clone().unwrap_or_default();
-                        // We need the function name to match the response.
-                        // AgentMessage structure stores call_id but not name in the response msg.
-                        // We might need to infer it or AgentState needs to track pending calls.
-                        // For now, I'll assume we can't perfectly map tool responses without name.
-                        // But wait! `tool_calls` in the previous assistant message has the name.
-
-                        // IMPERFECT SOLUTION: Just pass it as "user" text "Tool Output: ..."
-                        // This confuses Gemini less than a malformed functionResponse.
-                        // Let's try "user" role with "Observation: ..." pattern which works for RAG/ReAct.
-
-                        gemini_contents.push(serde_json::json!({
-                            "role": "user",
-                            "parts": [{ "text": format!("Tool Output: {}", msg.content.as_deref().unwrap_or("")) }]
-                        }));
-                    }
-                    _ => {}
-                }
-            }
-
-            let mut payload = serde_json::json!({
-                "contents": gemini_contents,
-            });
-
-            if !gemini_tools.is_empty() {
-                payload["tools"] = serde_json::json!(gemini_tools);
-            }
-            if let Some(sys) = system_instruction {
-                payload["system_instruction"] = sys;
-            }
-
-            let response = client.post(&url).json(&payload).send().await?;
-
-            if !response.status().is_success() {
-                let err_text = response.text().await?;
-                println!("[AI] Gemini Error Response: {}", err_text);
-                return Err(format!("Gemini Chat Error: {}", err_text).into());
-            }
-
-            let data: serde_json::Value = response.json().await?;
-            // println!("[AI] Gemini Raw Response: {:?}", data);
-
-            let candidate = &data["candidates"][0];
-            let content_parts = candidate["content"]["parts"].as_array();
-
-            let mut content_text = String::new();
-            let mut tool_calls = Vec::new();
-
-            if let Some(parts) = content_parts {
-                for part in parts {
-                    if let Some(text) = part["text"].as_str() {
+    if let Some(blocks) = data["content"].as_array() {
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("text") => {
+                    if let Some(text) = block["text"].as_str() {
                         content_text.push_str(text);
                     }
-                    if let Some(func_call) = part["functionCall"].as_object() {
-                        let name = func_call["name"].as_str().unwrap_or_default().to_string();
-                        let args = &func_call["args"]; // Object
-                        let args_str = args.to_string();
+                }
+                Some("thinking") => {
+                    if let Some(text) = block["thinking"].as_str() {
+                        reasoning_text.push_str(text);
+                    }
+                }
+                Some("tool_use") => {
+                    tool_calls.push(crate::agent::ToolCall {
+                        id: block["id"]
+                            .as_str()
+                            .unwrap_or_else(|| "anthropic_call")
+                            .to_string(),
+                        function: crate::agent::ToolCallFunction {
+                            name: block["name"].as_str().unwrap_or_default().to_string(),
+                            arguments: block["input"].to_string(),
+                        },
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
 
-                        tool_calls.push(crate::agent::ToolCall {
-                            id: "gemini_call".to_string(), // Gemini doesn't use IDs
-                            function: crate::agent::ToolCallFunction {
-                                name,
-                                arguments: args_str,
-                            },
-                        });
+    let content = if content_text.is_empty() {
+        None
+    } else {
+        Some(content_text)
+    };
+    let tool_calls = if tool_calls.is_empty() {
+        None
+    } else {
+        Some(tool_calls)
+    };
+    let reasoning = if reasoning_text.trim().is_empty() {
+        None
+    } else {
+        Some(reasoning_text)
+    };
+    let raw_content = if data["content"].is_array() {
+        Some(data["content"].clone())
+    } else {
+        None
+    };
+    let usage = parse_anthropic_usage(
+        &data,
+        started.elapsed().as_millis() as u64,
+        rate_limits,
+    );
+
+    Ok(crate::agent::AgentMessage {
+        role: "assistant".to_string(),
+        content,
+        tool_calls,
+        tool_call_id: None,
+        raw_content,
+        reasoning,
+        usage,
+    })
+}
+
+async fn chat_gemini(
+    messages: &[crate::agent::AgentMessage],
+    tools: &[ToolDefinition],
+    config: &ProviderConfig,
+) -> Result<crate::agent::AgentMessage, String> {
+    let started = Instant::now();
+    let key = require_api_key(config, "Gemini")?;
+    let base = resolved_protocol_base(config);
+    let model = config.model.as_deref().unwrap_or("gemini-1.5-flash");
+    let url = format!("{base}/v1beta/models/{model}:generateContent");
+
+    let gemini_tools: Vec<serde_json::Value> = if !tools.is_empty() {
+        let funcs: Vec<serde_json::Value> = tools
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.parameters
+                })
+            })
+            .collect();
+        vec![serde_json::json!({ "function_declarations": funcs })]
+    } else {
+        vec![]
+    };
+
+    let mut gemini_contents: Vec<serde_json::Value> = Vec::new();
+    let mut system_parts: Vec<String> = Vec::new();
+
+    for msg in messages {
+        match msg.role.as_str() {
+            "system" => {
+                if let Some(content) = msg.content.as_deref() {
+                    if !content.trim().is_empty() {
+                        system_parts.push(content.to_string());
                     }
                 }
             }
+            "user" => {
+                gemini_contents.push(serde_json::json!({
+                    "role": "user",
+                    "parts": [{ "text": msg.content.as_deref().unwrap_or("") }]
+                }));
+            }
+            "assistant" => {
+                if let Some(raw) = &msg.raw_content {
+                    if raw.get("parts").is_some() {
+                        gemini_contents.push(raw.clone());
+                        continue;
+                    }
+                }
+                let mut parts = Vec::new();
+                if let Some(content) = &msg.content {
+                    if !content.is_empty() {
+                        parts.push(serde_json::json!({ "text": content }));
+                    }
+                }
+                if let Some(tool_calls) = &msg.tool_calls {
+                    for tc in tool_calls {
+                        parts.push(serde_json::json!({
+                            "functionCall": {
+                                "name": tc.function.name,
+                                "args": serde_json::from_str::<serde_json::Value>(&tc.function.arguments)
+                                    .unwrap_or_else(|_| serde_json::json!({}))
+                            }
+                        }));
+                    }
+                }
+                if parts.is_empty() {
+                    parts.push(serde_json::json!({ "text": "" }));
+                }
+                gemini_contents.push(serde_json::json!({ "role": "model", "parts": parts }));
+            }
+            "tool" => {
+                gemini_contents.push(serde_json::json!({
+                    "role": "user",
+                    "parts": [{ "text": format!("Tool Output: {}", msg.content.as_deref().unwrap_or("")) }]
+                }));
+            }
+            _ => {}
+        }
+    }
 
-            let content = if content_text.is_empty() {
-                None
-            } else {
-                Some(content_text)
-            };
-            let tool_calls = if tool_calls.is_empty() {
-                None
-            } else {
-                Some(tool_calls)
-            };
+    let system_instruction = if system_parts.is_empty() {
+        None
+    } else {
+        Some(serde_json::json!({
+            "parts": [{ "text": system_parts.join("\n\n") }]
+        }))
+    };
 
+    let mut payload = serde_json::json!({ "contents": gemini_contents });
+    if !gemini_tools.is_empty() {
+        payload["tools"] = serde_json::json!(gemini_tools);
+    }
+    if let Some(sys) = system_instruction {
+        payload["system_instruction"] = sys;
+    }
+
+    let mut generation_config = serde_json::Map::new();
+    if let Some(max_tokens) = config.max_output_tokens.filter(|value| *value > 0) {
+        generation_config.insert("maxOutputTokens".to_string(), serde_json::json!(max_tokens));
+    }
+    if thinking_disabled(config) {
+        generation_config.insert(
+            "thinkingConfig".to_string(),
+            serde_json::json!({ "thinkingBudget": 0, "includeThoughts": false }),
+        );
+    } else if thinking_requested(config) {
+        let effort = effort_level(config);
+        let budget = config
+            .thinking_budget
+            .unwrap_or_else(|| default_thinking_budget(effort.as_deref()));
+        generation_config.insert(
+            "thinkingConfig".to_string(),
+            serde_json::json!({ "thinkingBudget": budget, "includeThoughts": true }),
+        );
+    }
+    if !generation_config.is_empty() {
+        payload["generationConfig"] = serde_json::Value::Object(generation_config);
+    }
+
+    let response = client(120)?
+        .post(&url)
+        .header("x-goog-api-key", key)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Gemini: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+    let rate_limits = rate_limits_from_headers(response.headers());
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Gemini response: {e}"))?;
+    let candidate = &data["candidates"][0];
+    let content_parts = candidate["content"]["parts"].as_array();
+
+    let mut content_text = String::new();
+    let mut reasoning_text = String::new();
+    let mut tool_calls = Vec::new();
+
+    if let Some(parts) = content_parts {
+        for part in parts {
+            if let Some(text) = part["text"].as_str() {
+                if part["thought"].as_bool() == Some(true) {
+                    reasoning_text.push_str(text);
+                } else {
+                    content_text.push_str(text);
+                }
+            }
+            if let Some(func_call) = part["functionCall"].as_object() {
+                tool_calls.push(crate::agent::ToolCall {
+                    id: "gemini_call".to_string(),
+                    function: crate::agent::ToolCallFunction {
+                        name: func_call["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        arguments: func_call["args"].to_string(),
+                    },
+                });
+            }
+        }
+    }
+
+    let content = if content_text.is_empty() {
+        None
+    } else {
+        Some(content_text)
+    };
+    let tool_calls = if tool_calls.is_empty() {
+        None
+    } else {
+        Some(tool_calls)
+    };
+    let reasoning = if reasoning_text.trim().is_empty() {
+        None
+    } else {
+        Some(reasoning_text)
+    };
+    let raw_content = if candidate["content"].get("parts").is_some() {
+        Some(candidate["content"].clone())
+    } else {
+        None
+    };
+    let usage = parse_gemini_usage(
+        &data,
+        started.elapsed().as_millis() as u64,
+        rate_limits,
+    );
+
+    Ok(crate::agent::AgentMessage {
+        role: "assistant".to_string(),
+        content,
+        tool_calls,
+        tool_call_id: None,
+        raw_content,
+        reasoning,
+        usage,
+    })
+}
+
+async fn chat_ollama(
+    messages: &[crate::agent::AgentMessage],
+    tools: &[ToolDefinition],
+    config: &ProviderConfig,
+) -> Result<crate::agent::AgentMessage, String> {
+    let started = Instant::now();
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/api/chat");
+    let model = config.model.as_deref().unwrap_or("llama3");
+    let formatted_messages = format_openai_messages(messages);
+    let tools_json = tools_to_openai(tools);
+
+    let mut payload = serde_json::json!({
+        "model": model,
+        "messages": formatted_messages,
+        "stream": false
+    });
+    if !tools_json.is_empty() {
+        payload["tools"] = serde_json::json!(tools_json);
+    }
+    if thinking_disabled(config) {
+        payload["think"] = serde_json::json!(false);
+    } else if thinking_requested(config) {
+        payload["think"] = serde_json::json!(true);
+    }
+    let mut options = serde_json::Map::new();
+    if let Some(max_tokens) = config.max_output_tokens.filter(|value| *value > 0) {
+        options.insert("num_predict".to_string(), serde_json::json!(max_tokens));
+    }
+    if let Some(context_window) = config.context_window.filter(|value| *value > 0) {
+        options.insert("num_ctx".to_string(), serde_json::json!(context_window));
+    }
+    if !options.is_empty() {
+        payload["options"] = serde_json::Value::Object(options);
+    }
+
+    let response = client(120)?
+        .post(&url)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Ollama: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Ollama response: {e}"))?;
+    let msg = &data["message"];
+    let content = msg["content"].as_str().map(str::to_string);
+    let reasoning = msg["thinking"].as_str().map(str::to_string);
+
+    let tool_calls = if let Some(calls) = msg["tool_calls"].as_array() {
+        let mapped: Vec<crate::agent::ToolCall> = calls
+            .iter()
+            .map(|tc| {
+                let args = &tc["function"]["arguments"];
+                let args_str = if args.is_string() {
+                    args.as_str().unwrap_or("{}").to_string()
+                } else {
+                    args.to_string()
+                };
+                crate::agent::ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4()),
+                    function: crate::agent::ToolCallFunction {
+                        name: tc["function"]["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        arguments: args_str,
+                    },
+                }
+            })
+            .collect();
+        Some(mapped)
+    } else {
+        None
+    };
+
+    let usage = parse_ollama_usage(
+        &data,
+        started.elapsed().as_millis() as u64,
+        (None, None, None),
+    );
+
+    Ok(crate::agent::AgentMessage {
+        role: "assistant".to_string(),
+        content,
+        tool_calls,
+        tool_call_id: None,
+        raw_content: None,
+        reasoning,
+        usage,
+    })
+}
+
+async fn chat_inner(
+    messages: &[crate::agent::AgentMessage],
+    tools: &[ToolDefinition],
+    config: &ProviderConfig,
+) -> Result<crate::agent::AgentMessage, String> {
+    match protocol_for(config).as_str() {
+        "openai" => chat_openai_compatible(messages, tools, config).await,
+        "anthropic" => chat_anthropic(messages, tools, config).await,
+        "gemini" => chat_gemini(messages, tools, config).await,
+        "ollama" => chat_ollama(messages, tools, config).await,
+        "mock" => {
+            let last_user = messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "user")
+                .and_then(|m| m.content.clone())
+                .unwrap_or_default();
             Ok(crate::agent::AgentMessage {
                 role: "assistant".to_string(),
-                content,
-                tool_calls,
+                content: Some(format!("Mock AI response: {last_user}")),
+                tool_calls: None,
                 tool_call_id: None,
+                raw_content: None,
+                reasoning: None,
+                usage: None,
             })
         }
-        _ => Err(format!(
-            "Provider '{}' not supported for agents yet",
-            config.provider
-        )
-        .into()),
+        other => Err(format!(
+            "Provider '{}' (protocol '{}') is not supported yet",
+            config.provider, other
+        )),
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProviderConfig {
-    pub provider: String,
-    #[serde(default)]
-    pub api_key: Option<String>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub url: Option<String>,
+pub async fn chat(
+    messages: &[crate::agent::AgentMessage],
+    tools: &[ToolDefinition],
+    config: &ProviderConfig,
+) -> Result<crate::agent::AgentMessage, Box<dyn Error>> {
+    chat_inner(messages, tools, config)
+        .await
+        .map_err(|e| -> Box<dyn Error> { e.into() })
+}
+
+#[tauri::command]
+pub async fn summarize_conversation(
+    messages: Vec<crate::agent::AgentMessage>,
+    config: ProviderConfig,
+    previous_summary: Option<String>,
+) -> Result<SummaryResponse, String> {
+    let transcript = messages
+        .iter()
+        .filter(|message| {
+            (message.role == "user" || message.role == "assistant")
+                && !message.tool_calls.as_ref().map(|calls| !calls.is_empty()).unwrap_or(false)
+        })
+        .map(|message| {
+            let speaker = if message.role == "user" { "User" } else { "Assistant" };
+            format!("{speaker}: {}", message.content.as_deref().unwrap_or("").trim())
+        })
+        .filter(|line| !line.ends_with(": "))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    if transcript.trim().is_empty() {
+        return Err("No conversation content to summarize.".to_string());
+    }
+
+    let system_prompt = "You summarize earlier parts of a conversation between a user and an AI assistant inside DataTeX, a LaTeX editor. Preserve the user's goals, decisions, important LaTeX or code details, file names, constraints, and unresolved questions. Be concise but complete. Write in the main language used by the user. Return only the summary, without a preamble or markdown heading.";
+
+    let mut user_prompt = String::new();
+    if let Some(previous) = previous_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        user_prompt.push_str("Existing summary of even earlier messages:\n");
+        user_prompt.push_str(previous);
+        user_prompt.push_str("\n\nNew messages to merge into the summary:\n");
+    } else {
+        user_prompt.push_str("Conversation messages to summarize:\n");
+    }
+    user_prompt.push_str(&transcript);
+
+    let summary_messages = vec![
+        crate::agent::AgentMessage {
+            role: "system".to_string(),
+            content: Some(system_prompt.to_string()),
+            tool_calls: None,
+            tool_call_id: None,
+            raw_content: None,
+            reasoning: None,
+            usage: None,
+        },
+        crate::agent::AgentMessage {
+            role: "user".to_string(),
+            content: Some(user_prompt),
+            tool_calls: None,
+            tool_call_id: None,
+            raw_content: None,
+            reasoning: None,
+            usage: None,
+        },
+    ];
+
+    let mut summary_config = config;
+    summary_config.effort = None;
+    summary_config.thinking = None;
+    summary_config.thinking_budget = None;
+    summary_config.max_output_tokens = Some(
+        summary_config
+            .max_output_tokens
+            .filter(|value| *value > 0)
+            .unwrap_or(2048),
+    );
+
+    let response = chat(&summary_messages, &[], &summary_config)
+        .await
+        .map_err(|error| error.to_string())?;
+    let summary = response
+        .content
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if summary.is_empty() {
+        return Err("Provider returned an empty summary.".to_string());
+    }
+
+    Ok(SummaryResponse {
+        summary,
+        usage: response.usage,
+    })
+}
+
+fn json_f64(value: &serde_json::Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse::<f64>().ok()))
+}
+
+#[tauri::command]
+pub async fn get_provider_quota(config: ProviderConfig) -> Result<ProviderQuota, String> {
+    if protocol_for(&config) != "openai" {
+        return Ok(ProviderQuota {
+            available: false,
+            kind: "none".to_string(),
+            ..ProviderQuota::default()
+        });
+    }
+
+    match config.provider.as_str() {
+        "openrouter" => {
+            let key = require_api_key(&config, "OpenRouter")?;
+            let response = client(20)?
+                .get("https://openrouter.ai/api/v1/credits")
+                .bearer_auth(key)
+                .send()
+                .await
+                .map_err(|e| format!("Could not fetch OpenRouter credits: {e}"))?;
+
+            if !response.status().is_success() {
+                let detail = error_body(response).await;
+                return Ok(ProviderQuota {
+                    available: false,
+                    kind: "none".to_string(),
+                    message: Some(format!("Could not fetch OpenRouter credits: {detail}")),
+                    ..ProviderQuota::default()
+                });
+            }
+
+            let data: serde_json::Value = response
+                .json()
+                .await
+                .map_err(|e| format!("Invalid OpenRouter credits response: {e}"))?;
+            let total = json_f64(&data["data"]["total_credits"])
+                .or_else(|| json_f64(&data["total_credits"]));
+            let used = json_f64(&data["data"]["total_usage"])
+                .or_else(|| json_f64(&data["total_usage"]));
+            let balance = match (total, used) {
+                (Some(total), Some(used)) => Some(total - used),
+                _ => None,
+            };
+            Ok(ProviderQuota {
+                available: balance.is_some(),
+                kind: "credits".to_string(),
+                balance,
+                currency: Some("USD".to_string()),
+                total,
+                used,
+                message: None,
+            })
+        }
+        "deepseek" => {
+            let key = require_api_key(&config, "DeepSeek")?;
+            let base = resolved_protocol_base(&config);
+            let root = base.strip_suffix("/v1").unwrap_or(&base);
+            let url = format!("{root}/user/balance");
+            let response = client(20)?
+                .get(&url)
+                .bearer_auth(key)
+                .send()
+                .await
+                .map_err(|e| format!("Could not fetch DeepSeek balance: {e}"))?;
+
+            if !response.status().is_success() {
+                let detail = error_body(response).await;
+                return Ok(ProviderQuota {
+                    available: false,
+                    kind: "none".to_string(),
+                    message: Some(format!("Could not fetch DeepSeek balance: {detail}")),
+                    ..ProviderQuota::default()
+                });
+            }
+
+            let data: serde_json::Value = response
+                .json()
+                .await
+                .map_err(|e| format!("Invalid DeepSeek balance response: {e}"))?;
+            let first = &data["balance_infos"][0];
+            let balance = json_f64(&first["total_balance"]);
+            let currency = first["currency"].as_str().map(str::to_string);
+            Ok(ProviderQuota {
+                available: balance.is_some(),
+                kind: "balance".to_string(),
+                balance,
+                currency,
+                total: None,
+                used: None,
+                message: None,
+            })
+        }
+        _ => Ok(ProviderQuota {
+            available: false,
+            kind: "none".to_string(),
+            message: None,
+            ..ProviderQuota::default()
+        }),
+    }
+}
+
+async fn embedding_openai(
+    text: &str,
+    config: &ProviderConfig,
+) -> Result<Vec<f32>, String> {
+    let key = resolve_api_key(config)?;
+    if key.is_none() && !allows_missing_key(config) {
+        return Err("Provider API key is missing. Add it in AI Settings.".to_string());
+    }
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/embeddings");
+    let mut request = client(60)?.post(&url).json(&serde_json::json!({
+        "input": text,
+        "model": "text-embedding-3-small"
+    }));
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach provider embeddings endpoint: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid embeddings response: {e}"))?;
+    data["data"][0]["embedding"]
+        .as_array()
+        .ok_or_else(|| "Failed to parse embedding".to_string())?
+        .iter()
+        .map(|v| {
+            v.as_f64()
+                .map(|n| n as f32)
+                .ok_or_else(|| "Invalid embedding value".to_string())
+        })
+        .collect()
+}
+
+async fn embedding_gemini(text: &str, config: &ProviderConfig) -> Result<Vec<f32>, String> {
+    let key = require_api_key(config, "Gemini")?;
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/v1beta/models/text-embedding-004:embedContent");
+    let response = client(60)?
+        .post(&url)
+        .header("x-goog-api-key", key)
+        .json(&serde_json::json!({
+            "content": { "parts": [{ "text": text }] }
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Gemini embeddings endpoint: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Gemini embeddings response: {e}"))?;
+    data["embedding"]["values"]
+        .as_array()
+        .ok_or_else(|| "Failed to parse embedding".to_string())?
+        .iter()
+        .map(|v| {
+            v.as_f64()
+                .map(|n| n as f32)
+                .ok_or_else(|| "Invalid embedding value".to_string())
+        })
+        .collect()
+}
+
+async fn embedding_ollama(text: &str, config: &ProviderConfig) -> Result<Vec<f32>, String> {
+    let base = resolved_protocol_base(config);
+    let url = format!("{base}/api/embeddings");
+    let model = config.model.as_deref().unwrap_or("nomic-embed-text");
+    let response = client(60)?
+        .post(&url)
+        .json(&serde_json::json!({ "model": model, "prompt": text }))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Ollama embeddings endpoint: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(error_body(response).await);
+    }
+
+    let data: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Ollama embeddings response: {e}"))?;
+    data["embedding"]
+        .as_array()
+        .ok_or_else(|| "Failed to parse embedding".to_string())?
+        .iter()
+        .map(|v| {
+            v.as_f64()
+                .map(|n| n as f32)
+                .ok_or_else(|| "Invalid embedding value".to_string())
+        })
+        .collect()
 }
 
 pub async fn get_embedding(
     text: &str,
     config: &ProviderConfig,
 ) -> Result<Vec<f32>, Box<dyn Error>> {
-    let client = reqwest::Client::new();
-
-    match config.provider.as_str() {
-        "openai" => {
-            let api_key = config.api_key.as_deref().ok_or("OpenAI API Key missing")?;
-            let url = "https://api.openai.com/v1/embeddings";
-
-            let response = client
-                .post(url)
-                .bearer_auth(api_key)
-                .json(&serde_json::json!({
-                    "input": text,
-                    "model": "text-embedding-3-small"
-                }))
-                .send()
-                .await?;
-
-            if !response.status().is_success() {
-                return Err(format!("OpenAI Error: {}", response.text().await?).into());
-            }
-
-            let data: serde_json::Value = response.json().await?;
-            let embedding = data["data"][0]["embedding"]
-                .as_array()
-                .ok_or("Failed to parse embedding")?
-                .iter()
-                .map(|v| v.as_f64().unwrap() as f32)
-                .collect();
-
-            Ok(embedding)
-        }
-        "gemini" => {
-            let api_key = config.api_key.as_deref().ok_or("Gemini API Key missing")?;
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={}",
-                api_key
-            );
-
-            let response = client
-                .post(&url)
-                .json(&serde_json::json!({
-                    "content": {
-                        "parts": [{ "text": text }]
-                    }
-                }))
-                .send()
-                .await?;
-
-            if !response.status().is_success() {
-                return Err(format!("Gemini Error: {}", response.text().await?).into());
-            }
-
-            let data: serde_json::Value = response.json().await?;
-            let embedding = data["embedding"]["values"]
-                .as_array()
-                .ok_or("Failed to parse embedding")?
-                .iter()
-                .map(|v| v.as_f64().unwrap() as f32)
-                .collect();
-
-            Ok(embedding)
-        }
-        "ollama" => {
-            let base_url = config.url.as_deref().unwrap_or("http://localhost:11434");
-            let url = format!("{}/api/embeddings", base_url.trim_end_matches('/'));
-            let model = config.model.as_deref().unwrap_or("nomic-embed-text");
-
-            let response = client
-                .post(&url)
-                .json(&serde_json::json!({
-                    "model": model,
-                    "prompt": text
-                }))
-                .send()
-                .await?;
-
-            if !response.status().is_success() {
-                return Err(format!("Ollama Error: {}", response.text().await?).into());
-            }
-
-            let data: serde_json::Value = response.json().await?;
-            let embedding = data["embedding"]
-                .as_array()
-                .ok_or("Failed to parse embedding")?
-                .iter()
-                .map(|v| v.as_f64().unwrap() as f32)
-                .collect();
-
-            Ok(embedding)
-        }
-        _ => Err("Unknown provider".into()),
-    }
+    let result = match protocol_for(config).as_str() {
+        "openai" => embedding_openai(text, config).await,
+        "gemini" => embedding_gemini(text, config).await,
+        "ollama" => embedding_ollama(text, config).await,
+        "anthropic" => Err(
+            "Anthropic does not provide an embeddings endpoint. Select an OpenAI, Gemini or Ollama provider for knowledge indexing."
+                .to_string(),
+        ),
+        "mock" => Ok(Vec::new()),
+        other => Err(format!("Embeddings are not supported for protocol '{other}'.")),
+    };
+    result.map_err(|e| -> Box<dyn Error> { e.into() })
 }

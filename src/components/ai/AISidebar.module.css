@@ -1,0 +1,111 @@
+.panel {
+  --ai-bg: var(--mantine-color-body);
+  --ai-surface: var(--mantine-color-default);
+  --ai-surface-hover: var(--mantine-color-default-hover);
+  --ai-border: var(--mantine-color-default-border);
+  --ai-text: var(--mantine-color-text);
+  --ai-muted: var(--mantine-color-dimmed);
+  --ai-accent: var(--mantine-primary-color-filled);
+  --ai-accent-contrast: var(--mantine-primary-color-contrast, #fff);
+  --ai-error: var(--mantine-color-error, #e03131);
+  --ai-success: var(--mantine-color-teal-6, #0ca678);
+
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ai-bg);
+  color: var(--ai-text);
+  font-size: 13px;
+}
+
+.chatShell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.header {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ai-border);
+  background: var(--ai-bg);
+}
+
+.headerTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.brandIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  color: var(--ai-accent);
+  background: color-mix(in srgb, var(--ai-accent), transparent 86%);
+}
+
+.brandTitle {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sessionTitle {
+  font-size: 12px;
+  color: var(--ai-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agentSelect {
+  flex: 1;
+  min-width: 0;
+}
+
+.headerIconButton {
+  color: var(--ai-muted);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.headerIconButton:hover {
+  color: var(--ai-text);
+}
+
+.headerIconButton:focus-visible {
+  outline: 2px solid var(--ai-accent);
+  outline-offset: 1px;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}

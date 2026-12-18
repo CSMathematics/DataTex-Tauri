@@ -1,0 +1,170 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: var(--mantine-spacing-sm);
+}
+
+.newButton {
+  flex-shrink: 0;
+}
+
+.search {
+  flex-shrink: 0;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  margin: 0 calc(var(--mantine-spacing-xs) * -1);
+}
+
+.group {
+  padding: 0 var(--mantine-spacing-xs);
+  margin-bottom: var(--mantine-spacing-sm);
+}
+
+.groupLabel {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+  padding: 4px 6px;
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.itemRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--mantine-radius-sm);
+  border: 1px solid transparent;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.itemRow:hover {
+  background-color: var(--mantine-color-default-hover);
+}
+
+.itemRow:focus-within {
+  border-color: color-mix(
+    in srgb,
+    var(--mantine-primary-color-filled) 45%,
+    transparent
+  );
+}
+
+.itemRowActive {
+  background-color: color-mix(
+    in srgb,
+    var(--mantine-primary-color-filled) 12%,
+    var(--mantine-color-body)
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--mantine-primary-color-filled) 35%,
+    transparent
+  );
+}
+
+.itemMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-radius: inherit;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.itemMain:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: -2px;
+}
+
+.itemTitle {
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 500;
+  color: var(--mantine-color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itemTitleActive {
+  font-weight: 600;
+}
+
+.itemMeta {
+  font-size: 11px;
+  color: var(--mantine-color-dimmed);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itemActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.itemRow:hover .itemActions,
+.itemRow:focus-within .itemActions,
+.itemRowActive .itemActions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .itemActions {
+    opacity: 1;
+  }
+}
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: var(--mantine-spacing-lg) var(--mantine-spacing-sm);
+  text-align: center;
+  color: var(--mantine-color-dimmed);
+}
+
+.emptyIcon {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .itemRow,
+  .itemActions {
+    transition: none;
+  }
+}

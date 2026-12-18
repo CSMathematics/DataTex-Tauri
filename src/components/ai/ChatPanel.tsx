@@ -1,60 +1,71 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ScrollArea } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import {
-  Stack,
-  Textarea,
-  Select,
-  ActionIcon,
-  Paper,
-  Text,
-  Group,
-  ScrollArea,
-  Code,
-  Button,
-  Avatar,
-  Box,
-  Tooltip,
-  Drawer,
-  Title,
-} from "@mantine/core";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import "katex/dist/katex.min.css";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faPaperPlane, faUser } from "@fortawesome/free-solid-svg-icons";
-import {
-  IconSparkles2,
-  IconTrash,
-  IconCopy,
-  IconCheck,
-  IconHistory,
-  IconPlus,
+  IconArrowDown,
+  IconSparkles,
 } from "@tabler/icons-react";
 import { currentProvider } from "../../services/aiService";
+import {
+  getProviderDefinition,
+  getProviderDisplayName,
+  PROVIDER_DEFINITIONS,
+} from "../../services/aiProviders";
 import { Message, useAIStore } from "../../stores/aiStore";
-import { ConversationList } from "./ConversationList";
+import {
+  combineUsage,
+  computeContextUsage,
+  UsageInfo,
+} from "../../services/aiUsage";
+import {
+  modelOverrideKey,
+  resolveModelInfo,
+} from "../../services/modelCatalog";
+import { toErrorMessage } from "../../services/providerService";
+import {
+  splitMessagesForCompaction,
+  summarizeConversationForCompaction,
+} from "../../services/conversationCompaction";
+import { MessageItem } from "./MessageItem";
+import { ConversationSummary } from "./ConversationSummary";
+import { WorkLog, WorkLogEntry } from "./WorkLog";
+import { ChatComposer, ModelOptionGroup } from "./ChatComposer";
+import styles from "./ChatPanel.module.css";
 
 interface ChatPanelProps {
   onInsertCode: (code: string) => void;
+  onOpenSettings?: (target?: "providers" | "usage") => void;
 }
 
-export const ChatPanel: React.FC<ChatPanelProps> = ({ onInsertCode }) => {
+const SUGGESTION_KEYS = [
+  "ai.suggestion1",
+  "ai.suggestion2",
+  "ai.suggestion3",
+] as const;
+
+const SUMMARY_HISTORY_PREFIX =
+  "Summary of earlier conversation (older messages were compacted):";
+
+export const ChatPanel: React.FC<ChatPanelProps> = ({
+  onInsertCode,
+  onOpenSettings,
+}) => {
+  const { t } = useTranslation();
   const {
     conversations,
     activeConversationId,
     addMessageToConversation,
     deleteMessage,
-    clearMessages,
     provider,
     setProvider,
-    openaiModel,
-    setOpenAIModel,
-    geminiModel,
-    setGeminiModel,
-    ollamaModel,
-    setOllamaModel,
-    createConversation, // Ensure we can create one if needed
+    providerConfigs,
+    updateProviderConfig,
+    generation,
+    setGeneration,
+    modelOverrides,
+    compaction,
+    createConversation,
     updateConversationTitle,
   } = useAIStore();
 
@@ -62,49 +73,65 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ onInsertCode }) => {
     (c) => c.id === activeConversationId,
   );
   const activeMessages = activeConversation ? activeConversation.messages : [];
+  const currentModel = providerConfigs[provider]?.model ?? "";
+  const currentModelValue = `${provider}:${currentModel}`;
 
-  // Model Options
-  const modelOptions = [
-    {
-      group: "Gemini",
-      items: [
-        { value: "gemini:gemini-2.5-flash", label: "Gemini 2.5 Flash" },
-        { value: "gemini:gemini-2.5-pro", label: "Gemini 2.5 Pro" },
-      ],
-    },
-    {
-      group: "OpenAI",
-      items: [
-        { value: "openai:gpt-4o", label: "GPT-4o" },
-        { value: "openai:gpt-3.5-turbo", label: "GPT-3.5 Turbo" },
-      ],
-    },
-    {
-      group: "Ollama",
-      items: [
-        { value: "ollama:llama3", label: "Llama 3" },
-        { value: "ollama:mistral", label: "Mistral" },
-      ],
-    },
-  ];
+  const modelInfo = useMemo(
+    () =>
+      resolveModelInfo(
+        provider,
+        currentModel,
+        modelOverrides[modelOverrideKey(provider, currentModel)],
+      ),
+    [provider, currentModel, modelOverrides],
+  );
 
-  const currentModelValue = `${provider}:${
-    provider === "openai"
-      ? openaiModel
-      : provider === "gemini"
-        ? geminiModel
-        : provider === "ollama"
-          ? ollamaModel
-          : ""
-  }`;
+  const modelOptions = useMemo<ModelOptionGroup[]>(() => {
+    return PROVIDER_DEFINITIONS.filter(
+      (definition) =>
+        definition.id === provider ||
+        Boolean(providerConfigs[definition.id]) ||
+        definition.id === "mock",
+    )
+      .map((definition) => {
+        const config = providerConfigs[definition.id];
+        const models = new Set<string>();
+        if (definition.id === "mock") models.add("");
+        if (config?.model) models.add(config.model);
+        if (definition.id !== "mock" && definition.id !== "custom") {
+          for (const suggested of definition.suggestedModels) {
+            models.add(suggested);
+          }
+        }
+        const groupLabel = getProviderDisplayName(definition, t, config);
+        return {
+          group: groupLabel,
+          items: Array.from(models).map((model) => ({
+            value: `${definition.id}:${model}`,
+            label: model || groupLabel,
+          })),
+        };
+      })
+      .filter((group) => group.items.length > 0);
+  }, [provider, providerConfigs, t]);
+
+  const modelLabel =
+    modelOptions
+      .flatMap((group) => group.items)
+      .find((item) => item.value === currentModelValue)?.label ||
+    currentModel ||
+    getProviderDefinition(provider)?.name ||
+    provider;
 
   const handleModelChange = (val: string | null) => {
     if (!val) return;
-    const [newProvider, newModel] = val.split(":");
-    setProvider(newProvider as any);
-    if (newProvider === "openai") setOpenAIModel(newModel);
-    if (newProvider === "gemini") setGeminiModel(newModel);
-    if (newProvider === "ollama") setOllamaModel(newModel);
+    const separator = val.indexOf(":");
+    if (separator < 0) return;
+    const newProvider = val.slice(0, separator);
+    const newModel = val.slice(separator + 1);
+    setProvider(newProvider);
+    updateProviderConfig(newProvider, { model: newModel });
+    useAIStore.getState().addRecentModel(newProvider, newModel);
   };
 
   // Initialize ONLY if absolutely no conversations exist
@@ -115,46 +142,109 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ onInsertCode }) => {
   }, [conversations.length, createConversation]);
 
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [thoughts, setThoughts] = useState<string[]>([]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [compactingId, setCompactingId] = useState<string | null>(null);
+  const loading =
+    loadingId !== null && loadingId === activeConversationId;
+  const compacting =
+    compactingId !== null && compactingId === activeConversationId;
+  const [thoughts, setThoughts] = useState<WorkLogEntry[]>([]);
+  const [showJump, setShowJump] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pendingUsageRef = useRef<UsageInfo[]>([]);
+  const inFlightRef = useRef(false);
+  const previousConversationIdRef = useRef<string | null>(activeConversationId);
 
-  const handleClear = () => {
-    clearMessages();
+  const contextUsage = useMemo(
+    () =>
+      computeContextUsage(
+        activeMessages,
+        input,
+        modelInfo,
+        generation,
+        activeConversation?.summary,
+      ),
+    [activeMessages, input, modelInfo, generation, activeConversation?.summary],
+  );
+
+  // Reset per-conversation UI state and stop an in-flight request when switching chats.
+  useEffect(() => {
+    const previousId = previousConversationIdRef.current;
+    previousConversationIdRef.current = activeConversationId;
     setThoughts([]);
-  };
+    setInput("");
+    nearBottomRef.current = true;
+    setShowJump(false);
+    if (
+      inFlightRef.current &&
+      previousId !== null &&
+      previousId !== activeConversationId
+    ) {
+      inFlightRef.current = false;
+      void import("@tauri-apps/api/core")
+        .then(({ invoke }) => invoke("stop_agent_cmd"))
+        .catch(() => {
+          // Tauri is unavailable outside the desktop runtime
+        });
+    }
+  }, [activeConversationId]);
 
   // Listen for Agent Thoughts & Observations
   useEffect(() => {
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
 
-    void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const register = async (
-        eventName: string,
-        handler: (event: any) => void,
-      ) => {
-        const unlisten = await listen(eventName, handler);
-        if (cancelled) {
-          unlisten();
-        } else {
-          unlisteners.push(unlisten);
-        }
-      };
+    void import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        const register = async (
+          eventName: string,
+          handler: (event: any) => void,
+        ) => {
+          const unlisten = await listen(eventName, handler);
+          if (cancelled) {
+            unlisten();
+          } else {
+            unlisteners.push(unlisten);
+          }
+        };
 
-      await register("agent-thought", (event: any) => {
-        setThoughts((prev) => [...prev, `🤔 ${event.payload}`]);
+        await register("agent-thought", (event: any) => {
+          setThoughts((prev) => [
+            ...prev,
+            { kind: "thought", text: String(event.payload) },
+          ]);
+        });
+        await register("agent-observation", (event: any) => {
+          const observation = String(event.payload);
+          const abbreviated =
+            observation.length > 400
+              ? `${observation.substring(0, 400)}…`
+              : observation;
+          setThoughts((prev) => [
+            ...prev,
+            { kind: "observation", text: abbreviated },
+          ]);
+        });
+        await register("agent-reasoning", (event: any) => {
+          if (!useAIStore.getState().generation.showReasoning) return;
+          const reasoning = String(event.payload);
+          if (!reasoning.trim()) return;
+          setThoughts((prev) => [
+            ...prev,
+            { kind: "thought", text: reasoning },
+          ]);
+        });
+        await register("agent-usage", (event: any) => {
+          if (event.payload && typeof event.payload === "object") {
+            pendingUsageRef.current.push(event.payload as UsageInfo);
+          }
+        });
+      })
+      .catch(() => {
+        // Tauri events are unavailable outside the desktop runtime
       });
-      await register("agent-observation", (event: any) => {
-        const observation = String(event.payload);
-        const abbreviated =
-          observation.length > 200
-            ? `${observation.substring(0, 200)}...`
-            : observation;
-        setThoughts((prev) => [...prev, `👁️ ${abbreviated}`]);
-      });
-    });
 
     return () => {
       cancelled = true;
@@ -162,436 +252,420 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ onInsertCode }) => {
     };
   }, []);
 
-  const scrollToBottom = () => {
-    if (viewport.current) {
-      viewport.current.scrollTo({
-        top: viewport.current.scrollHeight,
-        behavior: "smooth",
-      });
+  const scrollToBottom = useCallback((smooth = true) => {
+    const el = viewport.current;
+    if (!el) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth && !reduceMotion ? "smooth" : "auto",
+    });
+    nearBottomRef.current = true;
+    setShowJump(false);
+  }, []);
+
+  const handleViewportScroll = useCallback(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distance < 80;
+    nearBottomRef.current = nearBottom;
+    if (nearBottom) setShowJump(false);
+  }, []);
+
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    el.addEventListener("scroll", handleViewportScroll, { passive: true });
+    return () => el.removeEventListener("scroll", handleViewportScroll);
+  }, [handleViewportScroll, activeMessages.length, loading]);
+
+  useEffect(() => {
+    if (nearBottomRef.current) {
+      scrollToBottom(false);
+      setShowJump(false);
+    } else if (activeMessages.length > 0) {
+      setShowJump(true);
     }
-  };
+  }, [activeMessages, loading, thoughts, scrollToBottom]);
 
-  useEffect(scrollToBottom, [activeMessages, loading, thoughts]);
-
-  const handleSend = async () => {
-    if (!input.trim() || loading) return;
-
-    const conversationId = activeConversationId ?? createConversation();
-
-    const userMsg: Message = { role: "user", content: input };
-    addMessageToConversation(conversationId, userMsg);
-    setInput("");
-    setThoughts([]); // Clear previous thoughts
-    setLoading(true);
-
+  const addResponseFor = async (
+    conversationId: string,
+    history: Message[],
+    userText: string,
+    isFirstMessage: boolean,
+  ) => {
+    pendingUsageRef.current = [];
+    const requestProvider = useAIStore.getState().provider;
+    const requestModel =
+      useAIStore.getState().providerConfigs[requestProvider]?.model ?? "";
+    inFlightRef.current = true;
     try {
-      // Pass current active history + new message to provider
-      const response = await currentProvider.chat([...activeMessages, userMsg]);
+      const response = await currentProvider.chat(history);
+      const usageEvents = pendingUsageRef.current;
+      pendingUsageRef.current = [];
+      const combined = combineUsage(usageEvents);
+      const lastUsage = usageEvents[usageEvents.length - 1];
+      const lastTotal =
+        (lastUsage?.promptTokens ?? 0) + (lastUsage?.completionTokens ?? 0);
+      const contextTokens = lastTotal > 0 ? lastTotal : lastUsage?.totalTokens ?? undefined;
+
+      for (const eventUsage of usageEvents) {
+        useAIStore
+          .getState()
+          .recordUsage(requestProvider, requestModel, eventUsage);
+      }
+
       addMessageToConversation(conversationId, {
         role: "assistant",
         content: response,
+        createdAt: Date.now(),
+        model: modelLabel,
+        providerId: requestProvider,
+        modelId: requestModel,
+        usage: combined,
+        contextTokens: contextTokens ?? undefined,
       });
 
-      // Auto-generate title for new conversations
-      if (activeMessages.length === 0) {
-        const title = userMsg.content.trim().split(/\s+/).slice(0, 5).join(" ");
+      if (isFirstMessage) {
+        const title = userText.trim().split(/\s+/).slice(0, 5).join(" ");
         if (title) updateConversationTitle(conversationId, title);
       }
     } catch (e: any) {
+      pendingUsageRef.current = [];
       addMessageToConversation(conversationId, {
         role: "assistant",
-        content: `Error: ${e.message || "Failed to get response from AI."}`,
+        content: e?.message || t("ai.genericError"),
+        isError: true,
+        createdAt: Date.now(),
       });
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      setLoadingId((current) =>
+        current === conversationId ? null : current,
+      );
     }
   };
 
-  const handleNewChat = () => {
-    createConversation();
+  const performCompaction = async (
+    conversationId: string,
+    messages: Message[],
+    previousSummary: string | undefined,
+    keepRecent: number,
+  ): Promise<{ kept: Message[]; summary: string } | null> => {
+    const split = splitMessagesForCompaction(messages, keepRecent);
+    const summarizable = split.toSummarize.filter((message) => !message.isError);
+    if (summarizable.length === 0) return null;
+
+    const state = useAIStore.getState();
+    const providerId = state.provider;
+    const modelId = state.providerConfigs[providerId]?.model ?? "";
+    const info = resolveModelInfo(
+      providerId,
+      modelId,
+      state.modelOverrides[modelOverrideKey(providerId, modelId)],
+    );
+    const result = await summarizeConversationForCompaction({
+      providerId,
+      modelInfo: info,
+      previousSummary,
+      messages: summarizable,
+    });
+    if (!result.summary.trim()) {
+      throw new Error(t("ai.summary.emptyError"));
+    }
+    for (const usage of result.usages) {
+      state.recordUsage(providerId, modelId, usage);
+    }
+    state.compactConversation(
+      conversationId,
+      result.summary,
+      split.kept,
+      split.toSummarize.length,
+    );
+    return { kept: split.kept, summary: result.summary };
   };
 
+  const handleManualCompact = async () => {
+    if (loading || compacting || !activeConversationId) return;
+    const conversationId = activeConversationId;
+    setCompactingId(conversationId);
+    setThoughts([]);
+    try {
+      const result = await performCompaction(
+        conversationId,
+        activeMessages,
+        activeConversation?.summary,
+        2,
+      );
+      if (!result) {
+        notifications.show({
+          title: t("ai.summary.nothingTitle"),
+          message: t("ai.summary.nothingMessage"),
+          color: "yellow",
+        });
+      }
+    } catch (error) {
+      notifications.show({
+        title: t("ai.summary.failedTitle"),
+        message: toErrorMessage(error),
+        color: "red",
+      });
+    } finally {
+      setCompactingId((current) =>
+        current === conversationId ? null : current,
+      );
+    }
+  };
+
+  const handleSend = async () => {
+    const text = input.trim();
+    if (!text || loading || compacting) return;
+
+    const conversationId = activeConversationId ?? createConversation();
+    let workingMessages = activeMessages;
+    let workingSummary = activeConversation?.summary;
+
+    const shouldCompact =
+      compaction.enabled &&
+      activeMessages.length >= 3 &&
+      (contextUsage.overLimit ||
+        (contextUsage.percent !== undefined &&
+          contextUsage.percent >= compaction.thresholdPercent));
+
+    if (shouldCompact) {
+      const split = splitMessagesForCompaction(
+        activeMessages,
+        compaction.keepRecentMessages,
+      );
+      if (split.toSummarize.length > 0) {
+        setCompactingId(conversationId);
+        try {
+          const result = await performCompaction(
+            conversationId,
+            activeMessages,
+            activeConversation?.summary,
+            compaction.keepRecentMessages,
+          );
+          if (result) {
+            workingMessages = result.kept;
+            workingSummary = result.summary;
+          }
+        } catch (error) {
+          notifications.show({
+            title: t("ai.summary.failedTitle"),
+            message: toErrorMessage(error),
+            color: "yellow",
+          });
+        } finally {
+          setCompactingId((current) =>
+            current === conversationId ? null : current,
+          );
+        }
+      }
+    }
+
+    const userMsg: Message = {
+      role: "user",
+      content: text,
+      createdAt: Date.now(),
+    };
+    addMessageToConversation(conversationId, userMsg);
+    setInput("");
+    setThoughts([]);
+    setLoadingId(conversationId);
+    nearBottomRef.current = true;
+    setShowJump(false);
+
+    const history: Message[] = [
+      ...(workingSummary
+        ? [
+            {
+              role: "system" as const,
+              content: `${SUMMARY_HISTORY_PREFIX}\n${workingSummary}`,
+            },
+          ]
+        : []),
+      ...workingMessages.map(({ role, content }) => ({ role, content })),
+      userMsg,
+    ];
+    await addResponseFor(
+      conversationId,
+      history,
+      text,
+      workingMessages.length === 0,
+    );
+  };
+
+  const handleRetry = (errorIndex: number) => {
+    if (loading || compacting || !activeConversationId) return;
+    const history = activeMessages
+      .slice(0, errorIndex)
+      .filter((m) => !m.isError);
+    const lastUser = [...history].reverse().find((m) => m.role === "user");
+    if (!lastUser) return;
+
+    deleteMessage(errorIndex);
+    setThoughts([]);
+    setLoadingId(activeConversationId);
+    nearBottomRef.current = true;
+    setShowJump(false);
+
+    const cleanHistory: Message[] = [
+      ...(activeConversation?.summary
+        ? [
+            {
+              role: "system" as const,
+              content: `${SUMMARY_HISTORY_PREFIX}\n${activeConversation.summary}`,
+            },
+          ]
+        : []),
+      ...history.map(({ role, content }) => ({ role, content })),
+    ];
+    void addResponseFor(
+      activeConversationId,
+      cleanHistory,
+      lastUser.content,
+      false,
+    );
+  };
+
+  const handleSuggestion = (text: string) => {
+    setInput(text);
+    inputRef.current?.focus();
+  };
+
+  const showEmpty = activeMessages.length === 0 && !loading && !compacting;
+
   return (
-    <>
-      <Drawer
-        opened={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        title="Conversations"
-        padding="md"
-        size="xs"
-        position="left"
-        withCloseButton
-        overlayProps={{ backgroundOpacity: 0.5, blur: 4 }}
-      >
-        <ConversationList onClose={() => setDrawerOpen(false)} />
-      </Drawer>
-
-      <Stack gap={0} h="100%" style={{ position: "relative" }}>
-        {/* Header Bar */}
-        <Group
-          px="md"
-          py="xs"
-          justify="space-between"
-          style={{
-            borderBottom: "1px solid var(--mantine-color-default-border)",
-            backgroundColor: "var(--mantine-color-body)",
-          }}
-        >
-          <Group gap="2px">
-            <Tooltip label="View History">
-              <ActionIcon
-                variant="subtle"
-                color="gray.5"
-                size="xs"
-                onClick={() => setDrawerOpen(true)}
+    <div className={styles.panel}>
+      {showEmpty ? (
+        <div className={styles.emptyState}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <IconSparkles size={18} />
+          </span>
+          <div className={styles.emptyTitle}>{t("ai.emptyTitle")}</div>
+          <div className={styles.emptySubtitle}>{t("ai.emptySubtitle")}</div>
+          <div className={styles.suggestions}>
+            {SUGGESTION_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={styles.suggestionChip}
+                onClick={() => handleSuggestion(t(key))}
               >
-                <IconHistory size={16} />
-              </ActionIcon>
-            </Tooltip>
-
-            <Tooltip label="New Chat">
-              <ActionIcon
-                variant="subtle"
-                color="gray.5"
-                size="xs"
-                onClick={handleNewChat}
-              >
-                <IconPlus size={16} />
-              </ActionIcon>
-            </Tooltip>
-
-            <Text fw={400} size="xs" truncate style={{ maxWidth: 150 }}>
-              {activeConversation?.title || "New Chat"}
-            </Text>
-          </Group>
-          <Tooltip label="Clear chat & history">
-            <ActionIcon variant="subtle" size="xs" onClick={handleClear}>
-              <IconTrash size={14} />
-            </ActionIcon>
-          </Tooltip>
-        </Group>
-
-        <ScrollArea viewportRef={viewport} style={{ flex: 1 }} p="md">
-          <Stack gap="md">
-            {/* Messages */}
-
-            {activeMessages.map((msg, idx) => (
-              <Group
-                key={idx}
-                align="flex-start"
-                justify={msg.role === "user" ? "flex-end" : "flex-start"}
-                gap="xs"
-              >
-                {msg.role === "assistant" && (
-                  <Avatar color="blue" radius="lg" size="sm">
-                    <IconSparkles2 stroke={2} size={16} />
-                  </Avatar>
-                )}
-
-                <Stack gap={4} style={{ maxWidth: "85%", flex: 1 }}>
-                  <Paper
-                    p="sm"
-                    radius="md"
-                    bg={
-                      msg.role === "user"
-                        ? "color-mix(in srgb, var(--mantine-color-blue-9), transparent 80%)"
-                        : "color-mix(in srgb, var(--mantine-color-default-hover), transparent 50%)"
-                    }
-                    withBorder={true}
-                    c={msg.role === "user" ? "white" : undefined}
-                    style={{ fontSize: "0.9rem" }}
-                  >
-                    {msg.role === "user" ? (
-                      <Text style={{ whiteSpace: "pre-wrap" }} size="xs">
-                        {msg.content}
-                      </Text>
-                    ) : (
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm, remarkMath]}
-                        rehypePlugins={[rehypeKatex]}
-                        components={{
-                          code(props) {
-                            const { children, className, node, ...rest } =
-                              props;
-                            const match = /language-(\w+)/.exec(
-                              className || "",
-                            );
-                            const codeContent = String(children).replace(
-                              /\n$/,
-                              "",
-                            );
-                            const [copied, setCopied] = useState(false);
-
-                            const handleCopyCode = () => {
-                              navigator.clipboard.writeText(codeContent);
-                              setCopied(true);
-                              setTimeout(() => setCopied(false), 2000);
-                            };
-
-                            // If it's a block code (has newline) or explicitly latex
-                            if (match || String(children).includes("\n")) {
-                              return (
-                                <Paper
-                                  withBorder
-                                  p="xs"
-                                  my="xs"
-                                  bg="dark.8"
-                                  style={{ overflowX: "auto" }}
-                                >
-                                  <Group justify="space-between" mb={4}>
-                                    <Text size="xs" c="dimmed">
-                                      {match ? match[1].toUpperCase() : "CODE"}
-                                    </Text>
-                                    <Group gap={4}>
-                                      <ActionIcon
-                                        size="sm"
-                                        variant="subtle"
-                                        color={copied ? "teal" : "gray"}
-                                        onClick={handleCopyCode}
-                                        title="Copy code"
-                                      >
-                                        {copied ? (
-                                          <IconCheck size={14} />
-                                        ) : (
-                                          <IconCopy size={14} />
-                                        )}
-                                      </ActionIcon>
-                                      <Button
-                                        size="compact-xs"
-                                        variant="light"
-                                        onClick={() =>
-                                          onInsertCode(codeContent)
-                                        }
-                                      >
-                                        Insert
-                                      </Button>
-                                    </Group>
-                                  </Group>
-                                  <Code
-                                    block
-                                    style={{ whiteSpace: "pre-wrap" }}
-                                    color="dark"
-                                  >
-                                    {children}
-                                  </Code>
-                                </Paper>
-                              );
-                            }
-                            return (
-                              <Code className={className} {...rest}>
-                                {children}
-                              </Code>
-                            );
-                          },
-                          p({ children }) {
-                            return (
-                              <Text
-                                mb="xs"
-                                style={{ lineHeight: 1.5 }}
-                                size="xs"
-                              >
-                                {children}
-                              </Text>
-                            );
-                          },
-                          ul({ children }) {
-                            return (
-                              <Box component="ul" pl="md" my="xs">
-                                {children}
-                              </Box>
-                            );
-                          },
-                          ol({ children }) {
-                            return (
-                              <Box component="ol" pl="md" my="xs">
-                                {children}
-                              </Box>
-                            );
-                          },
-                          li({ children }) {
-                            return (
-                              <Box component="li" mb={4}>
-                                <Text size="xs" span>
-                                  {children}
-                                </Text>
-                              </Box>
-                            );
-                          },
-                          h1({ children }) {
-                            return (
-                              <Title order={4} my="sm">
-                                {children}
-                              </Title>
-                            );
-                          },
-                          h2({ children }) {
-                            return (
-                              <Title order={5} my="sm">
-                                {children}
-                              </Title>
-                            );
-                          },
-                          h3({ children }) {
-                            return (
-                              <Title order={6} my="xs">
-                                {children}
-                              </Title>
-                            );
-                          },
-                        }}
-                      >
-                        {msg.content}
-                      </ReactMarkdown>
-                    )}
-                  </Paper>
-
-                  <Group
-                    gap={2}
-                    justify={msg.role === "user" ? "flex-end" : "flex-start"}
-                    style={{ opacity: 0.5 }}
-                  >
-                    <ActionIcon
-                      size="xs"
-                      variant="subtle"
-                      color="gray"
-                      onClick={() => navigator.clipboard.writeText(msg.content)}
-                      title="Copy message"
-                    >
-                      <IconCopy size={12} />
-                    </ActionIcon>
-                    <ActionIcon
-                      size="xs"
-                      variant="subtle"
-                      color="red"
-                      onClick={() => deleteMessage(idx)}
-                      title="Delete message"
-                    >
-                      <IconTrash size={12} />
-                    </ActionIcon>
-                  </Group>
-                </Stack>
-
-                {msg.role === "user" && (
-                  <Avatar color="gray" radius="lg" size="sm">
-                    <FontAwesomeIcon icon={faUser} size="xs" />
-                  </Avatar>
-                )}
-              </Group>
+                {t(key)}
+              </button>
             ))}
-            {thoughts.length > 0 && (
-              <Paper
-                p="xs"
-                bg="dark.8"
-                mb="sm"
-                style={{
-                  borderLeft: "2px solid var(--mantine-primary-color-filled)",
-                }}
-              >
-                <Text size="xs" fw={700} c="dimmed" mb={4}>
-                  Agent Process
-                </Text>
-                <ScrollArea.Autosize mah={150} type="always" offsetScrollbars>
-                  <Code
-                    block
-                    color="dark"
-                    style={{
-                      fontSize: "0.75rem",
-                      whiteSpace: "pre-wrap",
-                      backgroundColor: "transparent",
-                    }}
-                  >
-                    {thoughts.join("\n")}
-                  </Code>
-                </ScrollArea.Autosize>
-              </Paper>
+          </div>
+        </div>
+      ) : (
+        <ScrollArea
+          className={styles.scrollArea}
+          viewportRef={viewport}
+          type="auto"
+        >
+          <div className={styles.messages}>
+            {activeConversation?.summary && (
+              <ConversationSummary
+                summary={activeConversation.summary}
+                coveredMessages={activeConversation.summaryCoveredMessages}
+                updatedAt={activeConversation.summaryUpdatedAt}
+              />
             )}
+            {activeMessages.map((msg, idx) => {
+              const isLast = idx === activeMessages.length - 1;
+              const logBefore =
+                isLast &&
+                !loading &&
+                msg.role === "assistant" &&
+                thoughts.length > 0;
+              return (
+                <React.Fragment key={idx}>
+                  {logBefore && <WorkLog entries={thoughts} />}
+                  <MessageItem
+                    message={msg}
+                    index={idx}
+                    onInsertCode={onInsertCode}
+                    onDelete={loading ? undefined : deleteMessage}
+                    onRetry={
+                      msg.isError && isLast && !loading
+                        ? () => handleRetry(idx)
+                        : undefined
+                    }
+                  />
+                </React.Fragment>
+              );
+            })}
+
+            {compacting && (
+              <div className={styles.compactingRow} role="status" aria-live="polite">
+                <span>{t("ai.compacting")}</span>
+              </div>
+            )}
+
+            {thoughts.length > 0 &&
+              (loading ||
+                activeMessages[activeMessages.length - 1]?.role !==
+                  "assistant" ||
+                activeMessages[activeMessages.length - 1]?.isError) && (
+                <WorkLog entries={thoughts} />
+              )}
 
             {loading && (
-              <Group align="flex-start" gap="xs">
-                <Avatar color="blue" radius="lg" size="sm">
-                  <IconSparkles2 stroke={2} size={16} />
-                </Avatar>
-                <Paper
-                  p="xs"
-                  radius="md"
-                  bg="var(--mantine-color-default-hover)"
+              <div className={styles.loadingRow} aria-busy="true">
+                <span
+                  className={`${styles.avatar} ${styles.assistantAvatar}`}
+                  aria-hidden="true"
                 >
-                  <Text size="xs" c="dimmed">
-                    Typing...
-                  </Text>
-                </Paper>
-              </Group>
+                  <IconSparkles size={14} />
+                </span>
+                <div className={styles.loadingBubble} role="status">
+                  <span className={styles.dots} aria-hidden="true">
+                    <span className={styles.dot} />
+                    <span className={styles.dot} />
+                    <span className={styles.dot} />
+                  </span>
+                  <span>{t("ai.typing")}</span>
+                </div>
+              </div>
             )}
-          </Stack>
+          </div>
         </ScrollArea>
+      )}
 
-        {/* Input Area */}
-        <Paper
-          p="sm"
-          radius={0}
-          bg="var(--mantine-color-body)"
-          style={{
-            borderTop: "1px solid var(--mantine-color-default-border)",
-          }}
+      {showJump && (
+        <button
+          type="button"
+          className={styles.jumpButton}
+          onClick={() => scrollToBottom(true)}
         >
-          <Textarea
-            placeholder="Ask AI to create something..."
-            value={input}
-            onChange={(e) => setInput(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            autosize
-            minRows={1}
-            maxRows={8}
-            size="sm"
-            variant="filled"
-            radius="md"
-            styles={{
-              input: {
-                fontSize: "0.85rem",
-              },
-            }}
-          />
-          <Group mt="xs" justify="space-between" align="center">
-            <Select
-              size="xs"
-              variant="filled"
-              radius="md"
-              value={currentModelValue}
-              onChange={handleModelChange}
-              data={modelOptions}
-              allowDeselect={false}
-              checkIconPosition="right"
-              style={{ flex: 1, maxWidth: 200 }}
-            />
+          <IconArrowDown size={12} aria-hidden="true" />
+          {t("ai.jumpToLatest")}
+        </button>
+      )}
 
-            <Button
-              size="xs"
-              variant="light"
-              radius="md"
-              onClick={handleSend}
-              disabled={loading || !input.trim()}
-              rightSection={<FontAwesomeIcon icon={faPaperPlane} />}
-            >
-              Send
-            </Button>
-          </Group>
-
-          <Text
-            size="xs"
-            c="dimmed"
-            mt={4}
-            ta="center"
-            style={{ fontSize: 9, opacity: 0.7 }}
-          >
-            AI can make mistakes. Check generated code.
-          </Text>
-        </Paper>
-      </Stack>
-    </>
+      <ChatComposer
+        input={input}
+        onInputChange={setInput}
+        onSend={() => void handleSend()}
+        loading={loading || compacting}
+        modelValue={currentModelValue}
+        modelOptions={modelOptions}
+        onModelChange={handleModelChange}
+        textareaRef={inputRef}
+        contextUsage={contextUsage}
+        generation={generation}
+        modelInfo={modelInfo}
+        onGenerationChange={setGeneration}
+        onCompact={() => void handleManualCompact()}
+        canCompact={!loading && !compacting && activeMessages.length >= 3}
+        compacting={compacting}
+        onOpenSettings={onOpenSettings}
+      />
+    </div>
   );
 };

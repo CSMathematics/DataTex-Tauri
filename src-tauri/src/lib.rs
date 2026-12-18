@@ -20,6 +20,7 @@ mod pdf_renderer;
 pub mod perf_native;
 mod preambles;
 mod search;
+mod secrets;
 mod solution_preview;
 mod solutions;
 mod tags;
@@ -7779,6 +7780,14 @@ pub fn run() {
             // Agent Commands
             agent::start_agent_cmd,
             agent::stop_agent_cmd,
+            ai::list_provider_models,
+            ai::list_provider_model_details,
+            ai::test_provider_connection,
+            ai::get_provider_quota,
+            ai::summarize_conversation,
+            secrets::save_provider_key,
+            secrets::has_provider_key,
+            secrets::delete_provider_key,
             // New Commands
             get_collections_cmd,
             create_collection_cmd,

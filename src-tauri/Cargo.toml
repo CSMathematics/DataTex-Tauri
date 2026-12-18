@@ -49,6 +49,7 @@ notify = "6"
 # rustls only: default features would also pull in native-tls/openssl-sys,
 # which breaks on systems shipping an OpenSSL the crate doesn't support yet.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json", "charset", "http2"] }
+keyring = "4.2.0"
 flate2 = "1.0"
 tar = "0.4"
 zip = "2.2"

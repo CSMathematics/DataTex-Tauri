@@ -15,6 +15,12 @@ pub struct AgentMessage {
     pub content: Option<String>,
     pub tool_calls: Option<Vec<ToolCall>>,
     pub tool_call_id: Option<String>, // For role="tool"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_content: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ai::UsageInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,6 +117,9 @@ CRITICAL RULES:
 4. Never claim that a file or command was changed or executed unless a tool result explicitly confirms it.".to_string()),
         tool_calls: None,
         tool_call_id: None,
+        raw_content: None,
+        reasoning: None,
+        usage: None,
     });
 
     // Add User History
@@ -183,6 +192,14 @@ CRITICAL RULES:
             // C. Handle Response
             match response_result {
                 Ok(response_msg) => {
+                    if let Some(reasoning) = &response_msg.reasoning {
+                        if !reasoning.trim().is_empty() {
+                            let _ = app_handle.emit("agent-reasoning", reasoning.clone());
+                        }
+                    }
+                    if let Some(usage) = &response_msg.usage {
+                        let _ = app_handle.emit("agent-usage", usage.clone());
+                    }
                     // Add assistant message to state
                     {
                         let mut guard = state_arc.lock().await;
@@ -251,6 +268,9 @@ CRITICAL RULES:
                                             content: Some(output.clone()),
                                             tool_calls: None,
                                             tool_call_id: Some(call_id.clone()),
+                                            raw_content: None,
+                                            reasoning: None,
+                                            usage: None,
                                         });
                                     }
                                 }
@@ -417,6 +437,9 @@ async fn run_agent_loop(state_arc: Arc<Mutex<Option<AgentState>>>, app_handle: t
                                         content: Some(output.clone()),
                                         tool_calls: None,
                                         tool_call_id: Some(call_id.clone()),
+                                        raw_content: None,
+                                        reasoning: None,
+                                        usage: None,
                                     });
                                 }
                             }
