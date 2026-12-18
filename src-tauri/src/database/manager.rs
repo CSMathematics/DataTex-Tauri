@@ -71,6 +71,7 @@ impl DatabaseManager {
             include_str!("../../migrations/025_tag_studio.sql"), // 24
             include_str!("../../migrations/026_solution_files.sql"), // 25
             include_str!("../../migrations/027_solution_details.sql"), // 26
+            include_str!("../../migrations/028_tag_groups.sql"), // 27
         ];
 
         // `user_version` is the number of successfully applied entries in `schemas`.
@@ -175,7 +176,8 @@ impl DatabaseManager {
         &self,
         collection: &str,
     ) -> Result<Vec<Resource>, String> {
-        self.get_resources_by_collections(&[collection.to_owned()]).await
+        self.get_resources_by_collections(&[collection.to_owned()])
+            .await
     }
 
     /// Batch fetch resources for multiple collections in a single query
@@ -473,9 +475,9 @@ impl DatabaseManager {
              JOIN resources answer ON answer.path=s.path AND answer.type='file'
              WHERE NOT s.archived",
         )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
         let mut results = Vec::new();
         for row in rows {
@@ -566,7 +568,7 @@ mod tests {
             .await
             .expect("fresh schema should initialize");
 
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
         for table in [
             "solution_details",
             "solution_files",
@@ -662,7 +664,7 @@ mod tests {
             .await
             .expect("idempotent replay should succeed");
 
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
         let title: (String,) =
             sqlx::query_as("SELECT title FROM resources WHERE id = 'legacy-resource'")
                 .fetch_one(&pool)
@@ -686,7 +688,7 @@ mod tests {
             .await
             .expect("legacy sentinel should replay safely");
 
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
     }
 
     #[tokio::test]
@@ -695,7 +697,7 @@ mod tests {
         DatabaseManager::init_schema(&pool)
             .await
             .expect("initial schema");
-        sqlx::query("PRAGMA user_version = 27")
+        sqlx::query("PRAGMA user_version = 28")
             .execute(&pool)
             .await
             .expect("simulate newer application schema");
@@ -705,7 +707,7 @@ mod tests {
             .expect_err("newer schema must be rejected");
 
         assert!(error.to_string().contains("newer than supported"));
-        assert_eq!(user_version(&pool).await, 27);
+        assert_eq!(user_version(&pool).await, 28);
     }
 
     #[tokio::test]
@@ -898,7 +900,7 @@ mod tests {
             .await
             .expect("safe JSON backfill");
 
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
         let existing_description: (Option<String>,) = sqlx::query_as(
             "SELECT file_description FROM resource_files WHERE resource_id = 'existing-file'",
         )
@@ -1041,7 +1043,7 @@ mod tests {
         .await
         .expect("existing row after repeat");
         assert_eq!(existing_after_repeat.0.as_deref(), Some("keep typed data"));
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
     }
 
     #[tokio::test]
@@ -1106,18 +1108,14 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO resource_documents (resource_id, title) VALUES ('r-doc', 'Doc')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO resource_classes (resource_id, name) VALUES ('r-class', 'Class')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO resource_documents (resource_id, title) VALUES ('r-doc', 'Doc')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO resource_classes (resource_id, name) VALUES ('r-class', 'Class')")
+            .execute(&pool)
+            .await
+            .unwrap();
 
         for tag in ["Algebra", "hard"] {
             sqlx::query("INSERT INTO custom_tags (tag) VALUES (?)")
@@ -1180,15 +1178,14 @@ mod tests {
         DatabaseManager::init_schema(&pool)
             .await
             .expect("tag studio migration");
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
 
         let assert_state = |pool: Pool<Sqlite>| async move {
-            let tags: Vec<(String, String, Option<String>)> = sqlx::query_as(
-                "SELECT id, name_key, color FROM tags ORDER BY name_key",
-            )
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+            let tags: Vec<(String, String, Option<String>)> =
+                sqlx::query_as("SELECT id, name_key, color FROM tags ORDER BY name_key")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
             assert_eq!(
                 tags.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
                 vec!["algebra", "hard", "needs review"]
@@ -1241,7 +1238,10 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            assert_eq!((total, files, documents, classes, bib_entries), (2, 1, 1, 0, 1));
+            assert_eq!(
+                (total, files, documents, classes, bib_entries),
+                (2, 1, 1, 0, 1)
+            );
         };
 
         assert_state(pool.clone()).await;
@@ -1254,7 +1254,7 @@ mod tests {
         DatabaseManager::init_schema(&pool)
             .await
             .expect("replay migrations");
-        assert_eq!(user_version(&pool).await, 26);
+        assert_eq!(user_version(&pool).await, 27);
         assert_state(pool.clone()).await;
 
         // Replay 025 a second time directly.

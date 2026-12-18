@@ -1,0 +1,107 @@
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  border-radius: 6px;
+  padding-right: 4px;
+}
+
+.row:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.rowSelected,
+.rowSelected:hover {
+  background: var(--mantine-primary-color-light);
+}
+
+.rowButton {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px;
+  border-radius: 6px;
+  text-align: left;
+  color: inherit;
+}
+
+.rowButtonIndent {
+  padding-left: 28px;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  border-radius: 6px;
+  padding-right: 4px;
+}
+
+.groupHeader:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  color: var(--mantine-color-dimmed);
+}
+
+.toggle:hover {
+  color: var(--mantine-color-text);
+}
+
+.groupButton {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-align: left;
+  color: inherit;
+}
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.swatchSelected {
+  border-color: var(--mantine-color-text);
+  box-shadow: 0 0 0 2px var(--mantine-primary-color-filled);
+}
+
+.swatchGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+}

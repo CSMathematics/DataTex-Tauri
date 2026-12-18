@@ -3,7 +3,6 @@
 //! The same files are read by the frontend (`src/data/preambles.ts`). Keep the
 //! IDs and the content in sync with that module.
 
-
 #[allow(dead_code)] // labels and descriptions are used by the frontend copy.
 pub struct BuiltinPreamble {
     pub id: &'static str,
@@ -61,7 +60,11 @@ pub fn external_selection(
     if embedded {
         return None;
     }
-    let selected = if kind == "file" { assigned.or(default) } else { assigned };
+    let selected = if kind == "file" {
+        assigned.or(default)
+    } else {
+        assigned
+    };
     // Explicit Auto suppresses the Settings default but is not a resource ID.
     selected
         .map(|id| id.trim().to_owned())
@@ -140,7 +143,10 @@ pub fn embedded_preamble(source: &str) -> Option<&str> {
     for line in source.split_inclusive('\n') {
         let code = uncommented_line(line);
         for (index, _) in code.match_indices("\\begin") {
-            if code[index + "\\begin".len()..].trim_start().starts_with("{document}") {
+            if code[index + "\\begin".len()..]
+                .trim_start()
+                .starts_with("{document}")
+            {
                 let prefix = &source[..offset + index];
                 return has_document_class(prefix).then_some(prefix.trim_end());
             }
@@ -212,17 +218,31 @@ mod tests {
     #[test]
     fn external_preamble_selection_respects_auto_default_and_embedded_source() {
         let default = || Some("builtin:article".to_owned());
-        assert_eq!(external_selection(None, default(), "file", false), default());
-        assert_eq!(external_selection(Some("auto".into()), default(), "file", false), None);
+        assert_eq!(
+            external_selection(None, default(), "file", false),
+            default()
+        );
+        assert_eq!(
+            external_selection(Some("auto".into()), default(), "file", false),
+            None
+        );
         assert_eq!(external_selection(None, default(), "document", false), None);
-        assert_eq!(external_selection(Some("gone".into()), default(), "file", true), None);
-        assert!(has_document_class("% \\documentclass{book}\n\\documentclass{article}"));
+        assert_eq!(
+            external_selection(Some("gone".into()), default(), "file", true),
+            None
+        );
+        assert!(has_document_class(
+            "% \\documentclass{book}\n\\documentclass{article}"
+        ));
         assert!(!has_document_class("% \\documentclass{book}\nHello"));
     }
 
     #[test]
     fn engine_block_is_inserted_after_documentclass() {
-        let composed = with_engine("\\documentclass{article}\n\\usepackage{amsmath}\n", "xelatex");
+        let composed = with_engine(
+            "\\documentclass{article}\n\\usepackage{amsmath}\n",
+            "xelatex",
+        );
         assert!(composed.starts_with("\\documentclass{article}\n\\usepackage{fontspec}"));
         assert!(composed.contains("\\usepackage{amsmath}"));
         assert!(!composed.contains("inputenc"));

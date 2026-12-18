@@ -19,41 +19,48 @@ export const TagFilterBar: React.FC<TagFilterBarProps> = ({
 }) => {
   const { t } = useTranslation();
   const [mode, setMode] = useState<ToggleMode>("AND");
-  const [tagName, setTagName] = useState<string | null>(null);
+  const [tagValue, setTagValue] = useState<string | null>(null);
 
-  const byKey = useMemo(() => {
-    const map = new Map<string, Tag>();
-    for (const tag of tags) map.set(tag.nameKey, tag);
-    return map;
+  const { byId, byNameKey } = useMemo(() => {
+    const ids = new Map<string, Tag>();
+    const keys = new Map<string, Tag>();
+    for (const tag of tags) {
+      ids.set(tag.id, tag);
+      keys.set(tag.nameKey, tag);
+    }
+    return { byId: ids, byNameKey: keys };
   }, [tags]);
 
   const tagOptions = useMemo(
     () =>
       tags
-        .filter((tag) => !tag.archived)
-        .map((tag) => ({ value: tag.name, label: `${tag.name} (${tag.total})` })),
+        .filter((tag) => !tag.archived && !tag.isGroup)
+        .map((tag) => ({ value: tag.id, label: `${tag.name} (${tag.total})` })),
     [tags],
   );
 
   const addFilter = () => {
-    if (!tagName) return;
-    const name = tagName;
-    if (!filter.allOf.includes(name) && !filter.anyOf.includes(name) && !filter.noneOf.includes(name)) {
-      if (mode === "AND") onChange({ ...filter, allOf: [...filter.allOf, name] });
-      if (mode === "OR") onChange({ ...filter, anyOf: [...filter.anyOf, name] });
-      if (mode === "NOT") onChange({ ...filter, noneOf: [...filter.noneOf, name] });
+    if (!tagValue) return;
+    const value = tagValue;
+    if (!filter.allOf.includes(value) && !filter.anyOf.includes(value) && !filter.noneOf.includes(value)) {
+      if (mode === "AND") onChange({ ...filter, allOf: [...filter.allOf, value] });
+      if (mode === "OR") onChange({ ...filter, anyOf: [...filter.anyOf, value] });
+      if (mode === "NOT") onChange({ ...filter, noneOf: [...filter.noneOf, value] });
     }
-    setTagName(null);
+    setTagValue(null);
   };
 
-  const remove = (kind: keyof TagFilter, name: string) => {
-    onChange({ ...filter, [kind]: filter[kind].filter((v) => v !== name) });
+  const remove = (kind: keyof TagFilter, value: string) => {
+    onChange({ ...filter, [kind]: filter[kind].filter((v) => v !== value) });
   };
 
   const hasFilters =
     filter.allOf.length + filter.anyOf.length + filter.noneOf.length > 0;
 
-  const colorOf = (name: string) => byKey.get(name.trim().toLowerCase())?.color;
+  const resolveTag = (value: string) =>
+    byId.get(value) ?? byNameKey.get(value.trim().toLowerCase());
+  const displayOf = (value: string) => resolveTag(value)?.name ?? value;
+  const colorOf = (value: string) => resolveTag(value)?.color;
 
   return (
     <Group gap={6} wrap="wrap" align="center">
@@ -62,8 +69,8 @@ export const TagFilterBar: React.FC<TagFilterBarProps> = ({
         w={170}
         placeholder={t("tags.filter.addTag", { defaultValue: "Filter by tag" })}
         data={tagOptions}
-        value={tagName}
-        onChange={setTagName}
+        value={tagValue}
+        onChange={setTagValue}
         searchable
         clearable
         onKeyDown={(event) => {
@@ -79,25 +86,25 @@ export const TagFilterBar: React.FC<TagFilterBarProps> = ({
         allowDeselect={false}
         aria-label={t("tags.filter.mode", { defaultValue: "Filter mode" })}
       />
-      <Button size="compact-xs" variant="light" onClick={addFilter} disabled={!tagName}>
+      <Button size="compact-xs" variant="light" onClick={addFilter} disabled={!tagValue}>
         {t("tags.filter.add", { defaultValue: "Add" })}
       </Button>
-      {filter.allOf.map((name) => (
-        <Group key={`and-${name}`} gap={2} wrap="nowrap">
+      {filter.allOf.map((value) => (
+        <Group key={`and-${value}`} gap={2} wrap="nowrap">
           <span style={{ fontSize: 10, fontWeight: 700, opacity: 0.65 }}>AND</span>
-          <TagChip name={name} color={colorOf(name)} onRemove={() => remove("allOf", name)} />
+          <TagChip name={displayOf(value)} color={colorOf(value)} onRemove={() => remove("allOf", value)} />
         </Group>
       ))}
-      {filter.anyOf.map((name) => (
-        <Group key={`or-${name}`} gap={2} wrap="nowrap">
+      {filter.anyOf.map((value) => (
+        <Group key={`or-${value}`} gap={2} wrap="nowrap">
           <span style={{ fontSize: 10, fontWeight: 700, opacity: 0.65 }}>OR</span>
-          <TagChip name={name} color={colorOf(name)} onRemove={() => remove("anyOf", name)} />
+          <TagChip name={displayOf(value)} color={colorOf(value)} onRemove={() => remove("anyOf", value)} />
         </Group>
       ))}
-      {filter.noneOf.map((name) => (
-        <Group key={`not-${name}`} gap={2} wrap="nowrap">
+      {filter.noneOf.map((value) => (
+        <Group key={`not-${value}`} gap={2} wrap="nowrap">
           <span style={{ fontSize: 10, fontWeight: 700, opacity: 0.65 }}>NOT</span>
-          <TagChip name={name} color={colorOf(name)} onRemove={() => remove("noneOf", name)} />
+          <TagChip name={displayOf(value)} color={colorOf(value)} onRemove={() => remove("noneOf", value)} />
         </Group>
       ))}
       {hasFilters && (

@@ -17,8 +17,8 @@ mod history;
 mod lsp;
 mod package_studio;
 mod pdf_renderer;
-mod preambles;
 pub mod perf_native;
+mod preambles;
 mod search;
 mod solution_preview;
 mod solutions;
@@ -699,10 +699,7 @@ async fn compile_resource_cmd(
         let body_has_class = preambles::has_document_class(&body_content);
         // A fragment may have no metadata row at all; it still compiles with
         // the automatic preamble.
-        let metadata = resource
-            .metadata
-            .clone()
-            .unwrap_or(serde_json::Value::Null);
+        let metadata = resource.metadata.clone().unwrap_or(serde_json::Value::Null);
         let preamble_id = if !body_has_class && preamble_override.is_none() {
             assigned_preamble(db, &resource).await?
         } else {
@@ -710,7 +707,10 @@ async fn compile_resource_cmd(
         };
 
         let preamble_id = preambles::external_selection(
-            preamble_id, default_preamble, &resource.kind, body_has_class,
+            preamble_id,
+            default_preamble,
+            &resource.kind,
+            body_has_class,
         );
         // Toolbar engine wins; otherwise the resource's build command, and
         // pdflatex when that field is empty. An empty engine was rejected by
@@ -1168,11 +1168,16 @@ async fn get_resources_by_collections_cmd(
         .map_err(|error| error.to_string())?;
         let typed: std::collections::HashMap<_, _> = references.into_iter().collect();
         for row in &mut rows {
-            let Some(id) = typed.get(&row.id) else { continue };
+            let Some(id) = typed.get(&row.id) else {
+                continue;
+            };
             let metadata = row.metadata.get_or_insert_with(|| serde_json::json!({}));
             if let Some(object) = metadata.as_object_mut() {
                 let has_reference = ["preambleId", "preamble"].into_iter().any(|key| {
-                    object.get(key).and_then(|value| value.as_str()).is_some_and(|id| !id.trim().is_empty())
+                    object
+                        .get(key)
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|id| !id.trim().is_empty())
                 });
                 if !has_reference {
                     object.insert("preambleId".to_owned(), serde_json::json!(id));
@@ -1209,10 +1214,14 @@ async fn get_tex_file_preamble_state_cmd(
     state: State<'_, AppState>,
 ) -> Result<Option<bool>, String> {
     let resource = get_resource_cmd(state, resource_id).await?;
-    let Some(resource) = resource.filter(|row| matches!(row.kind.as_str(), "file" | "document") && is_tex_path(&row.path)) else {
+    let Some(resource) = resource
+        .filter(|row| matches!(row.kind.as_str(), "file" | "document") && is_tex_path(&row.path))
+    else {
         return Ok(None);
     };
-    let source = tokio::fs::read_to_string(resource.path).await.map_err(|error| error.to_string())?;
+    let source = tokio::fs::read_to_string(resource.path)
+        .await
+        .map_err(|error| error.to_string())?;
     Ok(Some(preambles::has_document_class(&source)))
 }
 
@@ -1223,11 +1232,17 @@ fn is_tex_path(path: &str) -> bool {
 }
 
 #[tauri::command]
-async fn read_preamble_resource_cmd(resource_id: String, state: State<'_, AppState>) -> Result<String, String> {
-    let resource = get_resource_cmd(state, resource_id).await?
+async fn read_preamble_resource_cmd(
+    resource_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let resource = get_resource_cmd(state, resource_id)
+        .await?
         .filter(|row| row.kind == "preamble" && is_tex_path(&row.path))
         .ok_or("No matching preamble file in the library.")?;
-    tokio::fs::read_to_string(resource.path).await.map_err(|error| error.to_string())
+    tokio::fs::read_to_string(resource.path)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1240,7 +1255,9 @@ async fn write_preamble_resource_cmd(
     preambles::validate_preamble(&content)?;
     let guard = state.db_manager.lock().await;
     let db = guard.as_ref().ok_or("Database not initialized")?;
-    let resource = db.get_resource_by_id(&resource_id).await?
+    let resource = db
+        .get_resource_by_id(&resource_id)
+        .await?
         .filter(|row| row.kind == "preamble" && is_tex_path(&row.path))
         .ok_or("No matching preamble file in the library.")?;
     tokio::task::spawn_blocking(move || {
@@ -1248,16 +1265,26 @@ async fn write_preamble_resource_cmd(
         let path = fs::canonicalize(resource.path).map_err(|error| error.to_string())?;
         let current = fs::read_to_string(&path).map_err(|error| error.to_string())?;
         if current != expected_content {
-            return Err("The preamble file changed on disk. Keep a copy of your edits before reloading.".into());
+            return Err(
+                "The preamble file changed on disk. Keep a copy of your edits before reloading."
+                    .into(),
+            );
         }
         search::atomic_write(&path, content.as_bytes())
-    }).await.map_err(|error| error.to_string())?
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn find_latex_resource_id_cmd(path: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn find_latex_resource_id_cmd(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
     let guard = state.db_manager.lock().await;
-    let Some(db) = guard.as_ref() else { return Ok(None) };
+    let Some(db) = guard.as_ref() else {
+        return Ok(None);
+    };
     latex_resource_id(db, &path).await
 }
 
@@ -1488,18 +1515,15 @@ async fn import_folder_cmd(
             }
 
             let mut resources = Vec::new();
-            for entry in WalkDir::new(&scan_path)
-                .into_iter()
-                .filter_entry(|entry| {
-                    // Version control and tooling folders are not content: counting
-                    // them inflated every collection statistic.
-                    let name = entry.file_name().to_string_lossy();
-                    !(entry.file_type().is_dir()
-                        && IMPORT_IGNORED_DIRS
-                            .iter()
-                            .any(|ignored| name.eq_ignore_ascii_case(ignored)))
-                })
-            {
+            for entry in WalkDir::new(&scan_path).into_iter().filter_entry(|entry| {
+                // Version control and tooling folders are not content: counting
+                // them inflated every collection statistic.
+                let name = entry.file_name().to_string_lossy();
+                !(entry.file_type().is_dir()
+                    && IMPORT_IGNORED_DIRS
+                        .iter()
+                        .any(|ignored| name.eq_ignore_ascii_case(ignored)))
+            }) {
                 let entry = entry.map_err(|error| {
                     format!(
                         "Failed while scanning import folder '{}': {}",
@@ -1824,14 +1848,16 @@ async fn create_preamble_resource(
         updated_at: None,
     };
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO resources (id, path, type, collection, title) VALUES (?, ?, 'preamble', ?, ?)")
-        .bind(&resource.id)
-        .bind(&resource.path)
-        .bind(&resource.collection)
-        .bind(&resource.title)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| error.to_string())?;
+    sqlx::query(
+        "INSERT INTO resources (id, path, type, collection, title) VALUES (?, ?, 'preamble', ?, ?)",
+    )
+    .bind(&resource.id)
+    .bind(&resource.path)
+    .bind(&resource.collection)
+    .bind(&resource.title)
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| error.to_string())?;
 
     use tokio::io::AsyncWriteExt;
     let mut file = tokio::fs::OpenOptions::new()
@@ -1843,15 +1869,21 @@ async fn create_preamble_resource(
     let written = async {
         file.write_all(content.as_bytes()).await?;
         file.sync_all().await
-    }.await;
+    }
+    .await;
     drop(file);
     let result = match written {
-        Ok(()) => transaction.commit().await.map_err(|error| error.to_string()),
+        Ok(()) => transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string()),
         Err(error) => Err(error.to_string()),
     };
     if let Err(error) = result {
         if let Err(cleanup) = tokio::fs::remove_file(&resource.path).await {
-            return Err(format!("{error}. Could not remove the incomplete file: {cleanup}"));
+            return Err(format!(
+                "{error}. Could not remove the incomplete file: {cleanup}"
+            ));
         }
         return Err(error);
     }
@@ -1859,7 +1891,10 @@ async fn create_preamble_resource(
 }
 
 #[tauri::command]
-async fn remove_preamble_resource_cmd(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+async fn remove_preamble_resource_cmd(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
     let guard = state.db_manager.lock().await;
     let db = guard.as_ref().ok_or("Database not initialized")?;
     remove_preamble_resource(&db.pool, &id).await
@@ -1928,12 +1963,13 @@ async fn assign_file_preamble(
         None | Some("auto") => None,
         Some(id) if preambles::get(id).is_some() => None,
         Some(id) => {
-            let exists: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM resources WHERE id = ? AND type = 'preamble')")
-                    .bind(id)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(|error| error.to_string())?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM resources WHERE id = ? AND type = 'preamble')",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| error.to_string())?;
             if !exists {
                 return Err("The selected preamble is no longer available.".into());
             }
@@ -4234,13 +4270,12 @@ async fn save_typed_metadata_on(
     }
     if resource_type == "file" {
         let path: String = resource_row.try_get("path").map_err(|e| e.to_string())?;
-        let managed: Option<bool> = sqlx::query_scalar(
-            "SELECT solved FROM solution_completion WHERE source_path=?",
-        )
-        .bind(path)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|e| e.to_string())?;
+        let managed: Option<bool> =
+            sqlx::query_scalar("SELECT solved FROM solution_completion WHERE source_path=?")
+                .bind(path)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(|e| e.to_string())?;
         if let Some(solved) = managed {
             metadata["solvedProoved"] = serde_json::json!(solved);
             metadata["solutionManaged"] = serde_json::json!(true);
@@ -4447,8 +4482,16 @@ async fn save_typed_metadata_on(
             // Save custom tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
         }
@@ -4587,8 +4630,16 @@ async fn save_typed_metadata_on(
             // Save custom tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
         }
@@ -4852,8 +4903,16 @@ async fn save_typed_metadata_on(
             // Tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
         }
@@ -4926,8 +4985,16 @@ async fn save_typed_metadata_on(
             // Tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
             // Packages
@@ -5091,8 +5158,16 @@ async fn save_typed_metadata_on(
             // Save custom tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
         }
@@ -5160,8 +5235,16 @@ async fn save_typed_metadata_on(
             // Custom Tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
 
@@ -5294,8 +5377,16 @@ async fn save_typed_metadata_on(
             // Custom Tags
             if tags_supplied {
                 if let Some(tags) = metadata.get("customTags").and_then(|v| v.as_array()) {
-                    let names: Vec<String> = tags.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    crate::tags::service::replace_resource_tags_tx(&mut transaction, &resource_id, &names).await?;
+                    let names: Vec<String> = tags
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect();
+                    crate::tags::service::replace_resource_tags_tx(
+                        &mut transaction,
+                        &resource_id,
+                        &names,
+                    )
+                    .await?;
                 }
             }
 
@@ -7363,32 +7454,51 @@ mod typed_metadata_round_trip_tests {
         add_resource(&manager, "saved-preamble", "preamble", json!({})).await;
         for (resource_id, kind) in [("fragment", "file"), ("document", "document")] {
             add_resource(&manager, resource_id, kind, json!({"retained": "keep"})).await;
-            save(&manager, resource_id, kind, json!({"buildCommand": "xelatex", "preambleId": "saved-preamble"}))
-                .await
-                .expect("assign saved preamble in metadata form");
+            save(
+                &manager,
+                resource_id,
+                kind,
+                json!({"buildCommand": "xelatex", "preambleId": "saved-preamble"}),
+            )
+            .await
+            .expect("assign saved preamble in metadata form");
 
             let assigned = assign_file_preamble(&manager.pool, resource_id, Some("auto"))
                 .await
                 .expect("assign explicit Auto without an FK");
             assert_eq!(assigned["preambleId"], "auto");
             assert_eq!(assigned["retained"], "keep");
-            assert_eq!(load(&manager, resource_id, kind).await["buildCommand"], "xelatex");
-            assert_eq!(load(&manager, resource_id, kind).await["preambleId"], "auto");
+            assert_eq!(
+                load(&manager, resource_id, kind).await["buildCommand"],
+                "xelatex"
+            );
+            assert_eq!(
+                load(&manager, resource_id, kind).await["preambleId"],
+                "auto"
+            );
 
             let cleared = assign_file_preamble(&manager.pool, resource_id, None)
                 .await
                 .expect("clear explicit Auto");
             assert!(cleared.get("preambleId").is_none());
             assert!(cleared.get("preamble").is_none());
-            assert_eq!(load(&manager, resource_id, kind).await["preambleId"], Value::Null);
+            assert_eq!(
+                load(&manager, resource_id, kind).await["preambleId"],
+                Value::Null
+            );
 
             let from_form = save(&manager, resource_id, kind, json!({"preambleId": "auto"}))
                 .await
                 .expect("choose Auto in the metadata form");
             assert_eq!(from_form["preambleId"], "auto");
-            let unrelated = save(&manager, resource_id, kind, json!({"buildCommand": "lualatex"}))
-                .await
-                .expect("save unrelated metadata");
+            let unrelated = save(
+                &manager,
+                resource_id,
+                kind,
+                json!({"buildCommand": "lualatex"}),
+            )
+            .await
+            .expect("save unrelated metadata");
             assert_eq!(unrelated["preambleId"], "auto");
             let from_form = save(&manager, resource_id, kind, json!({"preambleId": null}))
                 .await
@@ -7405,19 +7515,38 @@ mod typed_metadata_round_trip_tests {
         let path = dir.join("existing.tex");
         fs::write(&path, "original").expect("write fixture");
         let result = create_preamble_resource(
-            &manager.pool, path.to_string_lossy().into_owned(), "metadata-tests".into(), "replacement",
-        ).await;
+            &manager.pool,
+            path.to_string_lossy().into_owned(),
+            "metadata-tests".into(),
+            "replacement",
+        )
+        .await;
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&path).expect("read fixture"), "original");
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM resources WHERE type = 'preamble'")
-            .fetch_one(&manager.pool).await.expect("count preambles");
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM resources WHERE type = 'preamble'")
+                .fetch_one(&manager.pool)
+                .await
+                .expect("count preambles");
         assert_eq!(count, 0);
 
         add_resource(&manager, "saved-preamble", "preamble", json!({})).await;
-        add_resource(&manager, "fragment", "file", json!({"preamble": "saved-preamble"})).await;
-        assert!(!remove_preamble_resource(&manager.pool, "saved-preamble").await.expect("check deletion"));
-        assign_file_preamble(&manager.pool, "fragment", None).await.expect("clear reference");
-        assert!(remove_preamble_resource(&manager.pool, "saved-preamble").await.expect("delete"));
+        add_resource(
+            &manager,
+            "fragment",
+            "file",
+            json!({"preamble": "saved-preamble"}),
+        )
+        .await;
+        assert!(!remove_preamble_resource(&manager.pool, "saved-preamble")
+            .await
+            .expect("check deletion"));
+        assign_file_preamble(&manager.pool, "fragment", None)
+            .await
+            .expect("clear reference");
+        assert!(remove_preamble_resource(&manager.pool, "saved-preamble")
+            .await
+            .expect("delete"));
         fs::remove_file(path).expect("remove fixture");
         fs::remove_dir(dir).expect("remove isolated test directory");
     }
@@ -7660,7 +7789,7 @@ pub fn run() {
             read_preamble_resource_cmd,
             write_preamble_resource_cmd,
             get_collection_stats_cmd,
-            get_resource_cmd,                 // Single resource
+            get_resource_cmd, // Single resource
             find_latex_resource_id_cmd,
             import_folder_cmd,
             delete_collection_cmd,
@@ -8324,7 +8453,6 @@ fn git_revert_commit_cmd(repo_path: String, commit_id: String) -> Result<String,
 }
 
 // Graph helpers: create_branch_at / reset / commit details live above
-
 
 // ============================================================================
 // Conflict Detection & Side-by-side Diff Commands

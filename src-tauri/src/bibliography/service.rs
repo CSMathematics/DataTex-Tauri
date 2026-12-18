@@ -1552,7 +1552,9 @@ pub async fn list_bibliography_pdf_annotations_for_path(
     pool: &Pool<Sqlite>,
     path: &str,
 ) -> Result<Vec<BibliographyPdfAnnotationSummary>, String> {
-    let resolved_path = canonical_attachment_path(path)?.to_string_lossy().to_string();
+    let resolved_path = canonical_attachment_path(path)?
+        .to_string_lossy()
+        .to_string();
     let rows = sqlx::query(
         "SELECT pa.id, pa.entry_id, pa.attachment_id, a.path AS attachment_path,
                 a.title AS attachment_title, pa.page, pa.annotation_kind,
@@ -5135,10 +5137,17 @@ mod tests {
         assert!(tags
             .iter()
             .any(|tag| tag.name == "geometry" && tag.entry_count == 1));
-        let tagged_entries =
-            list_workspace_bibliography_entries(&pool, None, "", None, None, Some("geometry"), Some(20))
-                .await
-                .expect("tag filter");
+        let tagged_entries = list_workspace_bibliography_entries(
+            &pool,
+            None,
+            "",
+            None,
+            None,
+            Some("geometry"),
+            Some(20),
+        )
+        .await
+        .expect("tag filter");
         assert_eq!(tagged_entries.len(), 1);
         assert_eq!(tagged_entries[0].citation_key, "rawKey");
 
@@ -5920,10 +5929,17 @@ More text \parencite[see][12]{other} and \nocite{*}.
             .iter()
             .any(|entry| entry.citation_key == "scopedOnly"));
 
-        let workspace_books =
-            list_workspace_bibliography_entries(&pool, None, "", Some("book"), None, None, Some(20))
-                .await
-                .expect("workspace type filter");
+        let workspace_books = list_workspace_bibliography_entries(
+            &pool,
+            None,
+            "",
+            Some("book"),
+            None,
+            None,
+            Some(20),
+        )
+        .await
+        .expect("workspace type filter");
         assert_eq!(workspace_books.len(), 1);
         assert_eq!(workspace_books[0].citation_key, "duplicateB");
 

@@ -459,7 +459,14 @@ pub fn compile_with_bibliography(
     run_compilation_process(engine, args.clone(), file_name, parent_dir, &permit, None)?;
 
     if let Some(bibliography_engine) = bibliography_engine {
-        run_compilation_process(bibliography_engine, vec![job_name], "", parent_dir, &permit, None)?;
+        run_compilation_process(
+            bibliography_engine,
+            vec![job_name],
+            "",
+            parent_dir,
+            &permit,
+            None,
+        )?;
         run_compilation_process(engine, args.clone(), file_name, parent_dir, &permit, None)?;
         run_compilation_process(engine, args, file_name, parent_dir, &permit, None)?;
     }

@@ -5,9 +5,18 @@ import type {
   TagFilter,
   UpdateTagRequest,
 } from "../types/tags";
+import type { Resource } from "../stores/databaseStore";
+
+interface ReorderTagItem {
+  id: string;
+  sort_order: number;
+  parent_id: string | null;
+}
 
 export const tagService = {
   listTags: () => invoke<Tag[]>("list_tags_cmd"),
+  listResources: (collections: string[]) =>
+    invoke<Resource[]>("get_resources_by_collections_cmd", { collections }),
   createTag: (request: CreateTagRequest) =>
     invoke<Tag>("create_tag_cmd", { request }),
   updateTag: (request: UpdateTagRequest) =>
@@ -45,4 +54,6 @@ export const tagService = {
     }),
   queryResourceIdsByTags: (filter: TagFilter & { types?: string[] }) =>
     invoke<string[]>("query_resource_ids_by_tags_cmd", { request: filter }),
+  reorderTags: (items: ReorderTagItem[]) =>
+    invoke<void>("reorder_tags_cmd", { items }),
 };

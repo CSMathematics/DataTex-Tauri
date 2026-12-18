@@ -110,7 +110,7 @@ interface SidebarProps {
   onResizeStart: (e: React.PointerEvent<HTMLElement>) => void;
   activeSection: SidebarSection;
   onToggleSection: (s: SidebarSection) => void;
-  onNavigate: (view: ViewType) => void;
+  onNavigate: (view: ViewType, tagId?: string) => void;
 
   // Project-file operations belong to the Explorer tree. They were also listed
   // here for the Database tree, which never called them.
@@ -649,7 +649,7 @@ export const Sidebar = React.memo<SidebarProps>(
 
                   {activeSection === "tags" && (
                     <TagSidebarPanel
-                      onOpenStudio={() => onNavigate("tag-studio")}
+                      onOpenStudio={(tagId) => onNavigate("tag-studio", tagId)}
                       onFilterTag={() => onNavigate("database")}
                     />
                   )}

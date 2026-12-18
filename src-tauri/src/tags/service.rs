@@ -12,9 +12,9 @@ pub fn name_key(name: &str) -> String {
 /// Deterministic palette color for a tag name.
 pub fn auto_color(name: &str) -> String {
     let key = name_key(name);
-    let hash = key
-        .bytes()
-        .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    let hash = key.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(b as usize)
+    });
     TAG_PALETTE[hash % TAG_PALETTE.len()].to_string()
 }
 
@@ -28,6 +28,7 @@ fn row_to_tag(row: &sqlx::sqlite::SqliteRow) -> Tag {
         icon: row.try_get("icon").ok().flatten(),
         description: row.try_get("description").ok().flatten(),
         parent_id: row.try_get("parent_id").ok().flatten(),
+        is_group: row.try_get::<i64, _>("is_group").unwrap_or(0) != 0,
         sort_order: row.try_get("sort_order").unwrap_or(0),
         is_favorite: row.try_get::<i64, _>("is_favorite").unwrap_or(0) != 0,
         archived: row.try_get::<i64, _>("archived").unwrap_or(0) != 0,
@@ -49,7 +50,9 @@ fn row_to_tag(row: &sqlx::sqlite::SqliteRow) -> Tag {
 }
 
 const TAG_SELECT: &str = "SELECT t.id, t.name, t.name_key, t.color, t.icon, t.description,
-        t.parent_id, t.sort_order, t.is_favorite, t.archived, t.created_at, t.updated_at,
+        t.parent_id, CASE WHEN EXISTS (SELECT 1 FROM tag_groups g WHERE g.tag_id = t.id)
+            THEN 1 ELSE 0 END AS is_group,
+        t.sort_order, t.is_favorite, t.archived, t.created_at, t.updated_at,
         COALESCE(c.total, 0) AS total,
         COALESCE(c.files, 0) AS files,
         COALESCE(c.documents, 0) AS documents,
@@ -97,30 +100,41 @@ async fn validate_parent(
     if tag_id == Some(parent_id) {
         return Err("A tag cannot be its own group".to_string());
     }
-    let parent: Option<(Option<String>, i64)> =
-        sqlx::query_as("SELECT parent_id, archived FROM tags WHERE id = ?")
-            .bind(parent_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-    let Some((parent_parent, archived)) = parent else {
+    let parent: Option<(Option<String>, i64, i64)> = sqlx::query_as(
+        "SELECT parent_id, archived,
+                CASE WHEN EXISTS (SELECT 1 FROM tag_groups g WHERE g.tag_id = tags.id)
+                     THEN 1 ELSE 0 END AS is_group
+         FROM tags WHERE id = ?",
+    )
+    .bind(parent_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some((parent_parent, archived, is_group)) = parent else {
         return Err("Group not found".to_string());
     };
+    if is_group == 0 {
+        return Err("Tags can only be grouped under a group".to_string());
+    }
     if archived != 0 {
-        return Err("Cannot use an archived tag as a group".to_string());
+        return Err("Cannot use an archived group".to_string());
     }
     if parent_parent.is_some() {
         return Err("Groups are one level deep".to_string());
     }
     if let Some(tag_id) = tag_id {
-        let has_children: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM tags WHERE parent_id = ?")
-                .bind(tag_id)
-                .fetch_one(pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        if has_children > 0 {
-            return Err("A group with child tags cannot move inside another group".to_string());
+        let tag_is_group: i64 = sqlx::query_scalar(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM tag_groups g WHERE g.tag_id = ?)
+                         THEN 1 ELSE 0 END FROM tags WHERE id = ?",
+        )
+        .bind(tag_id)
+        .bind(tag_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or(0);
+        if tag_is_group != 0 {
+            return Err("A group cannot be moved into another group".to_string());
         }
     }
     Ok(())
@@ -146,6 +160,9 @@ pub async fn create_tag(pool: &SqlitePool, request: CreateTagRequest) -> Result<
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_string);
+    if request.is_group && parent.is_some() {
+        return Err("A group cannot be inside another group".to_string());
+    }
     if let Some(parent_id) = &parent {
         validate_parent(pool, parent_id, None).await?;
     }
@@ -163,6 +180,7 @@ pub async fn create_tag(pool: &SqlitePool, request: CreateTagRequest) -> Result<
         .icon
         .map(|i| i.trim().to_string())
         .filter(|i| !i.is_empty());
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query(
         "INSERT INTO tags (id, name, name_key, color, icon, description, parent_id)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -174,9 +192,17 @@ pub async fn create_tag(pool: &SqlitePool, request: CreateTagRequest) -> Result<
     .bind(&icon)
     .bind(&description)
     .bind(&parent)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| format!("Failed to create tag: {e}"))?;
+    if request.is_group {
+        sqlx::query("INSERT INTO tag_groups (tag_id) VALUES (?)")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("Failed to create group: {e}"))?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
     get_tag(pool, &id).await
 }
 
@@ -191,14 +217,13 @@ pub async fn update_tag(pool: &SqlitePool, request: UpdateTagRequest) -> Result<
         }
         let next_key = name_key(&trimmed);
         if next_key != key {
-            let conflict: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM tags WHERE name_key = ? AND id != ?",
-            )
-            .bind(&next_key)
-            .bind(&request.id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
+            let conflict: Option<String> =
+                sqlx::query_scalar("SELECT id FROM tags WHERE name_key = ? AND id != ?")
+                    .bind(&next_key)
+                    .bind(&request.id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
             if conflict.is_some() {
                 return Err(format!("Tag '{trimmed}' already exists"));
             }
@@ -224,6 +249,9 @@ pub async fn update_tag(pool: &SqlitePool, request: UpdateTagRequest) -> Result<
             if p.is_empty() {
                 None
             } else {
+                if existing.is_group {
+                    return Err("A group cannot be moved into another group".to_string());
+                }
                 validate_parent(pool, &p, Some(&request.id)).await?;
                 Some(p)
             }
@@ -253,13 +281,12 @@ pub async fn update_tag(pool: &SqlitePool, request: UpdateTagRequest) -> Result<
 
 /// Hard delete of a tag and all its assignments. Returns affected assignment count.
 pub async fn delete_tag(pool: &SqlitePool, id: &str) -> Result<i64, String> {
-    let affected_resource_ids: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT resource_id FROM resource_tags WHERE tag_id = ?",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let affected_resource_ids: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT resource_id FROM resource_tags WHERE tag_id = ?")
+            .bind(id)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     let before = load_tag_names_map(pool, &affected_resource_ids).await?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let resource_count: i64 =
@@ -268,12 +295,11 @@ pub async fn delete_tag(pool: &SqlitePool, id: &str) -> Result<i64, String> {
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
-    let bib_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM bib_entry_tags WHERE tag_id = ?")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
+    let bib_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bib_entry_tags WHERE tag_id = ?")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
     sqlx::query("UPDATE tags SET parent_id = NULL WHERE parent_id = ?")
         .bind(id)
         .execute(&mut *tx)
@@ -298,16 +324,20 @@ pub async fn merge_tags(
     if source_ids.iter().any(|id| id == target_id) {
         return Err("Cannot merge a tag into itself".to_string());
     }
-    get_tag(pool, target_id).await?;
+    if get_tag(pool, target_id).await?.is_group {
+        return Err("Groups cannot be merged with tags".to_string());
+    }
     let mut affected_resource_ids = BTreeSet::new();
     for source_id in source_ids {
-        let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT resource_id FROM resource_tags WHERE tag_id = ?",
-        )
-        .bind(source_id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        if get_tag(pool, source_id).await?.is_group {
+            return Err("Groups cannot be merged with tags".to_string());
+        }
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT DISTINCT resource_id FROM resource_tags WHERE tag_id = ?")
+                .bind(source_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
         affected_resource_ids.extend(rows);
     }
     let affected_resource_ids: Vec<String> = affected_resource_ids.into_iter().collect();
@@ -394,13 +424,18 @@ pub async fn ensure_tag_tx(
         return Err("Tag name is empty".to_string());
     }
     let key = name_key(name);
-    if let Some(existing) =
-        sqlx::query_scalar::<_, String>("SELECT id FROM tags WHERE name_key = ?")
-            .bind(&key)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(|e| format!("Failed to look up tag: {e}"))?
+    if let Some((existing, is_group)) = sqlx::query_as::<_, (String, i64)>(
+        "SELECT id, CASE WHEN EXISTS (SELECT 1 FROM tag_groups g WHERE g.tag_id = tags.id)
+                         THEN 1 ELSE 0 END FROM tags WHERE name_key = ?",
+    )
+    .bind(&key)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| format!("Failed to look up tag: {e}"))?
     {
+        if is_group != 0 {
+            return Err("A group cannot be used as a tag".to_string());
+        }
         return Ok(existing);
     }
     let id = Uuid::new_v4().to_string();
@@ -414,6 +449,39 @@ pub async fn ensure_tag_tx(
         .await
         .map_err(|e| format!("Failed to create tag: {e}"))?;
     Ok(id)
+}
+
+/// Mirror the current resource_tags names into the legacy `metadata.customTags`
+/// JSON snapshot. This keeps old readers in sync and clears stale legacy names
+/// after the last tag is removed.
+async fn sync_metadata_custom_tags_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    resource_id: &str,
+) -> Result<(), String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT metadata FROM resources WHERE id = ?")
+        .bind(resource_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(raw) = raw else { return Ok(()) };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Ok(());
+    };
+    if !value.is_object() {
+        return Ok(());
+    }
+    let names = load_resource_tag_names(&mut **tx, resource_id).await?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("customTags".to_string(), serde_json::json!(names));
+    }
+    let serialized = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE resources SET metadata = ? WHERE id = ?")
+        .bind(serialized)
+        .bind(resource_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Replace all tags of one resource using tag names (used by typed metadata saves).
@@ -445,6 +513,7 @@ pub async fn replace_resource_tags_tx(
             .await
             .map_err(|e| e.to_string())?;
     }
+    sync_metadata_custom_tags_tx(tx, resource_id).await?;
     Ok(())
 }
 
@@ -502,13 +571,12 @@ async fn record_tag_history_change(
         .filter(|name| !after_set.contains(name.as_str()))
         .cloned()
         .collect();
-    let path: Option<String> =
-        sqlx::query_scalar("SELECT path FROM resources WHERE id = ?")
-            .bind(resource_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
+    let path: Option<String> = sqlx::query_scalar("SELECT path FROM resources WHERE id = ?")
+        .bind(resource_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
     let Some(path) = path else { return };
     if let Err(error) = crate::history::record_tag_change(pool, &path, &added, &removed).await {
         eprintln!("Failed to record tag history for {resource_id}: {error}");
@@ -556,14 +624,42 @@ pub async fn set_resource_tags_by_names(
 }
 
 /// Bulk tag map for the database table: resourceId -> tags.
+/// Every resource in scope is present in the map, with an empty list when it has
+/// no tags. The frontend can then treat the map as the source of truth instead
+/// of falling back to stale `metadata.customTags`.
 pub async fn get_resource_tags_bulk(
     pool: &SqlitePool,
     collection: Option<&str>,
     resource_ids: Option<&[String]>,
 ) -> Result<HashMap<String, Vec<Tag>>, String> {
+    if matches!(resource_ids, Some(ids) if ids.is_empty()) {
+        return Ok(HashMap::new());
+    }
+    let scoped_ids: Vec<String> = match resource_ids {
+        Some(ids) => ids.to_vec(),
+        None => {
+            let mut sql = String::from("SELECT id FROM resources");
+            if collection.is_some() {
+                sql.push_str(" WHERE collection = ?");
+            }
+            let mut q = sqlx::query_scalar::<_, String>(&sql);
+            if let Some(collection) = collection {
+                q = q.bind(collection);
+            }
+            q.fetch_all(pool)
+                .await
+                .map_err(|e| format!("Failed to load tagged resources: {e}"))?
+        }
+    };
+    let mut map: HashMap<String, Vec<Tag>> =
+        scoped_ids.into_iter().map(|id| (id, Vec::new())).collect();
+
     let mut query = String::from(
         "SELECT rt.resource_id AS resource_for_tag, t.id, t.name, t.name_key, t.color, t.icon,
-                t.description, t.parent_id, t.sort_order, t.is_favorite, t.archived,
+                t.description, t.parent_id,
+                CASE WHEN EXISTS (SELECT 1 FROM tag_groups g WHERE g.tag_id = t.id)
+                     THEN 1 ELSE 0 END AS is_group,
+                t.sort_order, t.is_favorite, t.archived,
                 t.created_at, t.updated_at
          FROM resource_tags rt
          JOIN tags t ON t.id = rt.tag_id
@@ -574,9 +670,6 @@ pub async fn get_resource_tags_bulk(
         query.push_str(" AND r.collection = ?");
     }
     if let Some(ids) = resource_ids {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
         let placeholders = vec!["?"; ids.len()].join(", ");
         query.push_str(&format!(" AND rt.resource_id IN ({placeholders})"));
     }
@@ -594,7 +687,6 @@ pub async fn get_resource_tags_bulk(
         .fetch_all(pool)
         .await
         .map_err(|e| format!("Failed to load resource tags: {e}"))?;
-    let mut map: HashMap<String, Vec<Tag>> = HashMap::new();
     for row in rows {
         let resource_id: String = row.get("resource_for_tag");
         let name: String = row.get("name");
@@ -611,11 +703,30 @@ pub async fn get_resource_tags_bulk(
     Ok(map)
 }
 
+async fn ensure_tag_is_not_group(pool: &SqlitePool, id: &str) -> Result<(), String> {
+    let row: Option<i64> = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM tag_groups WHERE tag_id = ?) FROM tags WHERE id = ?",
+    )
+    .bind(id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    match row {
+        None => Err("Tag not found".to_string()),
+        Some(count) if count > 0 => Err("A group cannot be assigned to resources".to_string()),
+        Some(_) => Ok(()),
+    }
+}
+
 pub async fn set_resource_tags_by_tags(
     pool: &SqlitePool,
     resource_id: &str,
     tag_ids: &[String],
 ) -> Result<(), String> {
+    for tag_id in tag_ids {
+        ensure_tag_is_not_group(pool, tag_id).await?;
+    }
     let before = load_resource_tag_names(pool, resource_id).await?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM resource_tags WHERE resource_id = ?")
@@ -631,6 +742,7 @@ pub async fn set_resource_tags_by_tags(
             .await
             .map_err(|e| e.to_string())?;
     }
+    sync_metadata_custom_tags_tx(&mut tx, resource_id).await?;
     tx.commit().await.map_err(|e| e.to_string())?;
     let after = load_resource_tag_names(pool, resource_id).await?;
     record_tag_history_change(pool, resource_id, &before, &after).await;
@@ -648,6 +760,9 @@ pub async fn add_tags_to_resources(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    for tag_id in tag_ids {
+        ensure_tag_is_not_group(pool, tag_id).await?;
+    }
     let before = load_tag_names_map(pool, &unique_ids).await?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let mut affected = 0i64;
@@ -663,6 +778,9 @@ pub async fn add_tags_to_resources(
             .map_err(|e| e.to_string())?
             .rows_affected() as i64;
         }
+    }
+    for resource_id in &unique_ids {
+        sync_metadata_custom_tags_tx(&mut tx, resource_id).await?;
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     record_tag_history_changes(pool, &unique_ids, &before).await;
@@ -685,14 +803,18 @@ pub async fn remove_tags_from_resources(
     let mut affected = 0i64;
     for resource_id in resource_ids {
         for tag_id in tag_ids {
-            affected += sqlx::query("DELETE FROM resource_tags WHERE resource_id = ? AND tag_id = ?")
-                .bind(resource_id)
-                .bind(tag_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?
-                .rows_affected() as i64;
+            affected +=
+                sqlx::query("DELETE FROM resource_tags WHERE resource_id = ? AND tag_id = ?")
+                    .bind(resource_id)
+                    .bind(tag_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .rows_affected() as i64;
         }
+    }
+    for resource_id in &unique_ids {
+        sync_metadata_custom_tags_tx(&mut tx, resource_id).await?;
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     record_tag_history_changes(pool, &unique_ids, &before).await;
@@ -706,13 +828,19 @@ pub async fn create_and_assign_tag(
     color: Option<String>,
 ) -> Result<Tag, String> {
     let key = name_key(name);
-    let existing: Option<String> = sqlx::query_scalar("SELECT id FROM tags WHERE name_key = ?")
-        .bind(&key)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    let existing: Option<(String, i64)> = sqlx::query_as(
+        "SELECT id, CASE WHEN EXISTS (SELECT 1 FROM tag_groups g WHERE g.tag_id = tags.id)
+                         THEN 1 ELSE 0 END FROM tags WHERE name_key = ?",
+    )
+    .bind(&key)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    if matches!(existing, Some((_, is_group)) if is_group != 0) {
+        return Err("A group cannot be assigned to resources".to_string());
+    }
     let tag = match existing {
-        Some(id) => {
+        Some((id, _)) => {
             // Unarchive when reused.
             sqlx::query("UPDATE tags SET archived = 0 WHERE id = ?")
                 .bind(&id)
@@ -730,6 +858,7 @@ pub async fn create_and_assign_tag(
                     icon: None,
                     description: None,
                     parent_id: None,
+                    is_group: false,
                 },
             )
             .await?
@@ -748,9 +877,7 @@ pub async fn query_resource_ids_by_tags(
     none_of: &[String],
     types: &[String],
 ) -> Result<Vec<String>, String> {
-    let mut condition = String::from(
-        "SELECT r.id FROM resources r WHERE 1 = 1",
-    );
+    let mut condition = String::from("SELECT r.id FROM resources r WHERE 1 = 1");
     if !types.is_empty() {
         let ph = vec!["?"; types.len()].join(", ");
         condition.push_str(&format!(" AND r.type IN ({ph})"));
@@ -848,6 +975,7 @@ mod tests {
                 icon: None,
                 description: None,
                 parent_id: None,
+                is_group: false,
             },
         )
         .await
@@ -861,6 +989,7 @@ mod tests {
                 icon: None,
                 description: None,
                 parent_id: None,
+                is_group: false,
             },
         )
         .await
@@ -874,6 +1003,7 @@ mod tests {
                 icon: None,
                 description: Some("difficult".into()),
                 parent_id: None,
+                is_group: false,
             },
         )
         .await
@@ -961,8 +1091,13 @@ mod tests {
         set_resource_tags_by_names(&pool, "r1", &["hard".into()])
             .await
             .expect("replace tags");
-        assert_eq!(load_resource_tag_names(&pool, "r1").await.unwrap(), vec!["hard"]);
-        assert!(set_resource_tags_by_names(&pool, "missing", &[]).await.is_err());
+        assert_eq!(
+            load_resource_tag_names(&pool, "r1").await.unwrap(),
+            vec!["hard"]
+        );
+        assert!(set_resource_tags_by_names(&pool, "missing", &[])
+            .await
+            .is_err());
 
         let group = create_tag(
             &pool,
@@ -972,6 +1107,7 @@ mod tests {
                 icon: None,
                 description: None,
                 parent_id: None,
+                is_group: true,
             },
         )
         .await
@@ -984,6 +1120,7 @@ mod tests {
                 icon: None,
                 description: None,
                 parent_id: Some(group.id.clone()),
+                is_group: false,
             },
         )
         .await
@@ -997,6 +1134,7 @@ mod tests {
                 icon: None,
                 description: None,
                 parent_id: None,
+                is_group: true,
             },
         )
         .await

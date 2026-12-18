@@ -75,23 +75,18 @@ describe("TagSidebarPanel", () => {
     expect(screen.queryByText("Archived")).toBeNull();
   });
 
-  it("sets the table tag filter and opens the table when a tag is clicked", () => {
-    const onFilterTag = vi.fn();
+  it("opens Tag Studio with the selected tag when a tag is clicked", () => {
+    const onOpenStudio = vi.fn();
     render(
       <MantineProvider>
-        <TagSidebarPanel onFilterTag={onFilterTag} />
+        <TagSidebarPanel onOpenStudio={onOpenStudio} />
       </MantineProvider>,
     );
 
     fireEvent.click(screen.getByText("High"));
 
-    expect(useTagStore.getState().tableTagFilter).toEqual({
-      allOf: ["High"],
-      anyOf: [],
-      noneOf: [],
-    });
     expect(useTagStore.getState().selectedTagId).toBe("t2");
-    expect(onFilterTag).toHaveBeenCalledWith(high);
+    expect(onOpenStudio).toHaveBeenCalledWith("t2");
   });
 
   it("opens Tag Studio from its button", () => {

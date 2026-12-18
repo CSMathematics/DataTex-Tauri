@@ -3,6 +3,7 @@ import { tagService } from "../services/tagService";
 import {
   EMPTY_TAG_FILTER,
   type CreateTagRequest,
+  type ReorderTagItem,
   type Tag,
   type TagFilter,
   type UpdateTagRequest,
@@ -15,8 +16,15 @@ interface TagState {
   error: string | null;
   selectedTagId: string | null;
   tableTagFilter: TagFilter;
+  // Studio filter persistence
+  studioSearch: string;
+  studioShowArchived: boolean;
+  studioGroupFilter: string | null;
   setSelectedTagId: (id: string | null) => void;
   setTableTagFilter: (filter: TagFilter) => void;
+  setStudioSearch: (search: string) => void;
+  setStudioShowArchived: (showArchived: boolean) => void;
+  setStudioGroupFilter: (groupFilter: string | null) => void;
   loadTags: () => Promise<void>;
   loadResourceTags: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -24,6 +32,7 @@ interface TagState {
   updateTag: (request: UpdateTagRequest) => Promise<Tag>;
   deleteTag: (id: string) => Promise<number>;
   mergeTags: (sourceIds: string[], targetId: string) => Promise<number>;
+  reorderTags: (items: ReorderTagItem[]) => Promise<void>;
   setFavorite: (id: string, favorite: boolean) => Promise<void>;
   addTagsToResources: (resourceIds: string[], tagIds: string[]) => Promise<number>;
   removeTagsFromResources: (resourceIds: string[], tagIds: string[]) => Promise<number>;
@@ -40,9 +49,16 @@ export const useTagStore = create<TagState>((set, get) => ({
   error: null,
   selectedTagId: null,
   tableTagFilter: EMPTY_TAG_FILTER,
+  // Studio filter persistence
+  studioSearch: "",
+  studioShowArchived: false,
+  studioGroupFilter: "all",
 
   setSelectedTagId: (id) => set({ selectedTagId: id }),
   setTableTagFilter: (filter) => set({ tableTagFilter: filter }),
+  setStudioSearch: (studioSearch) => set({ studioSearch }),
+  setStudioShowArchived: (studioShowArchived) => set({ studioShowArchived }),
+  setStudioGroupFilter: (studioGroupFilter) => set({ studioGroupFilter }),
 
   loadTags: async () => {
     set({ loading: true, error: null });
@@ -83,6 +99,14 @@ export const useTagStore = create<TagState>((set, get) => ({
   deleteTag: async (id) => {
     const affected = await tagService.deleteTag(id);
     if (get().selectedTagId === id) set({ selectedTagId: null });
+    const filter = get().tableTagFilter;
+    set({
+      tableTagFilter: {
+        allOf: filter.allOf.filter((value) => value !== id),
+        anyOf: filter.anyOf.filter((value) => value !== id),
+        noneOf: filter.noneOf.filter((value) => value !== id),
+      },
+    });
     await get().refresh();
     return affected;
   },
@@ -92,8 +116,29 @@ export const useTagStore = create<TagState>((set, get) => ({
     if (sourceIds.includes(get().selectedTagId || "")) {
       set({ selectedTagId: targetId });
     }
+    const filter = get().tableTagFilter;
+    const replace = (list: string[]) => {
+      const merged: string[] = [];
+      list.forEach((value) => {
+        const next = sourceIds.includes(value) ? targetId : value;
+        if (!merged.includes(next)) merged.push(next);
+      });
+      return merged;
+    };
+    set({
+      tableTagFilter: {
+        allOf: replace(filter.allOf),
+        anyOf: replace(filter.anyOf),
+        noneOf: replace(filter.noneOf),
+      },
+    });
     await get().refresh();
     return affected;
+  },
+
+  reorderTags: async (items) => {
+    await tagService.reorderTags(items);
+    await get().loadTags();
   },
 
   setFavorite: async (id, favorite) => {

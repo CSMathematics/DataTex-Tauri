@@ -61,7 +61,7 @@ import { useTagStore } from "../../stores/tagStore";
 import { TagFilterBar } from "../tags/TagFilterBar";
 import { BulkTagMenu } from "../tags/BulkTagMenu";
 import { TagCellEditor } from "../tags/TagCellEditor";
-import { filterResourcesByTags } from "./tagFiltering";
+import { filterResourcesByTags, hasActiveTagFilter } from "./tagFiltering";
 import { invoke } from "@tauri-apps/api/core";
 import {
   KIND_OPTIONS,
@@ -88,6 +88,8 @@ interface DatabaseViewProps {
   onAddToDocument?: (items: InsertBasketItem[]) => void | Promise<void>;
   /** Opens the right panel on the basket list and preview. */
   onPreviewBasket?: () => void;
+  /** Opens the Bibliography workspace filtered by the given tag name. */
+  onOpenBibliography?: (tagName: string) => void;
 }
 
 type SortDirection = "asc" | "desc" | null;
@@ -106,6 +108,7 @@ export const DatabaseView = React.memo(
     insertTargetTitle,
     onAddToDocument,
     onPreviewBasket,
+    onOpenBibliography,
   }: DatabaseViewProps) => {
     const { t } = useTranslation();
     // Kind labels come from i18n, so the select follows the app language.
@@ -319,6 +322,34 @@ export const DatabaseView = React.memo(
         return Object.keys(computed).length ? { ...row, metadata: { ...row.metadata, ...computed } } : row;
       });
     }, [allLoadedResources, kindFilter]);
+
+    // Count tagged resources hidden by the table's extension/kind filter so
+    // the tag filter bar can explain the difference from Tag Studio counts.
+    const hiddenTaggedCount = useMemo(() => {
+      if (!hasActiveTagFilter(tagFilter)) return 0;
+      const matched = filterResourcesByTags(
+        allLoadedResources,
+        resourceTags,
+        tagFilter,
+      );
+      const visibleIds = new Set(filteredByKind.map((resource) => resource.id));
+      return matched.filter((resource) => !visibleIds.has(resource.id)).length;
+    }, [tagFilter, allLoadedResources, resourceTags, filteredByKind]);
+
+    const activeSingleFilterTag = useMemo(() => {
+      const values = [
+        ...tagFilter.allOf,
+        ...tagFilter.anyOf,
+        ...tagFilter.noneOf,
+      ];
+      if (values.length !== 1) return undefined;
+      const value = values[0];
+      const normalized = value.trim().toLowerCase();
+      return (
+        tagCatalog.find((tag) => tag.id === value) ??
+        tagCatalog.find((tag) => tag.nameKey === normalized)
+      );
+    }, [tagFilter, tagCatalog]);
 
     // Scan all resources to find all unique metadata keys
     const discoveredMetaKeys = useMemo(() => {
@@ -1078,20 +1109,70 @@ export const DatabaseView = React.memo(
             minHeight: 0,
           }}
         >
-          {viewMode === "table" && (
-            <Box
-              p="xs"
-              style={{
-                borderBottom: "1px solid var(--mantine-color-default-border)",
-              }}
-            >
-              <TagFilterBar
-                tags={tagCatalog}
-                filter={tagFilter}
-                onChange={setTagFilter}
-              />
-            </Box>
-          )}
+          <Box
+            p="xs"
+            style={{
+              borderBottom: "1px solid var(--mantine-color-default-border)",
+            }}
+          >
+            <TagFilterBar
+              tags={tagCatalog.filter((tag) => !tag.isGroup)}
+              filter={tagFilter}
+              onChange={setTagFilter}
+            />
+            {((viewMode === "table" && hiddenTaggedCount > 0) ||
+              Boolean(activeSingleFilterTag && activeSingleFilterTag.bibEntries > 0)) && (
+              <Group gap="sm" mt={6} wrap="wrap">
+                {viewMode === "table" && hiddenTaggedCount > 0 && (
+                    <Group gap={6} wrap="wrap">
+                      <Text size="xs" c="dimmed">
+                        {t("tags.filter.hiddenByTable", {
+                          count: hiddenTaggedCount,
+                          defaultValue:
+                            "{{count}} tagged resources are hidden by the table's file/type filter",
+                        })}
+                      </Text>
+                      {kindFilter !== "all" && (
+                        <Button
+                          size="compact-xs"
+                          variant="subtle"
+                          onClick={() => setKindFilter("all")}
+                        >
+                          {t("tags.filter.showAllTypes", {
+                            defaultValue: "Show all types",
+                          })}
+                        </Button>
+                      )}
+                    </Group>
+                  )}
+                  {activeSingleFilterTag &&
+                    activeSingleFilterTag.bibEntries > 0 && (
+                      <Group gap={6} wrap="wrap">
+                        <Text size="xs" c="dimmed">
+                          {t("tags.studio.resourcePanel.bibNote", {
+                            count: activeSingleFilterTag.bibEntries,
+                            defaultValue:
+                              "Also used by {{count}} bibliography entries",
+                          })}
+                        </Text>
+                        {onOpenBibliography && (
+                          <Button
+                            size="compact-xs"
+                            variant="subtle"
+                            onClick={() =>
+                              onOpenBibliography(activeSingleFilterTag.name)
+                            }
+                          >
+                            {t("tags.studio.resourcePanel.openBibliography", {
+                              defaultValue: "Open Bibliography",
+                            })}
+                          </Button>
+                        )}
+                      </Group>
+                    )}
+                </Group>
+              )}
+          </Box>
           {viewMode === "graph" ? (
             <React.Suspense
               fallback={
@@ -1356,17 +1437,25 @@ export const DatabaseView = React.memo(
                                     resourceId={row.id}
                                     value={names}
                                     onTagClick={(name) => {
-                                      const key = name.trim().toLowerCase();
+                                      const matched = tagCatalog.find(
+                                        (tag) =>
+                                          tag.nameKey === name.trim().toLowerCase(),
+                                      );
+                                      const value = matched?.id ?? name;
+                                      const key = value.trim().toLowerCase();
+                                      const isIncluded = (list: string[]) =>
+                                        list.some(
+                                          (entry) =>
+                                            entry.trim().toLowerCase() === key,
+                                        );
                                       setTagFilter({
                                         ...tagFilter,
-                                        allOf: tagFilter.allOf.includes(name)
-                                          ? tagFilter.allOf.filter((v) => v !== name)
-                                          : tagFilter.allOf.some(
-                                                (v) =>
-                                                  v.trim().toLowerCase() === key,
-                                              )
-                                            ? tagFilter.allOf
-                                            : [...tagFilter.allOf, name],
+                                        allOf: isIncluded(tagFilter.allOf)
+                                          ? tagFilter.allOf.filter(
+                                              (entry) =>
+                                                entry.trim().toLowerCase() !== key,
+                                            )
+                                          : [...tagFilter.allOf, value],
                                       });
                                     }}
                                   />

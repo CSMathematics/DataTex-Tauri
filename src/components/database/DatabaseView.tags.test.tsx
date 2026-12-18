@@ -232,7 +232,7 @@ describe("Database table tags", () => {
 
     fireEvent.click(editButtons[0]);
     expect(
-      await screen.findByRole("textbox", { name: "Search tags" }),
+      await screen.findByRole("combobox", { name: "Search tags" }),
     ).toBeInTheDocument();
   });
 });

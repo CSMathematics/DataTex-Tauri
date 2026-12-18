@@ -121,7 +121,16 @@ pub(crate) async fn save_snapshot_on(
 
     let id = Uuid::new_v4().to_string();
 
-    insert_snapshot(conn, &id, file_path, content, &content_hash, summary, is_manual).await?;
+    insert_snapshot(
+        conn,
+        &id,
+        file_path,
+        content,
+        &content_hash,
+        summary,
+        is_manual,
+    )
+    .await?;
 
     Ok(id)
 }
@@ -416,31 +425,33 @@ mod tests {
         save_snapshot(&pool, "a.tex", "one", None, false)
             .await
             .expect("content snapshot");
-        let first = record_tag_change(
-            &pool,
-            "a.tex",
-            &["Algebra".into()],
-            &["hard".into()],
-        )
-        .await
-        .expect("tag snapshot");
+        let first = record_tag_change(&pool, "a.tex", &["Algebra".into()], &["hard".into()])
+            .await
+            .expect("tag snapshot");
         let second = record_tag_change(&pool, "a.tex", &[], &["Algebra".into()])
             .await
             .expect("second tag snapshot");
         assert_ne!(first, second);
 
-        let entries = get_file_history(&pool, "a.tex", None).await.expect("history");
+        let entries = get_file_history(&pool, "a.tex", None)
+            .await
+            .expect("history");
         assert_eq!(entries.len(), 3);
         let first_summary = entries[1].summary.as_deref().unwrap_or_default();
         assert!(first_summary.contains("+Algebra"), "{first_summary}");
         assert!(first_summary.contains("-hard"), "{first_summary}");
-        assert_eq!(entries[0].summary.as_deref(), Some("Tags changed: -Algebra"));
+        assert_eq!(
+            entries[0].summary.as_deref(),
+            Some("Tags changed: -Algebra")
+        );
         assert_eq!(
             get_snapshot_content(&pool, &first).await.expect("content"),
             "one"
         );
         assert_eq!(
-            record_tag_change(&pool, "a.tex", &[], &[]).await.expect("no change"),
+            record_tag_change(&pool, "a.tex", &[], &[])
+                .await
+                .expect("no change"),
             NO_CHANGE
         );
     }
@@ -456,7 +467,9 @@ mod tests {
             .await
             .expect("duplicate snapshot");
         assert_eq!(second, NO_CHANGE);
-        let entries = get_file_history(&pool, "a.tex", None).await.expect("history");
+        let entries = get_file_history(&pool, "a.tex", None)
+            .await
+            .expect("history");
         assert_eq!(entries.len(), 1);
     }
 
@@ -470,7 +483,9 @@ mod tests {
             .await
             .expect("manual snapshot");
         assert_ne!(manual, NO_CHANGE);
-        let entries = get_file_history(&pool, "a.tex", None).await.expect("history");
+        let entries = get_file_history(&pool, "a.tex", None)
+            .await
+            .expect("history");
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].summary.as_deref(), Some("Named"));
     }
@@ -485,13 +500,18 @@ mod tests {
             .await
             .expect("newer snapshot");
 
-        let entries = get_file_history(&pool, "a.tex", Some(10)).await.expect("history");
+        let entries = get_file_history(&pool, "a.tex", Some(10))
+            .await
+            .expect("history");
         assert_eq!(entries[0].id, newer);
         assert_eq!(entries[1].id, older);
 
         // The frontend reads camelCase keys (HistoryPanel / historyService).
         let json = serde_json::to_value(&entries[0]).expect("serialize entry");
-        assert!(json.get("filePath").is_some(), "expected camelCase filePath");
+        assert!(
+            json.get("filePath").is_some(),
+            "expected camelCase filePath"
+        );
         assert!(json.get("contentHash").is_some());
         assert!(json.get("isManualSnapshot").is_some());
         assert!(json.get("createdAt").is_some());
@@ -509,7 +529,9 @@ mod tests {
             .expect("second");
         // SQLite drops `LIMIT -1`/"0" semantics, so a naive binding would
         // return the whole table.
-        let entries = get_file_history(&pool, "a.tex", Some(0)).await.expect("history");
+        let entries = get_file_history(&pool, "a.tex", Some(0))
+            .await
+            .expect("history");
         assert_eq!(entries.len(), 1);
     }
 
@@ -547,10 +569,16 @@ mod tests {
             .expect("cleanup");
         assert_eq!(deleted, 1, "only the single oldest automatic row goes");
 
-        let entries = get_file_history(&pool, "a.tex", None).await.expect("history");
+        let entries = get_file_history(&pool, "a.tex", None)
+            .await
+            .expect("history");
         let mut contents = Vec::new();
         for entry in &entries {
-            contents.push(get_snapshot_content(&pool, &entry.id).await.expect("snapshot"));
+            contents.push(
+                get_snapshot_content(&pool, &entry.id)
+                    .await
+                    .expect("snapshot"),
+            );
         }
         contents.sort();
         assert_eq!(

@@ -13,7 +13,10 @@ export const BulkTagMenu: React.FC<BulkTagMenuProps> = ({ selectedIds }) => {
   const addTags = useTagStore((state) => state.addTagsToResources);
   const removeTags = useTagStore((state) => state.removeTagsFromResources);
 
-  const activeTags = useMemo(() => tags.filter((tag) => !tag.archived), [tags]);
+  const activeTags = useMemo(
+    () => tags.filter((tag) => !tag.archived && !tag.isGroup),
+    [tags],
+  );
   if (selectedIds.length === 0) return null;
 
   return (

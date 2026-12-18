@@ -386,10 +386,7 @@ pub fn get_log(
         let parent_ids: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
 
         let commit_ref_details = refs_map.get(&oid).cloned().unwrap_or_default();
-        let commit_refs = commit_ref_details
-            .iter()
-            .map(|r| r.name.clone())
-            .collect();
+        let commit_refs = commit_ref_details.iter().map(|r| r.name.clone()).collect();
 
         result.push(GitCommitInfo {
             id: oid.to_string(),
@@ -741,10 +738,7 @@ pub fn reset_to_commit(repo_path: &str, commit_id: &str, mode: &str) -> Result<(
 }
 
 /// Get details and changed files for a single commit
-pub fn get_commit_details(
-    repo_path: &str,
-    commit_id: &str,
-) -> Result<GitCommitDetails, String> {
+pub fn get_commit_details(repo_path: &str, commit_id: &str) -> Result<GitCommitDetails, String> {
     let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
     let oid = Oid::from_str(commit_id).map_err(|e| e.to_string())?;
     let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
@@ -792,15 +786,14 @@ pub fn get_commit_details(
             _ => "changed",
         };
 
-        let (additions, deletions) = match git2::Patch::from_diff(&diff, idx)
-            .map_err(|e| e.to_string())?
-        {
-            Some(patch) => {
-                let (_context, add, del) = patch.line_stats().map_err(|e| e.to_string())?;
-                (add, del)
-            }
-            None => (0, 0),
-        };
+        let (additions, deletions) =
+            match git2::Patch::from_diff(&diff, idx).map_err(|e| e.to_string())? {
+                Some(patch) => {
+                    let (_context, add, del) = patch.line_stats().map_err(|e| e.to_string())?;
+                    (add, del)
+                }
+                None => (0, 0),
+            };
 
         total_additions += additions;
         total_deletions += deletions;

@@ -352,3 +352,12 @@ export function saveColumnPreferences(
   );
   localStorage.setItem(STORAGE_KEY_KIND_FILTER, kindFilter);
 }
+
+/** Resets only the saved kind filter, so the next table mount shows all kinds. */
+export function resetKindFilterPreference(): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_KIND_FILTER, "all");
+  } catch {
+    // Storage may be unavailable; the table still defaults to "all" on mount.
+  }
+}

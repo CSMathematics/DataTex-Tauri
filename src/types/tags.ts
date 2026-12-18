@@ -21,6 +21,7 @@ export interface Tag {
   icon?: string | null;
   description?: string | null;
   parentId?: string | null;
+  isGroup?: boolean;
   sortOrder: number;
   isFavorite: boolean;
   archived: boolean;
@@ -45,6 +46,7 @@ export interface CreateTagRequest {
   icon?: string | null;
   description?: string | null;
   parentId?: string | null;
+  isGroup?: boolean;
 }
 
 export interface UpdateTagRequest {
@@ -65,3 +67,9 @@ export interface TagFilter {
 }
 
 export const EMPTY_TAG_FILTER: TagFilter = { allOf: [], anyOf: [], noneOf: [] };
+
+export interface ReorderTagItem {
+  id: string;
+  sort_order: number;
+  parent_id: string | null;
+}

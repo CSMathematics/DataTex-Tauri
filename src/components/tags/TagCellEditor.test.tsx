@@ -103,7 +103,7 @@ describe("TagCellEditor", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /edit tag/i }));
-    const pickerInput = await screen.findByRole("textbox", {
+    const pickerInput = await screen.findByRole("combobox", {
       name: "Search tags",
     });
 
@@ -130,7 +130,7 @@ describe("TagCellEditor", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /edit tag/i }));
-    await screen.findByRole("textbox", { name: "Search tags" });
+    await screen.findByRole("combobox", { name: "Search tags" });
     fireEvent.click(screen.getByLabelText("Remove Algebra"));
 
     await waitFor(() =>

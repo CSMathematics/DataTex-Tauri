@@ -16,6 +16,7 @@ pub struct Tag {
     pub icon: Option<String>,
     pub description: Option<String>,
     pub parent_id: Option<String>,
+    pub is_group: bool,
     pub sort_order: i64,
     pub is_favorite: bool,
     pub archived: bool,
@@ -42,6 +43,8 @@ pub struct CreateTagRequest {
     pub icon: Option<String>,
     pub description: Option<String>,
     pub parent_id: Option<String>,
+    #[serde(default)]
+    pub is_group: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

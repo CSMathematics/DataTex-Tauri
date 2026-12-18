@@ -2,6 +2,8 @@ import React, { useCallback, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import ForceGraph2D from "react-force-graph-2d";
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { useTagStore } from "../../stores/tagStore";
+import { filterResourcesByTags, hasActiveTagFilter } from "./tagFiltering";
 import {
   useMantineTheme,
   Text,
@@ -71,6 +73,8 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
   const selectResource = useDatabaseStore((state) => state.selectResource);
   const activeResourceId = useDatabaseStore((state) => state.activeResourceId);
   const compileResource = useDatabaseStore((state) => state.compileResource);
+  const resourceTags = useTagStore((state) => state.resourceTags);
+  const tagFilter = useTagStore((state) => state.tableTagFilter);
   const containerRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<any>(null);
   const [dimensions, setDimensions] = React.useState({
@@ -385,23 +389,42 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
 
   const kindOf = (node: any) => normalizeKind(node.kind);
 
+  // Tag filter (AND / OR / NOT) uses the same logic as the Database table.
+  const tagFilteredGraphData = React.useMemo(() => {
+    if (!hasActiveTagFilter(tagFilter)) return graphData;
+    const allowed = new Set(
+      filterResourcesByTags(graphData.nodes, resourceTags, tagFilter).map(
+        (node) => node.id,
+      ),
+    );
+    const nodes = graphData.nodes.filter((node) => allowed.has(node.id));
+    const links = graphData.links.filter((link) => {
+      const source =
+        typeof link.source === "object" ? link.source.id : link.source;
+      const target =
+        typeof link.target === "object" ? link.target.id : link.target;
+      return allowed.has(source) && allowed.has(target);
+    });
+    return { nodes, links };
+  }, [graphData, resourceTags, tagFilter]);
+
   const kindCounts = React.useMemo(() => {
     const counts = new Map<string, number>();
-    graphData.nodes.forEach((node) => {
+    tagFilteredGraphData.nodes.forEach((node) => {
       const kind = kindOf(node);
       counts.set(kind, (counts.get(kind) ?? 0) + 1);
     });
     return counts;
-  }, [graphData.nodes]);
+  }, [tagFilteredGraphData.nodes]);
 
   // Legend clicks hide a kind. Hidden nodes and their links leave the graph.
   const visibleGraphData = React.useMemo(() => {
-    if (hiddenKinds.size === 0) return graphData;
-    const nodes = graphData.nodes.filter(
+    if (hiddenKinds.size === 0) return tagFilteredGraphData;
+    const nodes = tagFilteredGraphData.nodes.filter(
       (node) => !hiddenKinds.has(kindOf(node)),
     );
     const ids = new Set(nodes.map((node) => node.id));
-    const links = graphData.links.filter((link) => {
+    const links = tagFilteredGraphData.links.filter((link) => {
       const source =
         typeof link.source === "object" ? link.source.id : link.source;
       const target =
@@ -409,7 +432,7 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
       return ids.has(source) && ids.has(target);
     });
     return { nodes, links };
-  }, [graphData, hiddenKinds]);
+  }, [tagFilteredGraphData, hiddenKinds]);
 
   const toggleKind = (kind: string) => {
     setHiddenKinds((previous) => {
@@ -532,7 +555,7 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
           {/* Search Overlay */}
           <Autocomplete
             placeholder={t("database.searchPlaceholder")}
-            data={graphData.nodes.map((n) => n.name)}
+            data={tagFilteredGraphData.nodes.map((n) => n.name)}
             value={searchValue}
             onChange={handleSearch}
             leftSection={<IconSearch size={16} />}
@@ -797,7 +820,7 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
         </Paper>
       )}
 
-      <div ref={containerRef} style={{ flex: 1, overflow: "hidden" }}>
+      <div ref={containerRef} style={{ flex: 1, overflow: "hidden", position: "relative" }}>
         <ForceGraph2D
           ref={graphRef}
           width={dimensions.width}
@@ -988,6 +1011,22 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
           }}
           backgroundColor="var(--mantine-color-body)"
         />
+        {visibleGraphData.nodes.length === 0 && (
+          <Text
+            size="sm"
+            c="dimmed"
+            style={{
+              position: "absolute",
+              inset: 0,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              pointerEvents: "none",
+            }}
+          >
+            {t("database.table.noResults")}
+          </Text>
+        )}
       </div>
 
       {/* Context Menu */}

@@ -103,6 +103,9 @@ import {
 } from "./services/latexMonaco";
 import { useSettings } from "./hooks/useSettings";
 import { useSettingsStore } from "./stores/settingsStore";
+import { useTagStore } from "./stores/tagStore";
+import { useBibliographyWorkspaceStore } from "./stores/bibliographyWorkspaceStore";
+import { resetKindFilterPreference } from "./config/columnConfig";
 import { getShortcutFromEvent } from "./utils/ShortcutUtils";
 import i18n from "./i18n";
 
@@ -1809,7 +1812,7 @@ export default function App() {
   );
 
   const handleNavigateView = useCallback(
-    (view: ViewType) => {
+    (view: ViewType, tagId?: string) => {
       const navigate = () => {
         if (view === "package-studio") syncActiveEditorContent();
         applyActiveView(view);
@@ -1825,6 +1828,9 @@ export default function App() {
         } else if (view === "tag-studio") {
           setActiveActivity("tags");
           setIsSidebarOpen(true);
+          if (tagId) {
+            useTagStore.getState().setSelectedTagId(tagId);
+          }
         } else if (view === "preambles") {
           setActiveActivity("preambles");
           if (activeViewRef.current !== "preambles") setIsSidebarOpen(false);
@@ -3679,6 +3685,43 @@ export default function App() {
                         setActiveActivity("database");
                         applyActiveView("database");
                       }}
+                      onOpenInDatabase={(tagId) => {
+                        const tag = useTagStore
+                          .getState()
+                          .tags.find((item) => item.id === tagId);
+                        if (tag) {
+                          useTagStore
+                            .getState()
+                            .setTableTagFilter({ allOf: [tag.id], anyOf: [], noneOf: [] });
+                        }
+                        resetKindFilterPreference();
+                        setActiveActivity("database");
+                        setShowDatabasePanel(true);
+                        applyActiveView("database");
+                        void (async () => {
+                          const db = useDatabaseStore.getState();
+                          if (db.collections.length === 0) {
+                            await db.fetchCollections();
+                          }
+                          const names = useDatabaseStore
+                            .getState()
+                            .collections.map((collection) => collection.name);
+                          if (names.length > 0) {
+                            await useDatabaseStore.getState().setLoadedCollections(names);
+                          }
+                        })();
+                      }}
+                      onOpenResource={(resource) => {
+                        applyActiveView("editor");
+                        handleOpenFileFromTable(resource.path);
+                      }}
+                      onOpenBibliography={(tagName) => {
+                        useBibliographyWorkspaceStore
+                          .getState()
+                          .setSelectedTag(tagName);
+                        setActiveActivity("bibliography");
+                        applyActiveView("bibliography-workspace");
+                      }}
                     />
                   </Suspense>
                 ) : activeView === "preambles" ? (
@@ -3714,6 +3757,13 @@ export default function App() {
                           insertTargetTitle={activeTab?.title}
                           onAddToDocument={handleAddBasketToDocument}
                           onPreviewBasket={handleOpenBasketPreview}
+                          onOpenBibliography={(tagName) => {
+                            useBibliographyWorkspaceStore
+                              .getState()
+                              .setSelectedTag(tagName);
+                            setActiveActivity("bibliography");
+                            applyActiveView("bibliography-workspace");
+                          }}
                           canInsert={Boolean(activeTab && (
                             useDatabaseStore.getState().allLoadedResources.find(
                               (r) => r.path === activeTab.id || r.id === activeTab.id,

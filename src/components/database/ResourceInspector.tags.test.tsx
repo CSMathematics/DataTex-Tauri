@@ -172,7 +172,7 @@ describe("ResourceInspector tags", () => {
       await screen.findByRole("button", { name: "Remove Algebra" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("textbox", { name: "Tags" }),
+      screen.getByRole("combobox", { name: "Tags" }),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("metadata-editor")).toBeInTheDocument();
   });
@@ -184,7 +184,7 @@ describe("ResourceInspector tags", () => {
       </MantineProvider>,
     );
 
-    const pickerInput = await screen.findByRole("textbox", { name: "Tags" });
+    const pickerInput = await screen.findByRole("combobox", { name: "Tags" });
     fireEvent.change(pickerInput, { target: { value: "hard" } });
     fireEvent.click(await screen.findByText("hard"));
 

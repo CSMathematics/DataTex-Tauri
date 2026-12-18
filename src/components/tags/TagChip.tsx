@@ -1,5 +1,7 @@
 import React from "react";
-import { Badge } from "@mantine/core";
+import { Badge, Tooltip, UnstyledButton } from "@mantine/core";
+import { tagTextColor, tagBackgroundColor, tagBorderColor } from "../../utils/tagColor";
+import { useColorScheme } from "@mantine/hooks";
 
 interface TagChipProps {
   name: string;
@@ -17,44 +19,67 @@ export const TagChip: React.FC<TagChipProps> = ({
   onRemove,
 }) => {
   const hex = color || "#868e96";
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === "dark";
+
+  const textColor = tagTextColor(hex, isDark);
+  const bgColor = tagBackgroundColor(hex);
+  const borderColor = tagBorderColor(hex);
+
   return (
-    <Badge
-      size={size}
-      variant="light"
-      radius="sm"
-      onClick={
-        onClick
-          ? (event) => {
-              event.stopPropagation();
-              onClick(event);
-            }
-          : undefined
-      }
-      style={{
-        backgroundColor: `${hex}22`,
-        color: hex,
-        border: `1px solid ${hex}55`,
-        cursor: onClick ? "pointer" : undefined,
-        textTransform: "none",
-        maxWidth: 180,
-      }}
-      rightSection={
-        onRemove ? (
-          <span
-            role="button"
-            aria-label={`Remove ${name}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onRemove(event);
-            }}
-            style={{ cursor: "pointer", fontWeight: 700, lineHeight: 1 }}
-          >
-            ×
-          </span>
-        ) : undefined
-      }
-    >
-      {name}
-    </Badge>
+    <Tooltip label={name} position="top" withArrow>
+      <Badge
+        size={size}
+        variant="light"
+        radius="sm"
+        onClick={
+          onClick
+            ? (event) => {
+                event.stopPropagation();
+                onClick(event);
+              }
+            : undefined
+        }
+        style={{
+          backgroundColor: bgColor,
+          color: textColor,
+          border: `1px solid ${borderColor}`,
+          cursor: onClick ? "pointer" : undefined,
+          textTransform: "none",
+          maxWidth: 180,
+          minWidth: 0,
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        }}
+        rightSection={
+          onRemove ? (
+            <UnstyledButton
+              aria-label={`Remove ${name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRemove(event);
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 18,
+                height: 18,
+                borderRadius: 4,
+                color: textColor,
+                fontWeight: 700,
+                lineHeight: 1,
+                fontSize: 12,
+              }}
+            >
+              ×
+            </UnstyledButton>
+          ) : undefined
+        }
+      >
+        {name}
+      </Badge>
+    </Tooltip>
   );
 };

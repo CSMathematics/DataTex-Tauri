@@ -1,7 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Input, Paper, ScrollArea, Text, UnstyledButton } from "@mantine/core";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import {
+  Box,
+  Input,
+  Popover,
+  ScrollArea,
+  Text,
+  UnstyledButton,
+} from "@mantine/core";
+import { useClickOutside, useId } from "@mantine/hooks";
 import { useTagStore } from "../../stores/tagStore";
 import { TagChip } from "./TagChip";
+import { useTranslation } from "react-i18next";
+
+/** Helper to interpolate {name} in a string when i18n key is missing or returns template literal */
+const interpolateName = (template: string, name: string) =>
+  template.replace(/\{name\}/g, name);
 
 interface TagPickerProps {
   label?: string;
@@ -14,6 +27,15 @@ interface TagPickerProps {
 /**
  * Multi-select for tags with colored chips, search, and inline create.
  * Values are tag names (matching typed metadata `customTags`).
+ * Accessible combobox with:
+ * - role="combobox" on input
+ * - role="listbox" on dropdown
+ * - role="option" on each option
+ * - aria-expanded, aria-controls, aria-activedescendant
+ * - ArrowUp/Down, Home/End, Enter, Escape, Backspace, Typeahead
+ * - Grouped options: Favorites → Recently used → All
+ * - Loading and empty states
+ * - Portal rendering (no clipping in table cells)
  */
 export const TagPicker: React.FC<TagPickerProps> = ({
   label,
@@ -22,25 +44,36 @@ export const TagPicker: React.FC<TagPickerProps> = ({
   onChange,
   disabled = false,
 }) => {
+  const { t } = useTranslation();
   const tags = useTagStore((state) => state.tags);
   const loadTags = useTagStore((state) => state.loadTags);
   const createTag = useTagStore((state) => state.createTag);
+
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [favoritesExpanded, setFavoritesExpanded] = useState(true);
+  const [recentExpanded, setRecentExpanded] = useState(true);
+  const [allExpanded, setAllExpanded] = useState(true);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+
+  const comboboxId = useId();
+  const listboxId = `${comboboxId}-listbox`;
 
   useEffect(() => {
     if (tags.length === 0) void loadTags();
   }, [tags.length, loadTags]);
 
-  useEffect(() => {
-    const onDocMouseDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocMouseDown);
-    return () => document.removeEventListener("mousedown", onDocMouseDown);
-  }, []);
+  // Close on outside click
+  const clickOutsideRef = useClickOutside(
+    () => setOpen(false),
+    undefined,
+    [popoverRef.current],
+  );
 
   const byKey = useMemo(() => {
     const map = new Map<string, { name: string; color?: string | null }>();
@@ -58,35 +91,118 @@ export const TagPicker: React.FC<TagPickerProps> = ({
   );
 
   const normalizedQuery = query.trim().toLowerCase();
-  const activeTags = tags.filter((tag) => !tag.archived);
-  const options = activeTags.filter(
-    (tag) =>
-      !selectedKeys.has(tag.nameKey) &&
-      (!normalizedQuery || tag.name.toLowerCase().includes(normalizedQuery)),
-  );
+  const activeTags = tags.filter((tag) => !tag.archived && !tag.isGroup);
+
+  // Group options: Favorites → Recently used → All
+  const groupedOptions = useMemo(() => {
+    const favoriteTags = activeTags.filter(
+      (tag) => tag.isFavorite && !selectedKeys.has(tag.nameKey),
+    );
+    const recentTags = activeTags
+      .filter((tag) => !tag.isFavorite && tag.updatedAt)
+      .sort((a, b) => {
+        const aTime = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+        const bTime = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+        return bTime - aTime;
+      })
+      .filter((tag) => !selectedKeys.has(tag.nameKey));
+    const otherTags = activeTags
+      .filter(
+        (tag) =>
+          !tag.isFavorite &&
+          !tag.updatedAt &&
+          !selectedKeys.has(tag.nameKey),
+      );
+
+    // Apply search filter to each group
+    const filterByQuery = (arr: typeof activeTags) =>
+      !normalizedQuery
+        ? arr
+        : arr.filter((tag) =>
+            tag.name.toLowerCase().includes(normalizedQuery),
+          );
+
+    return [
+      {
+        label: t("tags.studio.favorites", { defaultValue: "Favorites" }),
+        expanded: favoritesExpanded,
+        onToggle: () => setFavoritesExpanded((v) => !v),
+        tags: filterByQuery(favoriteTags),
+      },
+      {
+        label: t("tags.studio.recentlyUsed", {
+          defaultValue: "Recently used",
+        }),
+        expanded: recentExpanded,
+        onToggle: () => setRecentExpanded((v) => !v),
+        tags: filterByQuery(recentTags),
+      },
+      {
+        label: t("tags.studio.allTags", { defaultValue: "All tags" }),
+        expanded: allExpanded,
+        onToggle: () => setAllExpanded((v) => !v),
+        tags: filterByQuery(otherTags),
+      },
+    ];
+  }, [
+    activeTags,
+    selectedKeys,
+    normalizedQuery,
+    favoritesExpanded,
+    recentExpanded,
+    allExpanded,
+    t,
+  ]);
+
   const exactActive = normalizedQuery
     ? activeTags.find((tag) => tag.nameKey === normalizedQuery)
     : undefined;
   const exactArchived = normalizedQuery
-    ? tags.find((tag) => tag.archived && tag.nameKey === normalizedQuery)
+    ? tags.find((tag) => tag.archived && !tag.isGroup && tag.nameKey === normalizedQuery)
     : undefined;
   const exactExists =
     !!normalizedQuery &&
-    (selectedKeys.has(normalizedQuery) || !!exactActive || !!exactArchived);
+    (selectedKeys.has(normalizedQuery) ||
+      !!exactActive ||
+      !!exactArchived);
 
-  const addValue = (name: string) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const key = trimmed.toLowerCase();
-    if (selectedKeys.has(key)) return;
-    const existing = activeTags.find((tag) => tag.nameKey === key);
-    onChange([...value, existing ? existing.name : trimmed]);
-  };
+  // Flatten all visible options for keyboard navigation
+  const flatOptions = useMemo(() => {
+    const options: Array<{
+      tag: (typeof activeTags)[0];
+      groupIndex: number;
+    }> = [];
+    groupedOptions.forEach((group, groupIndex) => {
+      if (group.expanded) {
+        group.tags.forEach((tag) => {
+          options.push({ tag, groupIndex });
+        });
+      }
+    });
+    return options;
+  }, [groupedOptions]);
 
-  const removeValue = (name: string) => {
-    const key = name.trim().toLowerCase();
-    onChange(value.filter((v) => v.trim().toLowerCase() !== key));
-  };
+  const addValue = useCallback(
+    (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (selectedKeys.has(key)) return;
+      const existing = activeTags.find((tag) => tag.nameKey === key);
+      onChange([...value, existing ? existing.name : trimmed]);
+      setQuery("");
+      setActiveIndex(-1);
+    },
+    [value, onChange, activeTags, selectedKeys],
+  );
+
+  const removeValue = useCallback(
+    (name: string) => {
+      const key = name.trim().toLowerCase();
+      onChange(value.filter((v) => v.trim().toLowerCase() !== key));
+    },
+    [value, onChange],
+  );
 
   const createAndAdd = async () => {
     const name = query.trim();
@@ -95,19 +211,116 @@ export const TagPicker: React.FC<TagPickerProps> = ({
     try {
       const tag = await createTag({ name });
       addValue(tag.name);
-      setQuery("");
     } catch (error) {
       console.warn("Failed to create tag:", error);
       addValue(name);
-      setQuery("");
     } finally {
       setCreating(false);
     }
   };
 
+  // Keyboard navigation
+  const handleKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (!open) {
+        if (event.key === "Enter" || event.key === "ArrowDown") {
+          event.preventDefault();
+          setOpen(true);
+          setActiveIndex(0);
+        } else if (
+          event.key === "Backspace" &&
+          query === "" &&
+          value.length > 0
+        ) {
+          removeValue(value[value.length - 1]);
+        }
+        return;
+      }
+
+      switch (event.key) {
+        case "ArrowDown":
+          event.preventDefault();
+          setActiveIndex((prev) =>
+            prev < flatOptions.length - 1 ? prev + 1 : prev,
+          );
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          setActiveIndex((prev) => (prev > 0 ? prev - 1 : -1));
+          break;
+        case "Home":
+          event.preventDefault();
+          setActiveIndex(0);
+          break;
+        case "End":
+          event.preventDefault();
+          setActiveIndex(flatOptions.length - 1);
+          break;
+        case "Enter":
+          event.preventDefault();
+          if (activeIndex >= 0 && activeIndex < flatOptions.length) {
+            addValue(flatOptions[activeIndex].tag.name);
+            setOpen(false);
+          } else if (exactActive && !selectedKeys.has(exactActive.nameKey)) {
+            // Exact match on an active tag - add its canonical name
+            addValue(exactActive.name);
+            setOpen(false);
+          } else if (query.trim() && !exactExists) {
+            void createAndAdd();
+          }
+          break;
+        case "Escape":
+          event.preventDefault();
+          setOpen(false);
+          setActiveIndex(-1);
+          inputRef.current?.focus();
+          break;
+        case "Backspace":
+          if (query === "" && value.length > 0) {
+            event.preventDefault();
+            removeValue(value[value.length - 1]);
+          }
+          break;
+        default:
+          // Typeahead: let the input handle character input
+          break;
+      }
+    },
+    [
+      open,
+      query,
+      value,
+      flatOptions,
+      activeIndex,
+      exactExists,
+      addValue,
+      removeValue,
+      createAndAdd,
+    ],
+  );
+
+  // Focus active option
+  useEffect(() => {
+    if (activeIndex >= 0 && activeIndex < flatOptions.length) {
+      const option = optionRefs.current.get(activeIndex);
+      option?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex, flatOptions]);
+
+  // Sync open state with query changes
+  useEffect(() => {
+    if (query && !open) setOpen(true);
+  }, [query, open]);
+
+  const totalVisibleOptions = flatOptions.length;
+  const hasOptions =
+    totalVisibleOptions > 0 ||
+    !!exactArchived ||
+    (normalizedQuery.length > 0 && !exactExists);
+
   return (
     <Input.Wrapper label={label}>
-      <Box ref={rootRef} style={{ position: "relative" }}>
+      <Box ref={clickOutsideRef} style={{ position: "relative" }}>
         <Box
           onClick={() => !disabled && setOpen(true)}
           style={{
@@ -138,7 +351,15 @@ export const TagPicker: React.FC<TagPickerProps> = ({
             );
           })}
           <input
+            ref={inputRef}
+            role="combobox"
             aria-label={label || placeholder}
+            aria-expanded={open ? true : undefined}
+            aria-controls={listboxId}
+            aria-activedescendant={
+              activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
+            }
+            aria-autocomplete="list"
             value={query}
             disabled={disabled}
             placeholder={value.length === 0 ? placeholder : ""}
@@ -147,25 +368,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                if (query.trim()) {
-                  if (exactActive) addValue(exactActive.name);
-                  else if (!exactArchived && !selectedKeys.has(normalizedQuery)) {
-                    void createAndAdd();
-                  }
-                }
-              } else if (
-                event.key === "Backspace" &&
-                query === "" &&
-                value.length > 0
-              ) {
-                removeValue(value[value.length - 1]);
-              } else if (event.key === "Escape") {
-                setOpen(false);
-              }
-            }}
+            onKeyDown={handleKeyDown}
             style={{
               flex: 1,
               minWidth: 80,
@@ -178,91 +381,183 @@ export const TagPicker: React.FC<TagPickerProps> = ({
             }}
           />
         </Box>
-        {open && !disabled && (
-          <Paper
-            shadow="md"
-            withBorder
-            style={{
-              position: "absolute",
-              zIndex: 400,
-              top: "calc(100% + 4px)",
-              left: 0,
-              right: 0,
-              maxHeight: 240,
-              overflow: "hidden",
-            }}
-          >
-            <ScrollArea.Autosize mah={240}>
-              <Box p={4}>
-                {options.map((tag) => (
-                  <UnstyledButton
-                    key={tag.id}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      addValue(tag.name);
-                      setQuery("");
-                    }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      width: "100%",
-                      padding: "4px 6px",
-                      borderRadius: 4,
-                    }}
-                  >
-                    <span
+
+        <Popover
+          opened={open && !disabled && hasOptions}
+          onClose={() => setOpen(false)}
+          position="bottom"
+          withArrow
+          trapFocus={false}
+          withinPortal
+          shadow="md"
+          zIndex={400}
+        >
+          <ScrollArea.Autosize mah={280} style={{ maxHeight: 280 }}>
+            <Box
+              role="listbox"
+              id={listboxId}
+              aria-label={t("tags.studio.suggestions", { defaultValue: "Tag suggestions" })}
+              p={4}
+            >
+              {groupedOptions.map((group, groupIndex) =>
+                group.tags.length > 0 ? (
+                  <Box key={groupIndex}>
+                    <UnstyledButton
+                      onClick={group.onToggle}
                       style={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: "50%",
-                        backgroundColor: tag.color || "#868e96",
-                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        width: "100%",
+                        padding: "4px 6px",
+                        borderRadius: 4,
+                        color: "var(--mantine-color-text)",
+                        background: "transparent",
+                        border: 0,
+                        textAlign: "left",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.05em",
                       }}
-                    />
-                    <Text size="xs" style={{ flex: 1 }}>
-                      {tag.name}
-                    </Text>
-                    <Text size="10px" c="dimmed">
-                      {tag.total}
-                    </Text>
-                  </UnstyledButton>
-                ))}
-                {exactArchived && (
+                      aria-expanded={group.expanded ? true : undefined}
+                    >
+                      <Text size="xs" c="dimmed">
+                        {group.label} ({group.tags.length})
+                      </Text>
+                      <Text size="10px" c="dimmed">
+                        {group.expanded ? "▼" : "▶"}
+                      </Text>
+                    </UnstyledButton>
+                    {group.expanded && (
+                      <Box style={{ marginLeft: 8 }}>
+                        {group.tags.map((tag) => {
+                          const flatIndex = flatOptions.findIndex(
+                            (o) => o.tag.id === tag.id,
+                          );
+                          return (
+                            <UnstyledButton
+                              key={tag.id}
+                              ref={(el) => {
+                                if (el)
+                                  optionRefs.current.set(flatIndex, el);
+                                else
+                                  optionRefs.current.delete(flatIndex);
+                              }}
+                              role="option"
+                              id={`${listboxId}-option-${flatIndex}`}
+                              aria-selected={flatIndex === activeIndex}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => {
+                                addValue(tag.name);
+                                setOpen(false);
+                              }}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                                width: "100%",
+                                padding: "4px 6px",
+                                borderRadius: 4,
+                                backgroundColor:
+                                  flatIndex === activeIndex
+                                    ? "var(--mantine-primary-color-light)"
+                                    : "transparent",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 10,
+                                  height: 10,
+                                  borderRadius: "50%",
+                                  backgroundColor: tag.color || "#868e96",
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <Text
+                                size="xs"
+                                style={{
+                                  flex: 1,
+                                  fontWeight:
+                                    flatIndex === activeIndex ? 600 : 400,
+                                }}
+                              >
+                                {tag.name}
+                              </Text>
+                              <Text size="10px" c="dimmed">
+                                {String(tag.total)}
+                              </Text>
+                            </UnstyledButton>
+                          );
+                        })}
+                      </Box>
+                    )}
+                  </Box>
+                ) : null,
+              )}
+
+              {exactArchived && (
+                <Text size="xs" c="dimmed" p={6}>
+                  {interpolateName(
+                    t("tags.studio.archivedTag", {
+                      defaultValue: "{name} (archived)",
+                    }),
+                    exactArchived.name,
+                  )}
+                </Text>
+              )}
+
+              {normalizedQuery && !exactExists && (
+                <UnstyledButton
+                  role="option"
+                  id={`${listboxId}-option-create`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void createAndAdd()}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    width: "100%",
+                    padding: "4px 6px",
+                    borderRadius: 4,
+                    color: "var(--mantine-color-blue-6)",
+                    background: "transparent",
+                    border: 0,
+                    textAlign: "left",
+                  }}
+                >
+                  <Text size="xs">
+                    {creating
+                      ? t("common.creating", { defaultValue: "Creating..." })
+                      : interpolateName(
+                          t("tags.studio.createTag", {
+                            defaultValue: '+ Create "{name}"',
+                          }),
+                          query.trim(),
+                        )}
+                  </Text>
+                </UnstyledButton>
+              )}
+
+              {totalVisibleOptions === 0 && !normalizedQuery && !exactArchived && (
+                <Text size="xs" c="dimmed" p={6}>
+                  {t("tags.empty", { defaultValue: "No tags yet" })}
+                </Text>
+              )}
+
+              {totalVisibleOptions === 0 &&
+                normalizedQuery &&
+                !exactArchived &&
+                exactExists && (
                   <Text size="xs" c="dimmed" p={6}>
-                    {`${exactArchived.name} (archived)`}
+                    {t("tags.studio.noMatches", {
+                      defaultValue: "No matching tags",
+                    })}
                   </Text>
                 )}
-                {normalizedQuery && !exactExists && (
-                  <UnstyledButton
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => void createAndAdd()}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      width: "100%",
-                      padding: "4px 6px",
-                      borderRadius: 4,
-                      color: "var(--mantine-color-blue-6)",
-                    }}
-                  >
-                    <Text size="xs">
-                      {creating
-                        ? "Creating..."
-                        : `+ Create "${query.trim()}"`}
-                    </Text>
-                  </UnstyledButton>
-                )}
-                {options.length === 0 && !normalizedQuery && (
-                  <Text size="xs" c="dimmed" p={6}>
-                    No tags yet
-                  </Text>
-                )}
-              </Box>
-            </ScrollArea.Autosize>
-          </Paper>
-        )}
+            </Box>
+          </ScrollArea.Autosize>
+        </Popover>
       </Box>
     </Input.Wrapper>
   );
