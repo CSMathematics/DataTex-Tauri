@@ -49,7 +49,15 @@ export interface ProviderConfigState {
   customName?: string;
 }
 
-export type EffortLevel = "auto" | "off" | "low" | "medium" | "high";
+export type EffortLevel =
+  | "auto"
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
 
 export interface GenerationSettings {
   effort: EffortLevel;
@@ -64,7 +72,12 @@ export interface RuntimeProviderConfig {
   api_key?: string;
   model?: string;
   url?: string;
+  /** Canonical effort level selected by the user. */
   effort?: string;
+  /** Concrete wire-level effort value (e.g. "none", "xhigh") for effort-based APIs. */
+  reasoning_effort?: string;
+  /** Wire-level thinking level (e.g. Gemini 3 "low" / "high"). */
+  thinking_level?: string;
   thinking?: boolean;
   thinking_budget?: number;
   max_output_tokens?: number;

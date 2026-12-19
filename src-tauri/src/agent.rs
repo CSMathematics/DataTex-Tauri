@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::Emitter;
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, watch, Mutex};
 
 use crate::ai::{self, ProviderConfig};
 use crate::database::DatabaseManager;
-use crate::tools::ToolRegistry;
+use crate::tools::{ToolDefinition, ToolRegistry};
 use crate::vectors::VectorStoreState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,11 +36,22 @@ pub struct ToolCallFunction {
     pub arguments: String, // JSON string
 }
 
+#[derive(Debug, Clone)]
+pub struct ToolResultPayload {
+    pub content: String,
+    pub is_error: bool,
+}
+
 pub struct AgentState {
     pub messages: Vec<AgentMessage>,
     pub tools: Arc<ToolRegistry>,
+    pub tool_definitions: Vec<ToolDefinition>,
+    pub frontend_tools: bool,
     pub config: ProviderConfig,
     pub is_running: bool,
+    pub run_id: String,
+    pub pending_tool_results: HashMap<String, oneshot::Sender<ToolResultPayload>>,
+    pub cancel_tx: watch::Sender<bool>,
 }
 
 impl AgentState {
@@ -57,8 +69,13 @@ impl AgentState {
                 vector_store,
                 config.clone(),
             )),
+            tool_definitions: Vec::new(),
+            frontend_tools: false,
             config,
             is_running: false,
+            run_id: String::new(),
+            pending_tool_results: HashMap::new(),
+            cancel_tx: watch::channel(false).0,
         }
     }
 
@@ -70,51 +87,87 @@ impl AgentState {
 // Global Agent Wrapper
 pub struct GlobalAgent(pub Arc<Mutex<Option<AgentState>>>);
 
+const DEFAULT_AGENT_PROMPT: &str = "You are a helpful AI assistant integrated into DataTeX, a LaTeX editor and database.
+You have access to native tools for working with the user's database, files, metadata, bibliography, package plans, editor and application commands.
+CRITICAL RULES:
+1. Use tools to discover and inspect files instead of guessing their content.
+2. Every write, deletion, metadata change, import, compile, git mutation or other state-changing tool is shown to the user for approval. Wait for the tool result.
+3. Never claim that a file, database row, command or git action was changed unless the tool result explicitly confirms success.
+4. When a tool returns rejected/cancelled/error, report that honestly and do not retry destructively without the user's request.
+5. Keep responses concise and reply in the user's language.";
+
+fn cancelled_payload() -> ToolResultPayload {
+    ToolResultPayload {
+        content: "Error: Cancelled by user".to_string(),
+        is_error: true,
+    }
+}
+
+async fn take_pending_requests(
+    state_arc: &Arc<Mutex<Option<AgentState>>>,
+    run_id: &str,
+) -> Vec<oneshot::Sender<ToolResultPayload>> {
+    let mut guard = state_arc.lock().await;
+    if let Some(agent) = guard.as_mut() {
+        if agent.run_id == run_id {
+            return agent.pending_tool_results.drain().map(|(_, tx)| tx).collect();
+        }
+    }
+    Vec::new()
+}
+
 // --- Commands ---
 
 #[tauri::command]
 pub async fn start_agent_cmd(
     chat_history: Vec<AgentMessage>,
     config: ProviderConfig,
+    run_id: Option<String>,
+    system_prompt: Option<String>,
+    tools: Option<Vec<ToolDefinition>>,
     state: tauri::State<'_, GlobalAgent>,
     app_handle: tauri::AppHandle,
-    // Extract State
     app_state: tauri::State<'_, crate::AppState>,
     vector_state: tauri::State<'_, VectorStoreState>,
 ) -> Result<(), String> {
+    let run_id = run_id.unwrap_or_else(|| {
+        format!(
+            "run-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        )
+    });
     println!(
-        "[AGENT] Starting agent command. History length: {}",
+        "[AGENT] Starting run {} provider={} model={} history={}",
+        run_id,
+        config.provider,
+        config.model.as_deref().unwrap_or("default"),
         chat_history.len()
     );
-    println!(
-        "[AGENT] Provider: {}, model: {}",
-        config.provider,
-        config.model.as_deref().unwrap_or("default")
-    );
 
-    // 1. Initialize State
-    let mut agent_guard = state.0.lock().await;
-
-    // Inject dependencies
     let db_manager = app_state.db_manager.clone();
-    // Clone the VectorStoreState struct (wrapper around Arc)
-    let vector_store_state_inner = vector_state.0.clone(); // This is Arc<Mutex<VectorStore>>
-    let vector_store_arc = Arc::new(VectorStoreState(vector_store_state_inner)); // Re-wrap in VectorStoreState struct
+    let vector_store_state_inner = vector_state.0.clone();
+    let vector_store_arc = Arc::new(VectorStoreState(vector_store_state_inner));
 
-    // Create new agent with dependencies
     let mut agent = AgentState::new(config, db_manager, vector_store_arc, app_handle.clone());
+    agent.run_id = run_id.clone();
     agent.is_running = true;
 
-    // System Prompt (could be passed in, simpler for now)
+    let frontend_tools = tools
+        .as_ref()
+        .map(|definitions| !definitions.is_empty())
+        .unwrap_or(false);
+    agent.frontend_tools = frontend_tools;
+    agent.tool_definitions = tools.unwrap_or_default();
+
+    let prompt = system_prompt
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_AGENT_PROMPT.to_string());
     agent.add_message(AgentMessage {
         role: "system".to_string(),
-        content: Some("You are a helpful AI assistant integrated into a LaTeX editor.
-You are connected to a Database of User Resources (files).
-CRITICAL RULES:
-1. You MUST use `find_resource(name, optional_collection)` to locate user files. If the user specifies a base/collection, pass it as the second argument.
-2. You MUST use `search_files(query)` to find files containing specific text.
-3. When suggesting any file modification, you MUST use `propose_edit` so the user can review it before it is applied.
-4. Never claim that a file or command was changed or executed unless a tool result explicitly confirms it.".to_string()),
+        content: Some(prompt),
         tool_calls: None,
         tool_call_id: None,
         raw_content: None,
@@ -122,187 +175,309 @@ CRITICAL RULES:
         usage: None,
     });
 
-    // Add User History
-    // Note: The history likely contains User/Assistant turns.
-    // Ideally, we should filter out Tool calls if they were not persisted properly, but frontend only tracks User/Assistant for now.
-    // If we want to support persistent Tool outputs, we need frontend to store them.
-    // For now, assume history is just text conversation.
-    for msg in chat_history {
+    for mut msg in chat_history {
+        // Tool calls are reconstructed by the backend loop; frontend history is text-only.
+        msg.tool_calls = None;
+        msg.tool_call_id = None;
         agent.add_message(msg);
     }
 
-    *agent_guard = Some(agent);
-    drop(agent_guard); // Release lock while thinking
-
-    // 2. Start Background Loop (Spawn Task)
     let state_clone = state.0.clone();
+    {
+        let mut agent_guard = state.0.lock().await;
+        let previous = agent_guard.replace(agent);
+        drop(previous);
+    }
 
-    // We shouldn't spawn a new loop if one is already running?
-    // Implementation Detail: This start_agent_cmd assumes we kick off a processing run.
-    // If we want a persistent loop, we should check if running.
-    // But for now, we just spawn the processing logic which processes until done.
-
-    let app_handle_clone = app_handle.clone(); // Capture app_handle for emitting events
-
+    let app_handle_clone = app_handle.clone();
     tauri::async_runtime::spawn(async move {
         let state_arc = state_clone;
-        let app_handle = app_handle_clone; // Use the captured app_handle
-
-        let max_steps = 10;
-        let mut current_step = 0;
+        let app_handle = app_handle_clone;
+        let max_steps = 20usize;
+        let mut current_step = 0usize;
 
         loop {
-            // 1. Check if running and Loop Limit
-            {
+            // 1. Check whether this run is still active.
+            let (messages, tools_registry, config, tool_defs, mut cancel_rx) = {
                 let guard = state_arc.lock().await;
-                if let Some(agent) = &*guard {
-                    if !agent.is_running || current_step >= max_steps {
-                        let _ = app_handle.emit("agent-finished", "Top limit reached or stopped");
-                        break;
-                    }
-                } else {
-                    break; // No agent?
+                let Some(agent) = guard.as_ref() else {
+                    break;
+                };
+                if !agent.is_running || agent.run_id != run_id || current_step >= max_steps {
+                    let reason = if current_step >= max_steps {
+                        "Step limit reached"
+                    } else if !agent.is_running {
+                        "Stopped"
+                    } else {
+                        "Superseded"
+                    };
+                    let _ = app_handle.emit(
+                        "agent-finished",
+                        serde_json::json!({ "runId": run_id, "reason": reason }),
+                    );
+                    break;
                 }
-            }
+                let definitions = if agent.frontend_tools {
+                    agent.tool_definitions.clone()
+                } else {
+                    agent.tools.get_definitions()
+                };
+                (
+                    agent.messages.clone(),
+                    agent.tools.clone(),
+                    agent.config.clone(),
+                    definitions,
+                    agent.cancel_tx.subscribe(),
+                )
+            };
             current_step += 1;
 
-            // A. Get Next Step
-            let (messages, tools_registry, config) = {
-                let guard = state_arc.lock().await;
-                if let Some(agent) = guard.as_ref() {
-                    (
-                        agent.messages.clone(),
-                        agent.tools.clone(), // Clone the Arc<ToolRegistry>
-                        agent.config.clone(),
-                    )
-                } else {
+            let _ = app_handle.emit(
+                "agent-thought",
+                serde_json::json!({ "runId": run_id, "text": "Thinking..." }),
+            );
+
+            if *cancel_rx.borrow() {
+                let _ = app_handle.emit(
+                    "agent-finished",
+                    serde_json::json!({ "runId": run_id, "reason": "Stopped" }),
+                );
+                break;
+            }
+
+            let response_result = tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => {
+                    let reason = if *cancel_rx.borrow() { "Stopped" } else { "Superseded" };
+                    let _ = app_handle.emit(
+                        "agent-finished",
+                        serde_json::json!({ "runId": run_id, "reason": reason }),
+                    );
+                    break;
+                }
+                result = ai::chat(&messages, &tool_defs, &config) => {
+                    result.map_err(|error| error.to_string())
+                }
+            };
+
+            let response_msg = match response_result {
+                Ok(response) => response,
+                Err(message) => {
+                    println!("[AGENT] Error in run {}: {}", run_id, message);
+                    let _ = app_handle.emit(
+                        "agent-error",
+                        serde_json::json!({ "runId": run_id, "error": message }),
+                    );
                     break;
                 }
             };
 
-            // Emit "Thought" Event
-            let _ = app_handle.emit("agent-thought", "Thinking...");
+            if let Some(reasoning) = &response_msg.reasoning {
+                if !reasoning.trim().is_empty() {
+                    let _ = app_handle.emit(
+                        "agent-reasoning",
+                        serde_json::json!({ "runId": run_id, "text": reasoning }),
+                    );
+                }
+            }
+            if let Some(usage) = &response_msg.usage {
+                let _ = app_handle.emit(
+                    "agent-usage",
+                    serde_json::json!({ "runId": run_id, "usage": usage }),
+                );
+            }
 
-            // B. Call AI
-            let tool_defs = tools_registry.get_definitions();
-            let response_result = ai::chat(&messages, &tool_defs, &config)
-                .await
-                .map_err(|e| e.to_string());
-
-            // C. Handle Response
-            match response_result {
-                Ok(response_msg) => {
-                    if let Some(reasoning) = &response_msg.reasoning {
-                        if !reasoning.trim().is_empty() {
-                            let _ = app_handle.emit("agent-reasoning", reasoning.clone());
-                        }
+            {
+                let mut guard = state_arc.lock().await;
+                if let Some(agent) = guard.as_mut() {
+                    if agent.run_id == run_id {
+                        agent.add_message(response_msg.clone());
                     }
-                    if let Some(usage) = &response_msg.usage {
-                        let _ = app_handle.emit("agent-usage", usage.clone());
-                    }
-                    // Add assistant message to state
-                    {
-                        let mut guard = state_arc.lock().await;
-                        if let Some(agent) = guard.as_mut() {
-                            agent.add_message(response_msg.clone());
-                            // Emit thought/response
-                            // Note: We need app_handle to emit events?
-                            // We don't have app_handle in this closure.
-                            // We should pass it or use global event emitter if possible.
-                            // Actually we can't emit without app_handle.
-                            // We skipped passing app_handle to spawn.
-                        }
-                    }
+                }
+            }
 
-                    // Check for tool calls
-                    if let Some(calls) = &response_msg.tool_calls {
-                        if !calls.is_empty() {
-                            let _ = app_handle.emit(
-                                "agent-thought",
-                                format!(
-                                    "Calling tools: {}",
-                                    calls
-                                        .iter()
-                                        .map(|tc| format!(
-                                            "{}({})",
-                                            tc.function.name, tc.function.arguments
-                                        ))
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                ),
-                            );
-
-                            // Execute Tools
-                            for tool_call in calls {
-                                let tool_name = &tool_call.function.name;
-                                let args_str = &tool_call.function.arguments;
-                                let call_id = &tool_call.id;
-
-                                let output = {
-                                    let args_res: Result<Value, _> = serde_json::from_str(args_str);
-                                    match args_res {
-                                        Ok(args) => {
-                                            // Get Tool from the cloned registry
-                                            if let Some(tool) = tools_registry.get(tool_name) {
-                                                match tool.execute(args).await {
-                                                    Ok(out) => out,
-                                                    Err(e) => format!("Error: {}", e),
-                                                }
-                                            } else {
-                                                format!("Error: Tool '{}' not found", tool_name)
-                                            }
-                                        }
-                                        Err(e) => format!(
-                                            "Error parsing arguments for tool '{}': {}",
-                                            tool_name, e
-                                        ),
-                                    }
-                                };
-
-                                // Add Tool Output Message
-                                {
-                                    let mut guard = state_arc.lock().await;
-                                    if let Some(agent) = guard.as_mut() {
-                                        agent.add_message(AgentMessage {
-                                            role: "tool".to_string(),
-                                            content: Some(output.clone()),
-                                            tool_calls: None,
-                                            tool_call_id: Some(call_id.clone()),
-                                            raw_content: None,
-                                            reasoning: None,
-                                            usage: None,
-                                        });
-                                    }
-                                }
-
-                                // Emit observation event
-                                let _ = app_handle.emit("agent-observation", output);
-                            }
-                            // Loop continues to next turn to feed tool outputs back to AI
-                            continue;
-                        } else {
-                            // No tools, just text. Done?
-                            if let Some(content) = response_msg.content {
-                                let _ = app_handle.emit("agent-response", content);
-                            }
-                            let _ = app_handle.emit("agent-finished", "Done");
-                            break;
-                        }
-                    } else {
-                        // No tool calls. Done.
-                        if let Some(content) = response_msg.content {
-                            let _ = app_handle.emit("agent-response", content);
-                        }
-                        let _ = app_handle.emit("agent-finished", "Done");
+            // Bail out if stop requested while awaiting provider.
+            {
+                let guard = state_arc.lock().await;
+                match guard.as_ref() {
+                    Some(agent) if agent.run_id == run_id && agent.is_running => {}
+                    _ => {
+                        let _ = app_handle.emit(
+                            "agent-finished",
+                            serde_json::json!({ "runId": run_id, "reason": "Stopped" }),
+                        );
                         break;
                     }
                 }
-                Err(e) => {
-                    println!("[AGENT] Error: {}", e);
-                    let _ = app_handle.emit("agent-error", e.to_string());
+            }
+
+            let calls = response_msg
+                .tool_calls
+                .clone()
+                .unwrap_or_default();
+
+            if calls.is_empty() {
+                if let Some(content) = response_msg.content {
+                    let _ = app_handle.emit(
+                        "agent-response",
+                        serde_json::json!({ "runId": run_id, "text": content }),
+                    );
+                }
+                let _ = app_handle.emit(
+                    "agent-finished",
+                    serde_json::json!({ "runId": run_id, "reason": "Done" }),
+                );
+                break;
+            }
+
+            let _ = app_handle.emit(
+                "agent-thought",
+                serde_json::json!({
+                    "runId": run_id,
+                    "text": format!(
+                        "Calling tools: {}",
+                        calls
+                            .iter()
+                            .map(|tc| format!("{}({})", tc.function.name, tc.function.arguments))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }),
+            );
+
+            let mut stop_run = false;
+            for tool_call in calls {
+                let tool_name = &tool_call.function.name;
+                let args_str = &tool_call.function.arguments;
+                let call_id = &tool_call.id;
+
+                let (output, is_error) = if frontend_tools {
+                    let (tx, rx) = oneshot::channel::<ToolResultPayload>();
+                    {
+                        let mut guard = state_arc.lock().await;
+                        let Some(agent) = guard.as_mut() else {
+                            stop_run = true;
+                            break;
+                        };
+                        if agent.run_id != run_id || !agent.is_running {
+                            stop_run = true;
+                            break;
+                        }
+                        agent.pending_tool_results.insert(call_id.clone(), tx);
+                    }
+
+                    let _ = app_handle.emit(
+                        "agent-tool-call",
+                        serde_json::json!({
+                            "runId": run_id,
+                            "callId": call_id,
+                            "name": tool_name,
+                            "arguments": args_str
+                        }),
+                    );
+
+                    match tokio::time::timeout(
+                        std::time::Duration::from_secs(900),
+                        rx,
+                    )
+                    .await
+                    {
+                        Ok(Ok(payload)) => (payload.content, payload.is_error),
+                        Ok(Err(_)) => (
+                            "Error: Tool call cancelled before a result was returned."
+                                .to_string(),
+                            true,
+                        ),
+                        Err(_) => {
+                            let mut guard = state_arc.lock().await;
+                            if let Some(agent) = guard.as_mut() {
+                                if agent.run_id == run_id {
+                                    agent.pending_tool_results.remove(call_id);
+                                }
+                            }
+                            (
+                                "Error: Tool call timed out waiting for the frontend."
+                                    .to_string(),
+                                true,
+                            )
+                        }
+                    }
+                } else {
+                    let parsed: Result<Value, _> = serde_json::from_str(args_str);
+                    let result = match parsed {
+                        Ok(args) => match tools_registry.get(tool_name) {
+                            Some(tool) => match tool.execute(args).await {
+                                Ok(out) => (out, false),
+                                Err(error) => (format!("Error: {}", error), true),
+                            },
+                            None => (format!("Error: Tool '{}' not found", tool_name), true),
+                        },
+                        Err(error) => (
+                            format!("Error parsing arguments for '{}': {}", tool_name, error),
+                            true,
+                        ),
+                    };
+                    result
+                };
+
+                let _ = app_handle.emit(
+                    "agent-tool-result",
+                    serde_json::json!({
+                        "runId": run_id,
+                        "callId": call_id,
+                        "name": tool_name,
+                        "content": output,
+                        "isError": is_error
+                    }),
+                );
+
+                {
+                    let mut guard = state_arc.lock().await;
+                    if let Some(agent) = guard.as_mut() {
+                        if agent.run_id == run_id {
+                            agent.add_message(AgentMessage {
+                                role: "tool".to_string(),
+                                content: Some(output),
+                                tool_calls: None,
+                                tool_call_id: Some(call_id.clone()),
+                                raw_content: None,
+                                reasoning: None,
+                                usage: None,
+                            });
+                        }
+                    }
+                }
+
+                let stop_requested = {
+                    let guard = state_arc.lock().await;
+                    match guard.as_ref() {
+                        Some(agent) if agent.run_id == run_id && agent.is_running => false,
+                        _ => true,
+                    }
+                };
+                if stop_requested {
+                    stop_run = true;
                     break;
                 }
             }
+
+            if stop_run {
+                let _ = app_handle.emit(
+                    "agent-finished",
+                    serde_json::json!({ "runId": run_id, "reason": "Stopped" }),
+                );
+                let pending = take_pending_requests(&state_arc, &run_id).await;
+                for tx in pending {
+                    let _ = tx.send(cancelled_payload());
+                }
+                break;
+            }
+        }
+
+        // Release pending senders on exit and let frontend know the loop ended.
+        let pending = take_pending_requests(&state_arc, &run_id).await;
+        for tx in pending {
+            let _ = tx.send(cancelled_payload());
         }
     });
 
@@ -310,165 +485,63 @@ CRITICAL RULES:
 }
 
 #[tauri::command]
-pub async fn stop_agent_cmd(state: tauri::State<'_, GlobalAgent>) -> Result<(), String> {
-    let mut agent_opt = state.0.lock().await;
-    if let Some(agent) = agent_opt.as_mut() {
-        agent.is_running = false;
+pub async fn submit_agent_tool_result_cmd(
+    run_id: String,
+    call_id: String,
+    content: String,
+    is_error: Option<bool>,
+    state: tauri::State<'_, GlobalAgent>,
+) -> Result<(), String> {
+    let sender = {
+        let mut guard = state.0.lock().await;
+        let agent = guard
+            .as_mut()
+            .ok_or_else(|| "No active agent run.".to_string())?;
+        if agent.run_id != run_id {
+            return Err("Tool result does not match the active agent run.".to_string());
+        }
+        agent
+            .pending_tool_results
+            .remove(&call_id)
+            .ok_or_else(|| format!("No pending tool call '{}'.", call_id))?
+    };
+    sender
+        .send(ToolResultPayload {
+            content,
+            is_error: is_error.unwrap_or(false),
+        })
+        .map_err(|_| "Agent run is no longer waiting for this tool result.".to_string())
+}
+
+#[tauri::command]
+pub async fn stop_agent_cmd(
+    run_id: Option<String>,
+    state: tauri::State<'_, GlobalAgent>,
+) -> Result<(), String> {
+    let pending: Vec<oneshot::Sender<ToolResultPayload>> = {
+        let mut guard = state.0.lock().await;
+        if let Some(agent) = guard.as_mut() {
+            if run_id
+                .as_deref()
+                .map(|requested| requested == agent.run_id)
+                .unwrap_or(true)
+            {
+                agent.is_running = false;
+                let _ = agent.cancel_tx.send(true);
+                agent
+                    .pending_tool_results
+                    .drain()
+                    .map(|(_, tx)| tx)
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        }
+    };
+    for tx in pending {
+        let _ = tx.send(cancelled_payload());
     }
     Ok(())
 }
-
-// The original `run_agent_loop` is replaced by the logic inside the `spawn` block in `start_agent_cmd`.
-// If `run_agent_loop` is still needed elsewhere, it would need to be updated similarly.
-// For now, I'm assuming the user's provided code snippet for the `spawn` block is the new `run_agent_loop` logic.
-// The original `run_agent_loop` function is now commented out or removed based on the instruction.
-// Since the instruction provided a full replacement for the `spawn` block, I'm removing the old `run_agent_loop` function.
-/*
-async fn run_agent_loop(state_arc: Arc<Mutex<Option<AgentState>>>, app_handle: tauri::AppHandle) {
-    let max_steps = 10;
-    let mut current_step = 0;
-
-    loop {
-        // 1. Check if running and Loop Limit
-        {
-            let guard = state_arc.lock().unwrap();
-            if let Some(agent) = &*guard {
-                if !agent.is_running || current_step >= max_steps {
-                    let _ = app_handle.emit("agent-finished", "Top limit reached or stopped");
-                    break;
-                }
-            } else {
-                break; // No agent?
-            }
-        }
-        current_step += 1;
-
-        // 2. Prepare Context for AI
-        // We need to clone messages to pass to async AI
-        // (Optimally we could stream, but cloning for now is safer around Mutex)
-        let (messages, config, tool_defs) = {
-            let guard = state_arc.lock().unwrap();
-            let agent = guard.as_ref().unwrap();
-            (
-                agent.messages.clone(),
-                agent.config.clone(),
-                agent.tools.get_definitions(),
-            )
-        };
-
-        // Emit "Thought" Event
-        let _ = app_handle.emit("agent-thought", "Thinking...");
-
-        // 3. Call AI
-        // We need a chat function in ai.rs. For now, we will mock it or implement a simple one.
-        // Assuming ai::chat exists (we should add it to ai.rs if not).
-        // For this step to compile, I'll need to define `ai::chat` in the next step.
-        // I will assume `ai::chat` takes messages and tool defs and returns an AgentMessage.
-
-        // Since `ai::chat` is not yet implemented, I'll need to update ai.rs first or hack it here.
-        // Let's implement the loop logic assuming `ai::chat` works.
-
-        // Placeholder for AI Call
-        let response_result = ai::chat(&messages, &tool_defs, &config).await;
-
-        match response_result {
-            Ok(response_msg) => {
-                // Determine if tool call or final answer
-                if let Some(tool_calls) = &response_msg.tool_calls {
-                    if tool_calls.is_empty() {
-                        // Weird edge case, treat as answer
-                        let content = response_msg.content.clone().unwrap_or_default();
-                        let _ = app_handle.emit("agent-response", content);
-                    } else {
-                        // Tool Calls found!
-                        let _ = app_handle.emit(
-                            "agent-thought",
-                            format!(
-                                "Calling tools: {:?}",
-                                tool_calls
-                                    .iter()
-                                    .map(|tc| &tc.function.name)
-                                    .collect::<Vec<_>>()
-                            ),
-                        );
-
-                        // Append Assistant Message with Tool Calls
-                        {
-                            let mut guard = state_arc.lock().unwrap();
-                            if let Some(agent) = guard.as_mut() {
-                                agent.add_message(response_msg.clone());
-                            }
-                        }
-
-                        // Execute Tools
-                        for tool_call in tool_calls {
-                            let tool_name = &tool_call.function.name;
-                            let args_str = &tool_call.function.arguments;
-                            let call_id = &tool_call.id;
-
-                            // Parse Args
-                            let args_res: Result<Value, _> = serde_json::from_str(args_str);
-                            let output = match args_res {
-                                Ok(args) => {
-                                    // Get Tool
-                                    let guard = state_arc.lock().unwrap();
-                                    if let Some(agent) = guard.as_ref() {
-                                        if let Some(tool) = agent.tools.get(tool_name) {
-                                            match tool.execute(args) {
-                                                Ok(out) => out,
-                                                Err(e) => format!("Error: {}", e),
-                                            }
-                                        } else {
-                                            format!("Error: Tool not found")
-                                        }
-                                    } else {
-                                        "Error: Agent state lost".to_string()
-                                    }
-                                }
-                                Err(e) => format!("Error parsing arguments: {}", e),
-                            };
-
-                            // Add Tool Output Message
-                            {
-                                let mut guard = state_arc.lock().unwrap();
-                                if let Some(agent) = guard.as_mut() {
-                                    agent.add_message(AgentMessage {
-                                        role: "tool".to_string(),
-                                        content: Some(output.clone()),
-                                        tool_calls: None,
-                                        tool_call_id: Some(call_id.clone()),
-                                        raw_content: None,
-                                        reasoning: None,
-                                        usage: None,
-                                    });
-                                }
-                            }
-
-                            // Emit observation event
-                            let _ = app_handle.emit("agent-observation", output);
-                        }
-                        // Loop continues to next turn to feed tool outputs back to AI
-                        continue;
-                    }
-                }
-
-                // If content exists and no tools (or tools finished), it's an answer (or partial thought)
-                if let Some(content) = response_msg.content {
-                    let _ = app_handle.emit("agent-response", content);
-                }
-
-                // If no tool calls, we consider the turn finished?
-                // In generic agents, it might continue, but let's break if no tools.
-                if response_msg.tool_calls.is_none() {
-                    let _ = app_handle.emit("agent-finished", "Done");
-                    break;
-                }
-            }
-            Err(e) => {
-                let _ = app_handle.emit("agent-error", e.to_string());
-                break;
-            }
-        }
-    }
-}
-*/

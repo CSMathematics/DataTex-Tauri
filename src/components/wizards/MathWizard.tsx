@@ -29,6 +29,7 @@ import {
 interface MathWizardProps {
   onInsert: (code: string) => void;
   defaultTab?: string;
+  prefill?: Record<string, unknown>;
 }
 
 // --- VISUALIZATION HELPERS ---
@@ -214,60 +215,108 @@ const BracketPreview = ({
 export const MathWizard: React.FC<MathWizardProps> = ({
   onInsert,
   defaultTab = "environments",
+  prefill,
 }) => {
-  const [activeTab, setActiveTab] = useState<string | null>(defaultTab);
+  const p = prefill ?? {};
+  const pStr = (key: string, fallback: string) =>
+    typeof p[key] === "string" ? (p[key] as string) : fallback;
+  const pBool = (key: string, fallback: boolean) =>
+    typeof p[key] === "boolean" ? (p[key] as boolean) : fallback;
+  const pInt = (key: string, fallback: number, min: number, max: number) => {
+    const value = Number(p[key]);
+    return Number.isFinite(value)
+      ? Math.min(max, Math.max(min, Math.trunc(value)))
+      : fallback;
+  };
+  const initialMatrixRows = pInt("matrixRows", 2, 1, 12);
+  const initialMatrixCols = pInt("matrixCols", 2, 1, 12);
+  const initialMatrixData = Array.isArray(p.matrixData)
+    ? (p.matrixData as string[][])
+    : Array.from({ length: initialMatrixRows }, () =>
+        Array.from({ length: initialMatrixCols }, () => ""),
+      );
+
+  const [activeTab, setActiveTab] = useState<string | null>(() =>
+    pStr("activeTab", defaultTab),
+  );
 
   // --- Environments State ---
-  const [envType, setEnvType] = useState("align");
-  const [envStarred, setEnvStarred] = useState(false);
-  const [envLabel, setEnvLabel] = useState("");
-  const [envContent] = useState("");
+  const [envType, setEnvType] = useState(() => pStr("envType", "align"));
+  const [envStarred, setEnvStarred] = useState(() => pBool("envStarred", false));
+  const [envLabel, setEnvLabel] = useState(() => pStr("envLabel", ""));
+  const [envContent] = useState(() => pStr("envContent", ""));
 
   // --- Matrices State ---
-  const [matrixType, setMatrixType] = useState("pmatrix");
-  const [matrixRows, setMatrixRows] = useState(2);
-  const [matrixCols, setMatrixCols] = useState(2);
-  const [matrixStarred, setMatrixStarred] = useState(false);
-  const [matrixAlign, setMatrixAlign] = useState("c"); // l, c, r for starred
-  const [matrixData, setMatrixData] = useState<string[][]>([
-    ["", ""],
-    ["", ""],
-  ]);
+  const [matrixType, setMatrixType] = useState(() => pStr("matrixType", "pmatrix"));
+  const [matrixRows, setMatrixRows] = useState(initialMatrixRows);
+  const [matrixCols, setMatrixCols] = useState(initialMatrixCols);
+  const [matrixStarred, setMatrixStarred] = useState(() =>
+    pBool("matrixStarred", false),
+  );
+  const [matrixAlign, setMatrixAlign] = useState(() => pStr("matrixAlign", "c")); // l, c, r for starred
+  const [matrixData, setMatrixData] =
+    useState<string[][]>(() => initialMatrixData);
 
   // --- Mathtools State ---
-  const [toolCategory, setToolCategory] = useState("arrows"); // arrows, brackets, misc
+  const [toolCategory, setToolCategory] = useState(() =>
+    pStr("toolCategory", "arrows"),
+  ); // arrows, brackets, misc
 
   // Arrows
-  const [arrowType, setArrowType] = useState("xrightarrow");
-  const [arrowSup, setArrowSup] = useState("");
-  const [arrowSub, setArrowSub] = useState("");
+  const [arrowType, setArrowType] = useState(() =>
+    pStr("arrowType", "xrightarrow"),
+  );
+  const [arrowSup, setArrowSup] = useState(() => pStr("arrowSup", ""));
+  const [arrowSub, setArrowSub] = useState(() => pStr("arrowSub", ""));
 
   // Brackets
-  const [bracketType, setBracketType] = useState("underbracket");
-  const [bracketThick, setBracketThick] = useState("");
-  const [bracketHeight, setBracketHeight] = useState("");
-  const [bracketContent, setBracketContent] = useState("");
+  const [bracketType, setBracketType] = useState(() =>
+    pStr("bracketType", "underbracket"),
+  );
+  const [bracketThick, setBracketThick] = useState(() =>
+    pStr("bracketThick", ""),
+  );
+  const [bracketHeight, setBracketHeight] = useState(() =>
+    pStr("bracketHeight", ""),
+  );
+  const [bracketContent, setBracketContent] = useState(() =>
+    pStr("bracketContent", ""),
+  );
 
   // Split Fractions
-  const [splitFracType, setSplitFracType] = useState("splitfrac"); // splitfrac, splitdfrac
-  const [splitFracTop, setSplitFracTop] = useState("");
-  const [splitFracBottom, setSplitFracBottom] = useState("");
+  const [splitFracType, setSplitFracType] = useState(() =>
+    pStr("splitFracType", "splitfrac"),
+  ); // splitfrac, splitdfrac
+  const [splitFracTop, setSplitFracTop] = useState(() => pStr("splitFracTop", ""));
+  const [splitFracBottom, setSplitFracBottom] = useState(() =>
+    pStr("splitFracBottom", ""),
+  );
 
   // Misc
-  const [prescriptSup, setPrescriptSup] = useState("");
-  const [prescriptSub, setPrescriptSub] = useState("");
-  const [prescriptArg, setPrescriptArg] = useState("");
-  const [dlmCmd, setDlmCmd] = useState("");
-  const [dlmLeft, setDlmLeft] = useState("");
-  const [dlmRight, setDlmRight] = useState("");
+  const [prescriptSup, setPrescriptSup] = useState(() =>
+    pStr("prescriptSup", ""),
+  );
+  const [prescriptSub, setPrescriptSub] = useState(() =>
+    pStr("prescriptSub", ""),
+  );
+  const [prescriptArg, setPrescriptArg] = useState(() =>
+    pStr("prescriptArg", ""),
+  );
+  const [dlmCmd, setDlmCmd] = useState(() => pStr("dlmCmd", ""));
+  const [dlmLeft, setDlmLeft] = useState(() => pStr("dlmLeft", ""));
+  const [dlmRight, setDlmRight] = useState(() => pStr("dlmRight", ""));
 
   // --- Tags State (Chapter 4) ---
-  const [tagAction, setTagAction] = useState("newtagform"); // newtagform, usetagform, refeq
-  const [tagName, setTagName] = useState("");
-  const [tagLeft, setTagLeft] = useState("(");
-  const [tagRight, setTagRight] = useState(")");
-  const [tagFormat, setTagFormat] = useState("");
-  const [tagRefLabel, setTagRefLabel] = useState("");
+  const [tagAction, setTagAction] = useState(() =>
+    pStr("tagAction", "newtagform"),
+  ); // newtagform, usetagform, refeq
+  const [tagName, setTagName] = useState(() => pStr("tagName", ""));
+  const [tagLeft, setTagLeft] = useState(() => pStr("tagLeft", "("));
+  const [tagRight, setTagRight] = useState(() => pStr("tagRight", ")"));
+  const [tagFormat, setTagFormat] = useState(() => pStr("tagFormat", ""));
+  const [tagRefLabel, setTagRefLabel] = useState(() =>
+    pStr("tagRefLabel", ""),
+  );
 
   // --- GENERATORS ---
 

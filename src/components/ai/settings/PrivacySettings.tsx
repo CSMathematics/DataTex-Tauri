@@ -13,6 +13,7 @@ import {
   PROVIDER_DEFINITIONS,
 } from "../../../services/aiProviders";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import styles from "./AISettingsPanel.module.css";
 
 export const PrivacySettings: React.FC = () => {
@@ -22,9 +23,18 @@ export const PrivacySettings: React.FC = () => {
     keyStatus,
     providerConfigs,
     legacySecrets,
-    conversations,
+    conversationCount,
     deleteAllConversations,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state) => ({
+      keychainAvailable: state.keychainAvailable,
+      keyStatus: state.keyStatus,
+      providerConfigs: state.providerConfigs,
+      legacySecrets: state.legacySecrets,
+      conversationCount: state.conversations.length,
+      deleteAllConversations: state.deleteAllConversations,
+    })),
+  );
   const [clearOpen, setClearOpen] = useState(false);
 
   const connectedProviders = PROVIDER_DEFINITIONS.filter(
@@ -132,7 +142,7 @@ export const PrivacySettings: React.FC = () => {
             </h2>
             <p className={styles.fieldHint}>
               {t("ai.settings.privacy.conversationCount", {
-                count: conversations.length,
+                count: conversationCount,
               })}
             </p>
           </div>
@@ -142,7 +152,7 @@ export const PrivacySettings: React.FC = () => {
           variant="light"
           color="red"
           leftSection={<IconTrash size={13} />}
-          disabled={conversations.length === 0}
+          disabled={conversationCount === 0}
           onClick={() => setClearOpen(true)}
         >
           {t("ai.settings.privacy.clearConversations")}

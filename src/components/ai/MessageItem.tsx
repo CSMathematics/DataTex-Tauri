@@ -27,6 +27,10 @@ import {
 } from "../../services/modelCatalog";
 import styles from "./ChatPanel.module.css";
 
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
+const NOOP_INSERT_CODE = () => {};
+
 interface CodeBlockProps {
   language: string;
   code: string;
@@ -90,6 +94,60 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   );
 };
 
+interface MessageMarkdownProps {
+  content: string;
+  onInsertCode?: (code: string) => void;
+}
+
+const MessageMarkdown: React.FC<MessageMarkdownProps> = React.memo(
+  ({ content, onInsertCode }) => {
+    const markdownComponents = useMemo(
+      () => ({
+        code(props: any) {
+          const { children, className, node: _node, ...rest } = props;
+          const match = /language-(\w+)/.exec(className || "");
+          const codeContent = String(children).replace(/\n$/, "");
+          if (match || codeContent.includes("\n")) {
+            return (
+              <CodeBlock
+                language={match ? match[1].toUpperCase() : "CODE"}
+                code={codeContent}
+                onInsertCode={onInsertCode ?? NOOP_INSERT_CODE}
+              />
+            );
+          }
+          return (
+            <code className={`${styles.inlineCode} ${className || ""}`} {...rest}>
+              {children}
+            </code>
+          );
+        },
+        a({ children, ...props }: any) {
+          return (
+            <a target="_blank" rel="noopener noreferrer" {...props}>
+              {children}
+            </a>
+          );
+        },
+      }),
+      [onInsertCode],
+    );
+
+    return (
+      <div className={styles.markdown}>
+        <ReactMarkdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
+          components={markdownComponents}
+        >
+          {content}
+        </ReactMarkdown>
+      </div>
+    );
+  },
+);
+MessageMarkdown.displayName = "MessageMarkdown";
+
 interface MessageItemProps {
   message: Message;
   index: number;
@@ -98,7 +156,7 @@ interface MessageItemProps {
   onRetry?: () => void;
 }
 
-export const MessageItem: React.FC<MessageItemProps> = ({
+const MessageItemComponent: React.FC<MessageItemProps> = ({
   message,
   index,
   onInsertCode,
@@ -119,6 +177,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const isUser = message.role === "user";
   const isError = Boolean(message.isError);
   const modelOverrides = useAIStore((state) => state.modelOverrides);
+  const providerModels = useAIStore((state) => state.providerModels);
 
   const usage = message.usage;
   const modelInfo = message.providerId
@@ -127,6 +186,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         message.modelId ?? "",
         message.modelId
           ? modelOverrides[modelOverrideKey(message.providerId, message.modelId)]
+          : undefined,
+        message.modelId
+          ? providerModels[message.providerId]?.models.find(
+              (entry) => entry.id === message.modelId,
+            )
           : undefined,
       )
     : undefined;
@@ -169,38 +233,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => setCopied(false), 2000);
   };
-
-  const markdownComponents = useMemo(
-    () => ({
-      code(props: any) {
-        const { children, className, node: _node, ...rest } = props;
-        const match = /language-(\w+)/.exec(className || "");
-        const codeContent = String(children).replace(/\n$/, "");
-        if (match || codeContent.includes("\n")) {
-          return (
-            <CodeBlock
-              language={match ? match[1].toUpperCase() : "CODE"}
-              code={codeContent}
-              onInsertCode={onInsertCode ?? (() => {})}
-            />
-          );
-        }
-        return (
-          <code className={`${styles.inlineCode} ${className || ""}`} {...rest}>
-            {children}
-          </code>
-        );
-      },
-      a({ children, ...props }: any) {
-        return (
-          <a target="_blank" rel="noopener noreferrer" {...props}>
-            {children}
-          </a>
-        );
-      },
-    }),
-    [onInsertCode],
-  );
 
   const formattedTime = message.createdAt
     ? new Date(message.createdAt).toLocaleTimeString(i18n.language || "en", {
@@ -258,17 +290,42 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             {isUser ? (
               <div className={styles.userText}>{message.content}</div>
             ) : (
-              <div className={styles.markdown}>
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm, remarkMath]}
-                  rehypePlugins={[rehypeKatex]}
-                  components={markdownComponents}
-                >
-                  {message.content}
-                </ReactMarkdown>
-              </div>
+              <MessageMarkdown
+                content={message.content}
+                onInsertCode={onInsertCode}
+              />
             )}
           </div>
+        )}
+
+        {message.toolCalls && message.toolCalls.length > 0 && (
+          <details className={styles.toolTrace}>
+            <summary className={styles.toolTraceSummary}>
+              {t("ai.toolTrace.title", {
+                count: message.toolCalls.length,
+                defaultValue: "Tools used ({{count}})",
+              })}
+            </summary>
+            <div className={styles.toolTraceBody}>
+              {message.toolCalls.map((trace, traceIndex) => (
+                <div
+                  key={trace.callId ?? `${trace.name}-${traceIndex}`}
+                  className={styles.toolTraceEntry}
+                  data-status={trace.status}
+                >
+                  <span className={styles.toolTraceName}>{trace.name}</span>
+                  <span className={styles.toolTraceStatus}>{trace.status}</span>
+                  {trace.resultPreview && (
+                    <span className={styles.toolTraceResult}>
+                      {trace.resultPreview.length > 180
+                        ? `${trace.resultPreview.slice(0, 180)}…`
+                        : trace.resultPreview}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
         )}
 
         <div className={styles.messageMeta}>
@@ -323,3 +380,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     </div>
   );
 };
+
+export const MessageItem = React.memo(MessageItemComponent);
+MessageItem.displayName = "MessageItem";

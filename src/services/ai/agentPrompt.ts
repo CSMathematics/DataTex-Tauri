@@ -1,0 +1,78 @@
+import { useAIStore } from "../../stores/aiStore";
+import { useDatabaseStore } from "../../stores/databaseStore";
+import { useProjectStore } from "../../stores/projectStore";
+import { useTabsStore } from "../../stores/useTabsStore";
+import { hasAppCommand, executeAppCommand } from "../appCommandRegistry";
+import type { Agent } from "../agentService";
+
+const LEGACY_AGENT_IDS: Record<string, string> = {
+  latex_expert: "builtin_latex_expert",
+  preamble_expert: "builtin_preamble_expert",
+  librarian: "builtin_librarian",
+};
+
+export function resolveActiveAgent(): Agent | null {
+  const state = useAIStore.getState();
+  const requested = state.activeAgentId;
+  const resolvedId = requested ? LEGACY_AGENT_IDS[requested] ?? requested : null;
+  const all = [...state.builtInAgents, ...state.agents];
+  return (
+    all.find((agent) => agent.id === resolvedId) ??
+    all.find((agent) => agent.id === requested) ??
+    state.builtInAgents[0] ??
+    null
+  );
+}
+
+export async function buildAgentSystemPrompt(): Promise<string> {
+  const agent = resolveActiveAgent();
+  const tabs = useTabsStore.getState();
+  const activeTab = tabs.tabs.find((tab) => tab.id === tabs.activeTabId);
+  const database = useDatabaseStore.getState();
+  const project = useProjectStore.getState();
+  let uiState: unknown = null;
+  if (hasAppCommand("ai:get-ui-state")) {
+    uiState = await executeAppCommand("ai:get-ui-state").catch(() => null);
+  }
+
+  const context = {
+    activeView: (uiState as { activeView?: string } | null)?.activeView ?? null,
+    activeTab: activeTab
+      ? {
+          id: activeTab.id,
+          title: activeTab.title,
+          type: activeTab.type,
+          isDirty: Boolean(activeTab.isDirty || activeTab.metadataDirty),
+        }
+      : null,
+    openTabs: tabs.tabs.map((tab) => ({
+      id: tab.id,
+      title: tab.title,
+      type: tab.type,
+      isDirty: Boolean(tab.isDirty || tab.metadataDirty),
+    })),
+    collections: database.collections.map((collection) => ({
+      name: collection.name,
+      path: collection.path,
+    })),
+    loadedCollections: database.loadedCollections,
+    activeCollection: database.activeCollection,
+    activeResourceId: database.activeResourceId,
+    projectRoots: project.projectRoots,
+  };
+
+  return `${agent?.systemPrompt?.trim() || "You are a helpful AI assistant inside DataTeX, a LaTeX editor and database application."}
+
+RUNTIME TOOL INSTRUCTIONS (authoritative):
+- Use the native tools provided with this request. Some legacy prompt text may mention list_files, read_file or write_file; those are not available. Use find_resource, list_resources, read_resource, propose_file_change, create_resource and the other native tools instead.
+- Approval policy: read-only and navigation tools run automatically. Every state-changing action (file edit/create, database mutation, metadata/tag/preamble change, bibliography mutation, package plan apply, save, compile, git mutation, or mutating app command) requires explicit user approval. Your tool call will wait until the user approves or rejects; the tool result tells you what happened.
+- Never claim that a change happened unless the tool result confirms ok=true. If a tool result says rejected, cancelled or error, tell the user clearly and do not silently retry.
+- Use get_workspace_context / get_active_document / read_resource to inspect current state before acting. Never invent resource ids, collection names or file contents.
+- Wizard policy: open_wizard opens a pre-filled wizard and returns immediately; the wizard is user-driven and the user presses Insert. Do not claim code was inserted unless the user does it or another confirmed tool did.
+- Application commands: use list_app_commands to discover any Tauri command and invoke_app_command to run it with camelCase args. Mutating commands are approval-gated.
+- Git and all other application commands are available through these tools; destructive commands still require approval.
+- Prefer concise replies in the user's language and summarize completed or rejected actions.
+
+CURRENT WORKSPACE SNAPSHOT:
+${JSON.stringify(context, null, 2)}`;
+}

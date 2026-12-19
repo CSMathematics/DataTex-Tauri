@@ -310,6 +310,27 @@ impl Tool for ProposeEditTool {
     }
 }
 
+#[tauri::command]
+pub async fn agent_semantic_search_cmd(
+    query: String,
+    k: Option<usize>,
+    config: crate::ai::ProviderConfig,
+    state: tauri::State<'_, VectorStoreState>,
+) -> Result<String, String> {
+    let top_k = k.unwrap_or(5).clamp(1, 25);
+    let embedding = crate::ai::get_embedding(&query, &config)
+        .await
+        .map_err(|e| e.to_string())?;
+    let store = state.0.lock().await;
+    let results = store.search(&embedding, top_k);
+    let mut out = String::new();
+    out.push_str(&format!("Found {} semantic matches:\n", results.len()));
+    for (id, score) in results {
+        out.push_str(&format!("- {} (Score: {:.4})\n", id, score));
+    }
+    Ok(out)
+}
+
 // Actual Impl of SemanticSearchTool with Config
 struct SemanticSearchTool {
     vector_store: Arc<VectorStoreState>,

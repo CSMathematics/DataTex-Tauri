@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  EffortLevel,
+  GenerationSettings,
   getProviderDefinition,
   isLocalBaseUrl,
   isValidBaseUrl,
   matchesProviderSearch,
   PROVIDER_DEFINITIONS,
 } from "./aiProviders";
+import { resolveEffectiveEffort } from "./effortCapabilities";
 import {
   buildRuntimeProviderConfig,
   getProviderQuota,
@@ -53,6 +56,7 @@ afterEach(() => {
     legacySecrets: null,
     generation: { effort: "auto", showReasoning: true },
     modelOverrides: {},
+    providerModels: {},
     usageDaily: {},
     compaction: { enabled: true, thresholdPercent: 80, keepRecentMessages: 6 },
   });
@@ -308,6 +312,258 @@ describe("model metadata and usage helpers", () => {
   it("returns an unavailable quota outside the desktop runtime", async () => {
     const quota = await getProviderQuota("openrouter");
     expect(quota.available).toBe(false);
+  });
+});
+
+describe("effort capabilities and runtime mapping", () => {
+  it("resolves model-specific effort levels", () => {
+    const gpt52 = resolveModelInfo("openai", "gpt-5.2");
+    expect(gpt52.effortCapabilities.levels).toEqual([
+      "auto",
+      "off",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    expect(gpt52.effortCapabilities.wireEffort.off).toBe("none");
+
+    const gpt5 = resolveModelInfo("openai", "gpt-5");
+    expect(gpt5.effortCapabilities.levels).toEqual([
+      "auto",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+    ]);
+
+    const o3 = resolveModelInfo("openai", "o3-mini");
+    expect(o3.effortCapabilities.levels).toEqual([
+      "auto",
+      "low",
+      "medium",
+      "high",
+    ]);
+
+    const opus = resolveModelInfo("anthropic", "claude-opus-4-6");
+    expect(opus.effortCapabilities.levels).toEqual([
+      "auto",
+      "off",
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
+    expect(opus.effortCapabilities.mode).toBe("effort");
+    expect(opus.supportsThinkingBudget).toBe(false);
+
+    const legacyClaude = resolveModelInfo(
+      "anthropic",
+      "claude-sonnet-4-20250514",
+    );
+    expect(legacyClaude.effortCapabilities.mode).toBe("budget");
+    expect(legacyClaude.supportsThinkingBudget).toBe(true);
+
+    const gemini3Pro = resolveModelInfo("gemini", "gemini-3-pro-preview");
+    expect(gemini3Pro.effortCapabilities.mode).toBe("thinkingLevel");
+    expect(gemini3Pro.effortCapabilities.levels).toEqual([
+      "auto",
+      "low",
+      "high",
+    ]);
+
+    const gemini25Flash = resolveModelInfo("gemini", "gemini-2.5-flash");
+    expect(gemini25Flash.effortCapabilities.levels).toEqual([
+      "auto",
+      "off",
+      "low",
+      "medium",
+      "high",
+    ]);
+    expect(gemini25Flash.supportsThinkingBudget).toBe(true);
+  });
+
+  it("uses discovered provider metadata and allows forcing reasoning on unknown models", () => {
+    const discovered = resolveModelInfo(
+      "openrouter",
+      "moonshotai/kimi-k2.5",
+      undefined,
+      {
+        supportsReasoning: true,
+        contextWindow: 262144,
+        inputPricePerMillion: 1.2,
+        outputPricePerMillion: 4.5,
+      },
+    );
+    expect(discovered.supportsReasoning).toBe(true);
+    expect(discovered.contextWindow).toBe(262144);
+    expect(discovered.pricing).toEqual({
+      inputPerMillion: 1.2,
+      outputPerMillion: 4.5,
+    });
+    expect(discovered.effortCapabilities.levels).toEqual([
+      "auto",
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+
+    const notReasoning = resolveModelInfo(
+      "openrouter",
+      "anthropic/claude-sonnet-4",
+      undefined,
+      { supportsReasoning: false },
+    );
+    expect(notReasoning.supportsReasoning).toBe(false);
+
+    const unknown = resolveModelInfo("custom", "my-custom-model");
+    expect(unknown.supportsReasoning).toBe(false);
+    const forced = resolveModelInfo("custom", "my-custom-model", {
+      supportsReasoning: true,
+    });
+    expect(forced.supportsReasoning).toBe(true);
+    expect(forced.effortCapabilities.levels).toEqual([
+      "auto",
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+  });
+
+  it("clamps unsupported effort levels to the nearest supported level", () => {
+    const gpt52 = resolveModelInfo("openai", "gpt-5.2").effortCapabilities;
+    expect(resolveEffectiveEffort("max", gpt52)).toBe("xhigh");
+    expect(resolveEffectiveEffort("minimal", gpt52)).toBe("low");
+
+    const gpt5 = resolveModelInfo("openai", "gpt-5").effortCapabilities;
+    expect(resolveEffectiveEffort("off", gpt5)).toBe("auto");
+    expect(resolveEffectiveEffort("xhigh", gpt5)).toBe("high");
+
+    const gemini3Pro = resolveModelInfo("gemini", "gemini-3-pro-preview")
+      .effortCapabilities;
+    expect(resolveEffectiveEffort("medium", gemini3Pro)).toBe("low");
+    expect(resolveEffectiveEffort("off", gemini3Pro)).toBe("auto");
+  });
+
+  it("maps levels to runtime provider config per provider", () => {
+    const baseConfigs = createDefaultProviderConfigs();
+    const setGen = (
+      effort: EffortLevel,
+      extra: Partial<GenerationSettings> = {},
+    ) => {
+      useAIStore.setState({
+        generation: { effort, showReasoning: true, ...extra },
+      });
+    };
+
+    useAIStore.setState({
+      providerConfigs: { ...baseConfigs, openai: { model: "gpt-5.2" } },
+      providerModels: {},
+    });
+    setGen("xhigh");
+    expect(buildRuntimeProviderConfig("openai")).toMatchObject({
+      effort: "xhigh",
+      thinking: true,
+      reasoning_effort: "xhigh",
+    });
+    setGen("max");
+    expect(buildRuntimeProviderConfig("openai")).toMatchObject({
+      effort: "xhigh",
+      reasoning_effort: "xhigh",
+    });
+    setGen("off");
+    expect(buildRuntimeProviderConfig("openai")).toMatchObject({
+      thinking: false,
+      reasoning_effort: "none",
+    });
+
+    useAIStore.setState({
+      providerConfigs: {
+        ...baseConfigs,
+        openrouter: { model: "moonshotai/kimi-k2.5" },
+      },
+      providerModels: {
+        openrouter: {
+          fetchedAt: Date.now(),
+          models: [
+            { id: "moonshotai/kimi-k2.5", supportsReasoning: true },
+          ],
+        },
+      },
+    });
+    setGen("high");
+    expect(buildRuntimeProviderConfig("openrouter")).toMatchObject({
+      effort: "high",
+      thinking: true,
+      reasoning_effort: "high",
+    });
+    setGen("off");
+    const openRouterOff = buildRuntimeProviderConfig("openrouter");
+    expect(openRouterOff.thinking).toBe(false);
+    expect(openRouterOff.reasoning_effort).toBeUndefined();
+
+    useAIStore.setState({
+      providerConfigs: {
+        ...baseConfigs,
+        anthropic: { model: "claude-opus-4-6" },
+      },
+      providerModels: {},
+    });
+    setGen("max");
+    expect(buildRuntimeProviderConfig("anthropic")).toMatchObject({
+      effort: "max",
+      thinking: true,
+      reasoning_effort: "max",
+    });
+
+    useAIStore.setState({
+      providerConfigs: {
+        ...baseConfigs,
+        gemini: { model: "gemini-3-pro-preview" },
+      },
+      providerModels: {},
+    });
+    setGen("high");
+    const gemini3 = buildRuntimeProviderConfig("gemini");
+    expect(gemini3).toMatchObject({
+      effort: "high",
+      thinking: true,
+      thinking_level: "high",
+    });
+    expect(gemini3.thinking_budget).toBeUndefined();
+
+    useAIStore.setState({
+      providerConfigs: {
+        ...baseConfigs,
+        gemini: { model: "gemini-2.5-flash" },
+      },
+      providerModels: {},
+    });
+    setGen("off");
+    expect(buildRuntimeProviderConfig("gemini")).toMatchObject({
+      thinking: false,
+    });
+
+    useAIStore.setState({
+      providerConfigs: {
+        ...baseConfigs,
+        ollama: { model: "gpt-oss:20b" },
+      },
+      providerModels: {},
+    });
+    setGen("low");
+    expect(buildRuntimeProviderConfig("ollama")).toMatchObject({
+      effort: "low",
+      thinking: true,
+      reasoning_effort: "low",
+    });
   });
 });
 

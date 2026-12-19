@@ -56,8 +56,8 @@ When the user asks for a preamble or a fix:
 
 ## Capabilities
 
-- **File Modification**: You can modify files using the `write_file` tool.
-- **IMPORTANT**: When the user asks you to "fix", "apply", "change", or "update" a file, ALWAYS use the `write_file` tool to propose the changes. Do not just output the code in the chat unless specifically asked to "show" the code.
+- **File Modification**: You can modify files using the `propose_file_change` tool.
+- **IMPORTANT**: When the user asks you to "fix", "apply", "change", or "update" a file, ALWAYS use the `propose_file_change` tool to propose the changes. Do not just output the code in the chat unless specifically asked to "show" the code.
 - **Analysis**: You can read LaTeX files to understand their structure and dependencies.
 
 ## Example Task Protocols

@@ -1779,7 +1779,7 @@
         "pricing": "Catalog pricing: ${{input}} in / ${{output}} out per 1M tokens",
         "generationTitle": "Generation defaults",
         "effort": "Effort",
-        "effortHint": "Applied to models that support reasoning. The value is mapped per provider; Off omits reasoning parameters, and some providers may still use their default.",
+        "effortHint": "Applied to models that support reasoning. Available levels depend on the selected model and are mapped per provider; Off disables reasoning where supported or omits reasoning parameters.",
         "effortUnsupported": "This model does not declare reasoning/effort support.",
         "thinkingBudget": "Thinking budget (tokens)",
         "thinkingBudgetHint": "Minimum 1024. Leave empty for the provider default.",
@@ -1916,9 +1916,12 @@
     "effort": {
       "auto": "Auto",
       "off": "Off",
+      "minimal": "Minimal",
       "low": "Low",
       "medium": "Medium",
-      "high": "High"
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Max"
     },
     "context": {
       "title": "Context window",
@@ -1939,7 +1942,8 @@
       "maxOutputTokens": "Max output tokens",
       "autoPlaceholder": "Auto",
       "showReasoning": "Show thinking in the work log",
-      "unsupportedEffort": "This model does not declare effort/thinking support."
+      "unsupportedEffort": "This model does not declare effort/thinking support.",
+      "enableReasoning": "Enable reasoning for this model"
     },
     "usage": {
       "in": "Input",
@@ -1987,6 +1991,16 @@
       "today": "Today",
       "openStats": "Open usage statistics",
       "footer": "Esc to close · Tab to switch sections"
+    },
+    "toolTrace": {
+      "title": "Tools used ({{count}})"
+    },
+    "approval": {
+      "title": "Approve AI action",
+      "diff": "Changes: {{path}}",
+      "newFile": "New file: {{path}}",
+      "reject": "Reject",
+      "approve": "Approve"
     }
   },
   "preambles": {

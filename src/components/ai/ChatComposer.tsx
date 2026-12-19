@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
@@ -7,7 +7,6 @@ import {
   NumberInput,
   Popover,
   Progress,
-  SegmentedControl,
   Switch,
   TextInput,
   Textarea,
@@ -37,6 +36,7 @@ import {
   PROVIDER_DEFINITIONS,
   ProviderDefinition,
 } from "../../services/aiProviders";
+import { resolveEffectiveEffort } from "../../services/effortCapabilities";
 import {
   ContextUsage,
   dateKey,
@@ -57,7 +57,9 @@ import {
   toErrorMessage,
 } from "../../services/providerService";
 import { useAIStore } from "../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import { ProviderIcon } from "./settings/ProviderIcon";
+import { EffortLevelSelector } from "./EffortLevelSelector";
 import styles from "./ChatPanel.module.css";
 
 export interface ModelOptionGroup {
@@ -86,9 +88,50 @@ interface ChatComposerProps {
   onOpenSettings?: (target?: "providers" | "usage") => void;
 }
 
+interface PickerStoreState {
+  provider: string;
+  providerConfigs: ReturnType<typeof useAIStore.getState>["providerConfigs"];
+  keyStatus: ReturnType<typeof useAIStore.getState>["keyStatus"];
+  legacySecrets: ReturnType<typeof useAIStore.getState>["legacySecrets"];
+  modelOverrides: ReturnType<typeof useAIStore.getState>["modelOverrides"];
+  providerModels: ReturnType<typeof useAIStore.getState>["providerModels"];
+  recentModels: ReturnType<typeof useAIStore.getState>["recentModels"];
+  favoriteModels: string[];
+  conversations: ReturnType<typeof useAIStore.getState>["conversations"];
+  activeConversationId: string | null;
+  usageDaily: ReturnType<typeof useAIStore.getState>["usageDaily"];
+  toggleFavoriteModel: ReturnType<typeof useAIStore.getState>["toggleFavoriteModel"];
+}
+
 function cleanModelName(name: string): string {
   const separator = name.indexOf(": ");
   return (separator >= 0 ? name.slice(separator + 2) : name).trim();
+}
+
+function modelDisplayName(
+  providerId: string,
+  entry: ProviderModelEntry,
+  mockLabel: string,
+): string {
+  if (entry.name?.trim()) return cleanModelName(entry.name);
+  if (providerId === "mock") return mockLabel;
+  return entry.id;
+}
+
+function resolveContextBadgeLabel(
+  providerId: string,
+  entry: ProviderModelEntry,
+  modelOverrides: PickerStoreState["modelOverrides"],
+): string | null {
+  const direct = formatContextBadge(entry.contextWindow);
+  if (direct) return direct;
+  const info = resolveModelInfo(
+    providerId,
+    entry.id,
+    modelOverrides[modelOverrideKey(providerId, entry.id)],
+    entry,
+  );
+  return formatContextBadge(info.contextWindow);
 }
 
 function formatContextBadge(tokens?: number | null): string | null {
@@ -104,23 +147,131 @@ function formatContextBadge(tokens?: number | null): string | null {
   return String(tokens);
 }
 
-export const ChatComposer: React.FC<ChatComposerProps> = ({
-  input,
-  onInputChange,
-  onSend,
-  loading,
-  modelValue,
-  modelOptions,
+interface ModelPickerRowProps {
+  providerId: string;
+  entry: ProviderModelEntry;
+  isSelected: boolean;
+  isFavorite: boolean;
+  modelOverrides: PickerStoreState["modelOverrides"];
+  onSelect: (providerId: string, modelId: string) => void;
+  onToggleFavorite: (key: string) => void;
+}
+
+const ModelPickerRow: React.FC<ModelPickerRowProps> = React.memo(
+  ({
+    providerId,
+    entry,
+    isSelected,
+    isFavorite,
+    modelOverrides,
+    onSelect,
+    onToggleFavorite,
+  }) => {
+    const { t } = useTranslation();
+    const favoriteKey = modelOverrideKey(providerId, entry.id);
+    const displayName = modelDisplayName(providerId, entry, t("ai.provider.mock"));
+    const contextBadge = resolveContextBadgeLabel(
+      providerId,
+      entry,
+      modelOverrides,
+    );
+
+    return (
+      <div
+        className={`${styles.pickerModelItem} ${
+          isSelected ? styles.pickerModelItemActive : ""
+        }`}
+      >
+        <button
+          type="button"
+          className={styles.pickerModelMain}
+          onClick={() => onSelect(providerId, entry.id)}
+          aria-label={`${displayName}${contextBadge ? `, ${contextBadge}` : ""}${
+            isSelected ? `, ${t("ai.picker.selected")}` : ""
+          }`}
+        >
+          <span className={styles.pickerModelIcon} aria-hidden="true">
+            <ProviderIcon providerId={providerId} size={13} />
+          </span>
+          <span className={styles.pickerModelName}>{displayName}</span>
+          {contextBadge && (
+            <span className={styles.pickerModelContext}>{contextBadge}</span>
+          )}
+          {isSelected && (
+            <IconCheck
+              size={13}
+              className={styles.pickerModelCheck}
+              aria-hidden="true"
+            />
+          )}
+        </button>
+        {providerId !== "mock" && (
+          <button
+            type="button"
+            className={`${styles.pickerStarButton} ${
+              isFavorite ? styles.pickerStarButtonActive : ""
+            }`}
+            onClick={() => onToggleFavorite(favoriteKey)}
+            aria-label={
+              isFavorite
+                ? t("ai.picker.removeFavorite", { model: displayName })
+                : t("ai.picker.addFavorite", { model: displayName })
+            }
+            aria-pressed={isFavorite}
+          >
+            {isFavorite ? (
+              <IconStarFilled size={12} aria-hidden="true" />
+            ) : (
+              <IconStar size={12} aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
+    );
+  },
+);
+ModelPickerRow.displayName = "ModelPickerRow";
+
+interface ChatComposerPickerProps {
+  opened: boolean;
+  tab: PickerTab;
+  onTabChange: (tab: PickerTab) => void;
+  activeProviderId: string;
+  activeModelId: string;
+  selectedLabel: string;
+  onModelChange: (value: string | null) => void;
+  contextUsage?: ContextUsage;
+  contextDanger: boolean;
+  contextWarn: boolean;
+  generation?: GenerationSettings;
+  modelInfo?: ModelInfo;
+  onGenerationChange?: (patch: Partial<GenerationSettings>) => void;
+  onCompact?: () => void;
+  canCompact: boolean;
+  compacting: boolean;
+  onOpenSettings?: (target?: "providers" | "usage") => void;
+  onRequestClose: () => void;
+}
+
+const ChatComposerPicker: React.FC<ChatComposerPickerProps> = ({
+  opened,
+  tab,
+  onTabChange,
+  activeProviderId,
+  activeModelId,
+  selectedLabel,
   onModelChange,
-  textareaRef,
   contextUsage,
+  contextDanger,
+  contextWarn,
   generation,
   modelInfo,
   onGenerationChange,
   onCompact,
-  canCompact = false,
-  compacting = false,
+  canCompact,
+  compacting,
   onOpenSettings,
+  onRequestClose,
 }) => {
   const { t } = useTranslation();
   const {
@@ -136,53 +287,39 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     activeConversationId,
     usageDaily,
     toggleFavoriteModel,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state): PickerStoreState => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      keyStatus: state.keyStatus,
+      legacySecrets: state.legacySecrets,
+      modelOverrides: state.modelOverrides,
+      providerModels: state.providerModels,
+      recentModels: state.recentModels,
+      favoriteModels: state.favoriteModels,
+      conversations: state.conversations,
+      activeConversationId: state.activeConversationId,
+      usageDaily: state.usageDaily,
+      toggleFavoriteModel: state.toggleFavoriteModel,
+    })),
+  );
 
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerTab, setPickerTab] = useState<PickerTab>("models");
   const [modelQuery, setModelQuery] = useState("");
   const [loadingProviders, setLoadingProviders] = useState<
     Record<string, boolean>
   >({});
   const attemptedRefreshRef = useRef<Set<string>>(new Set());
 
-  const canSend = Boolean(input.trim()) && !loading;
-  const contextDanger =
-    (contextUsage?.percent ?? 0) >= 90 || contextUsage?.overLimit;
-  const contextWarn = !contextDanger && (contextUsage?.percent ?? 0) >= 75;
-
-  const contextLabel = contextUsage
-    ? contextUsage.limitTokens !== undefined
-      ? `${formatTokenCount(contextUsage.usedTokens)} / ${formatTokenCount(
-          contextUsage.limitTokens,
-        )}`
-      : `${contextUsage.estimated ? "~" : ""}${formatTokenCount(
-          contextUsage.usedTokens,
-        )}`
-    : "";
-
-  const separator = modelValue.indexOf(":");
-  const activeProviderId =
-    separator >= 0 ? modelValue.slice(0, separator) : provider;
-  const activeModelId = separator >= 0 ? modelValue.slice(separator + 1) : modelValue;
-  const activeDefinition = getProviderDefinition(activeProviderId);
-  const activeConfig = providerConfigs[activeProviderId];
-  const cachedActiveModel = providerModels[activeProviderId]?.models.find(
-    (entry) => entry.id === activeModelId,
+  const effortCapabilities = modelInfo?.effortCapabilities;
+  const effectiveEffort =
+    generation && effortCapabilities
+      ? resolveEffectiveEffort(generation.effort, effortCapabilities)
+      : "auto";
+  const effortActive = Boolean(
+    effortCapabilities?.supported &&
+      effectiveEffort !== "auto" &&
+      effectiveEffort !== "off",
   );
-  const selectedLabel =
-    (cachedActiveModel?.name && cleanModelName(cachedActiveModel.name)) ||
-    modelOptions
-      .flatMap((group) => group.items)
-      .find((item) => item.value === modelValue)?.label ||
-    (activeModelId || (activeDefinition
-      ? getProviderDisplayName(activeDefinition, t, activeConfig)
-      : activeProviderId));
-
-  const thinkingActive =
-    generation !== undefined &&
-    generation.effort !== "auto" &&
-    generation.effort !== "off";
 
   const isProviderConnected = (definition: ProviderDefinition): boolean => {
     if (definition.id === "mock") {
@@ -201,10 +338,6 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     return Boolean(providerConfigs[definition.id]) && hasKey;
   };
 
-  const connectedDefinitions = PROVIDER_DEFINITIONS.filter(
-    isProviderConnected,
-  );
-
   const refreshModels = async (providerId: string) => {
     setLoadingProviders((prev) => ({ ...prev, [providerId]: true }));
     try {
@@ -222,11 +355,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   };
 
   useEffect(() => {
-    if (!pickerOpen) {
+    if (!opened) {
       attemptedRefreshRef.current.clear();
       return;
     }
-    if (pickerTab !== "models") return;
+    if (tab !== "models") return;
     const now = Date.now();
     for (const definition of PROVIDER_DEFINITIONS) {
       if (!isProviderConnected(definition)) continue;
@@ -244,8 +377,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    pickerOpen,
-    pickerTab,
+    opened,
+    tab,
     providerModels,
     providerConfigs,
     keyStatus,
@@ -254,33 +387,18 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     loadingProviders,
   ]);
 
-  const handleSelectModel = (providerId: string, modelId: string) => {
-    onModelChange(`${providerId}:${modelId}`);
-    setPickerOpen(false);
-  };
+  const handleSelectModel = useCallback(
+    (providerId: string, modelId: string) => {
+      onModelChange(`${providerId}:${modelId}`);
+      onRequestClose();
+    },
+    [onModelChange, onRequestClose],
+  );
 
   const getModelDisplayName = (
     providerId: string,
     entry: ProviderModelEntry,
-  ): string => {
-    if (entry.name?.trim()) return cleanModelName(entry.name);
-    if (providerId === "mock") return t("ai.provider.mock");
-    return entry.id;
-  };
-
-  const getModelContextLabel = (
-    providerId: string,
-    entry: ProviderModelEntry,
-  ): string | null => {
-    const direct = formatContextBadge(entry.contextWindow);
-    if (direct) return direct;
-    const info = resolveModelInfo(
-      providerId,
-      entry.id,
-      modelOverrides[modelOverrideKey(providerId, entry.id)],
-    );
-    return formatContextBadge(info.contextWindow);
-  };
+  ): string => modelDisplayName(providerId, entry, t("ai.provider.mock"));
 
   const modelEntriesFor = (
     definition: ProviderDefinition,
@@ -319,7 +437,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   };
 
   const recentEntries = useMemo(() => {
-    if (normalizedQuery) return [];
+    if (tab !== "models" || normalizedQuery) return [];
     return recentModels
       .map((entry) => {
         const definition = getProviderDefinition(entry.providerId);
@@ -345,9 +463,13 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         } => entry !== null,
       )
       .slice(0, 5);
-  }, [recentModels, providerModels, normalizedQuery]);
+  }, [recentModels, providerModels, normalizedQuery, tab]);
 
   const filteredGroups = useMemo(() => {
+    if (tab !== "models") return [];
+    const connectedDefinitions = PROVIDER_DEFINITIONS.filter(
+      isProviderConnected,
+    );
     return connectedDefinitions
       .map((definition) => ({
         definition,
@@ -366,9 +488,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     modelOverrides,
     normalizedQuery,
     t,
+    tab,
   ]);
 
   const conversationStats = useMemo(() => {
+    if (tab !== "stats" || !opened) return null;
     const conversation = conversations.find(
       (item) => item.id === activeConversationId,
     );
@@ -434,6 +558,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
       todayCostUsd,
     };
   }, [
+    tab,
+    opened,
     conversations,
     activeConversationId,
     provider,
@@ -441,72 +567,6 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     modelOverrides,
     usageDaily,
   ]);
-
-  const renderModelRow = (
-    providerId: string,
-    entry: ProviderModelEntry,
-  ) => {
-    const isSelected =
-      providerId === activeProviderId && entry.id === activeModelId;
-    const favoriteKey = modelOverrideKey(providerId, entry.id);
-    const isFavorite = favoriteModels.includes(favoriteKey);
-    const displayName = getModelDisplayName(providerId, entry);
-    const contextBadge = getModelContextLabel(providerId, entry);
-
-    return (
-      <div
-        key={`${providerId}::${entry.id}`}
-        className={`${styles.pickerModelItem} ${
-          isSelected ? styles.pickerModelItemActive : ""
-        }`}
-      >
-        <button
-          type="button"
-          className={styles.pickerModelMain}
-          onClick={() => handleSelectModel(providerId, entry.id)}
-          aria-label={`${displayName}${contextBadge ? `, ${contextBadge}` : ""}${
-            isSelected ? `, ${t("ai.picker.selected")}` : ""
-          }`}
-        >
-          <span className={styles.pickerModelIcon} aria-hidden="true">
-            <ProviderIcon providerId={providerId} size={13} />
-          </span>
-          <span className={styles.pickerModelName}>{displayName}</span>
-          {contextBadge && (
-            <span className={styles.pickerModelContext}>{contextBadge}</span>
-          )}
-          {isSelected && (
-            <IconCheck
-              size={13}
-              className={styles.pickerModelCheck}
-              aria-hidden="true"
-            />
-          )}
-        </button>
-        {providerId !== "mock" && (
-          <button
-            type="button"
-            className={`${styles.pickerStarButton} ${
-              isFavorite ? styles.pickerStarButtonActive : ""
-            }`}
-            onClick={() => toggleFavoriteModel(favoriteKey)}
-            aria-label={
-              isFavorite
-                ? t("ai.picker.removeFavorite", { model: displayName })
-                : t("ai.picker.addFavorite", { model: displayName })
-            }
-            aria-pressed={isFavorite}
-          >
-            {isFavorite ? (
-              <IconStarFilled size={12} aria-hidden="true" />
-            ) : (
-              <IconStar size={12} aria-hidden="true" />
-            )}
-          </button>
-        )}
-      </div>
-    );
-  };
 
   const renderModelsTab = () => (
     <>
@@ -525,7 +585,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           type="button"
           className={styles.pickerAddProvider}
           onClick={() => {
-            setPickerOpen(false);
+            onRequestClose();
             onOpenSettings?.("providers");
           }}
         >
@@ -540,9 +600,23 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             <div className={styles.pickerSectionLabel}>
               {t("ai.picker.recent")}
             </div>
-            {recentEntries.map((entry) =>
-              renderModelRow(entry.providerId, entry.model),
-            )}
+            {recentEntries.map((entry) => (
+              <ModelPickerRow
+                key={`${entry.providerId}::${entry.model.id}`}
+                providerId={entry.providerId}
+                entry={entry.model}
+                isSelected={
+                  entry.providerId === activeProviderId &&
+                  entry.model.id === activeModelId
+                }
+                isFavorite={favoriteModels.includes(
+                  modelOverrideKey(entry.providerId, entry.model.id),
+                )}
+                modelOverrides={modelOverrides}
+                onSelect={handleSelectModel}
+                onToggleFavorite={toggleFavoriteModel}
+              />
+            ))}
           </div>
         )}
 
@@ -591,9 +665,23 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   {t("ai.picker.loadingModels")}
                 </div>
               )}
-              {entries.map((entry) =>
-                renderModelRow(definition.id, entry),
-              )}
+              {entries.map((entry) => (
+                <ModelPickerRow
+                  key={`${definition.id}::${entry.id}`}
+                  providerId={definition.id}
+                  entry={entry}
+                  isSelected={
+                    definition.id === activeProviderId &&
+                    entry.id === activeModelId
+                  }
+                  isFavorite={favoriteModels.includes(
+                    modelOverrideKey(definition.id, entry.id),
+                  )}
+                  modelOverrides={modelOverrides}
+                  onSelect={handleSelectModel}
+                  onToggleFavorite={toggleFavoriteModel}
+                />
+              ))}
             </div>
           );
         })}
@@ -619,6 +707,22 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         </div>
       );
     }
+    const capabilities = modelInfo.effortCapabilities;
+    const effective = resolveEffectiveEffort(
+      generation.effort,
+      capabilities,
+    );
+    const thinkingActive =
+      capabilities.supported && effective !== "auto" && effective !== "off";
+    const overrideKey = modelOverrideKey(activeProviderId, activeModelId);
+    const enableReasoning = () => {
+      const existing = modelOverrides[overrideKey] ?? {};
+      useAIStore.getState().setModelOverride(overrideKey, {
+        ...existing,
+        supportsReasoning: true,
+      });
+    };
+
     return (
       <div className={styles.pickerBody}>
         <div className={styles.pickerPaneTitle}>
@@ -627,9 +731,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         <div className={styles.pickerHint}>
           {activeModelId || selectedLabel}
           <span className={styles.pickerModelContext}>
-            {getModelContextLabel(activeProviderId, {
-              id: activeModelId,
-            }) ?? ""}
+            {resolveContextBadgeLabel(
+              activeProviderId,
+              { id: activeModelId },
+              modelOverrides,
+            ) ?? ""}
           </span>
         </div>
 
@@ -637,38 +743,47 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           <span className={styles.popoverLabel}>
             {t("ai.generation.effort")}
           </span>
-          <SegmentedControl
-            size="xs"
-            fullWidth
-            radius="md"
-            disabled={!modelInfo.supportsReasoning}
-            value={generation.effort}
-            onChange={(value) =>
-              onGenerationChange({ effort: value as EffortLevel })
-            }
-            data={[
-              { label: t("ai.effort.auto"), value: "auto" },
-              { label: t("ai.effort.off"), value: "off" },
-              { label: t("ai.effort.low"), value: "low" },
-              { label: t("ai.effort.medium"), value: "medium" },
-              { label: t("ai.effort.high"), value: "high" },
-            ]}
-          />
-          <span className={styles.popoverHint}>
-            {modelInfo.supportsReasoning
-              ? t("ai.settings.modelBehavior.effortHint")
-              : t("ai.generation.unsupportedEffort")}
-          </span>
+          {capabilities.supported ? (
+            <>
+              <EffortLevelSelector
+                levels={capabilities.levels}
+                value={effective}
+                onChange={(value) =>
+                  onGenerationChange({ effort: value as EffortLevel })
+                }
+                ariaLabel={t("ai.generation.effort")}
+              />
+              <span className={styles.popoverHint}>
+                {t("ai.settings.modelBehavior.effortHint")}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className={styles.popoverHint}>
+                {t("ai.generation.unsupportedEffort")}
+              </span>
+              {activeModelId.trim() && (
+                <Button
+                  size="xs"
+                  variant="light"
+                  fullWidth
+                  onClick={enableReasoning}
+                >
+                  {t("ai.generation.enableReasoning")}
+                </Button>
+              )}
+            </>
+          )}
         </div>
 
-        {modelInfo.supportsThinkingBudget &&
-          modelInfo.supportsReasoning &&
+        {capabilities.supportsThinkingBudget &&
+          capabilities.supported &&
           thinkingActive && (
             <NumberInput
               size="xs"
               label={t("ai.generation.thinkingBudget")}
               placeholder="4096"
-              min={1024}
+              min={Math.max(1024, capabilities.minThinkingBudget)}
               step={1024}
               value={generation.thinkingBudget ?? ""}
               onChange={(value) =>
@@ -806,133 +921,318 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     );
   };
 
-  const renderStatsTab = () => (
-    <div className={styles.pickerBody}>
-      <div className={styles.pickerPaneTitle}>{t("ai.picker.statsTitle")}</div>
-      <div className={styles.pickerSectionLabel}>
-        {t("ai.picker.thisConversation")}
-      </div>
-      <div className={styles.pickerStatGrid}>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>{t("ai.settings.usage.requests")}</span>
-          <span className={styles.pickerStatValue}>
-            {conversationStats.requests}
-          </span>
+  const renderStatsTab = () => {
+    if (!conversationStats) return null;
+    return (
+      <div className={styles.pickerBody}>
+        <div className={styles.pickerPaneTitle}>{t("ai.picker.statsTitle")}</div>
+        <div className={styles.pickerSectionLabel}>
+          {t("ai.picker.thisConversation")}
         </div>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>{t("ai.settings.usage.totalTokens")}</span>
-          <span className={styles.pickerStatValue}>
-            {formatTokenCount(conversationStats.totalTokens)}
-          </span>
+        <div className={styles.pickerStatGrid}>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>{t("ai.settings.usage.requests")}</span>
+            <span className={styles.pickerStatValue}>
+              {conversationStats.requests}
+            </span>
+          </div>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>{t("ai.settings.usage.totalTokens")}</span>
+            <span className={styles.pickerStatValue}>
+              {formatTokenCount(conversationStats.totalTokens)}
+            </span>
+          </div>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>
+              {t("ai.settings.usage.estimatedCost")}
+            </span>
+            <span className={styles.pickerStatValue}>
+              {conversationStats.costUsd > 0
+                ? `~${formatUsd(conversationStats.costUsd)}`
+                : "—"}
+            </span>
+          </div>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>{t("ai.settings.usage.avgLatency")}</span>
+            <span className={styles.pickerStatValue}>
+              {conversationStats.requests > 0
+                ? `${(conversationStats.avgLatencyMs / 1000).toFixed(1)}s`
+                : "—"}
+            </span>
+          </div>
         </div>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>
-            {t("ai.settings.usage.estimatedCost")}
-          </span>
-          <span className={styles.pickerStatValue}>
-            {conversationStats.costUsd > 0
-              ? `~${formatUsd(conversationStats.costUsd)}`
-              : "—"}
-          </span>
-        </div>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>{t("ai.settings.usage.avgLatency")}</span>
-          <span className={styles.pickerStatValue}>
-            {conversationStats.requests > 0
-              ? `${(conversationStats.avgLatencyMs / 1000).toFixed(1)}s`
-              : "—"}
-          </span>
-        </div>
-      </div>
 
-      {conversationStats.lastUsage && (
-        <div className={styles.pickerUsageDetail}>
-          <div className={styles.pickerSectionLabel}>
-            {t("ai.picker.lastResponse")}
-          </div>
-          <div className={styles.popoverRow}>
-            <span className={styles.popoverLabel}>{t("ai.usage.in")}</span>
-            <span className={styles.popoverValue}>
-              {formatTokenCount(conversationStats.lastUsage.promptTokens ?? 0)}
-            </span>
-          </div>
-          <div className={styles.popoverRow}>
-            <span className={styles.popoverLabel}>{t("ai.usage.out")}</span>
-            <span className={styles.popoverValue}>
-              {formatTokenCount(
-                conversationStats.lastUsage.completionTokens ?? 0,
-              )}
-            </span>
-          </div>
-          {(conversationStats.lastUsage.reasoningTokens ?? 0) > 0 && (
+        {conversationStats.lastUsage && (
+          <div className={styles.pickerUsageDetail}>
+            <div className={styles.pickerSectionLabel}>
+              {t("ai.picker.lastResponse")}
+            </div>
             <div className={styles.popoverRow}>
-              <span className={styles.popoverLabel}>
-                {t("ai.usage.thinking")}
+              <span className={styles.popoverLabel}>{t("ai.usage.in")}</span>
+              <span className={styles.popoverValue}>
+                {formatTokenCount(conversationStats.lastUsage.promptTokens ?? 0)}
               </span>
+            </div>
+            <div className={styles.popoverRow}>
+              <span className={styles.popoverLabel}>{t("ai.usage.out")}</span>
               <span className={styles.popoverValue}>
                 {formatTokenCount(
-                  conversationStats.lastUsage.reasoningTokens ?? 0,
+                  conversationStats.lastUsage.completionTokens ?? 0,
                 )}
               </span>
             </div>
-          )}
-          {(conversationStats.lastUsage.cachedTokens ?? 0) > 0 && (
-            <div className={styles.popoverRow}>
-              <span className={styles.popoverLabel}>
-                {t("ai.usage.cached")}
-              </span>
-              <span className={styles.popoverValue}>
-                {formatTokenCount(
-                  conversationStats.lastUsage.cachedTokens ?? 0,
-                )}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
+            {(conversationStats.lastUsage.reasoningTokens ?? 0) > 0 && (
+              <div className={styles.popoverRow}>
+                <span className={styles.popoverLabel}>
+                  {t("ai.usage.thinking")}
+                </span>
+                <span className={styles.popoverValue}>
+                  {formatTokenCount(
+                    conversationStats.lastUsage.reasoningTokens ?? 0,
+                  )}
+                </span>
+              </div>
+            )}
+            {(conversationStats.lastUsage.cachedTokens ?? 0) > 0 && (
+              <div className={styles.popoverRow}>
+                <span className={styles.popoverLabel}>
+                  {t("ai.usage.cached")}
+                </span>
+                <span className={styles.popoverValue}>
+                  {formatTokenCount(
+                    conversationStats.lastUsage.cachedTokens ?? 0,
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
-      <div className={styles.pickerSectionLabel}>{t("ai.picker.today")}</div>
-      <div className={styles.pickerStatGrid}>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>{t("ai.settings.usage.requests")}</span>
-          <span className={styles.pickerStatValue}>
-            {conversationStats.todayRequests}
-          </span>
+        <div className={styles.pickerSectionLabel}>{t("ai.picker.today")}</div>
+        <div className={styles.pickerStatGrid}>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>{t("ai.settings.usage.requests")}</span>
+            <span className={styles.pickerStatValue}>
+              {conversationStats.todayRequests}
+            </span>
+          </div>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>{t("ai.settings.usage.totalTokens")}</span>
+            <span className={styles.pickerStatValue}>
+              {formatTokenCount(conversationStats.todayTokens)}
+            </span>
+          </div>
+          <div className={styles.pickerStatCard}>
+            <span className={styles.statLabel}>
+              {t("ai.settings.usage.estimatedCost")}
+            </span>
+            <span className={styles.pickerStatValue}>
+              {conversationStats.todayCostUsd > 0
+                ? `~${formatUsd(conversationStats.todayCostUsd)}`
+                : "—"}
+            </span>
+          </div>
         </div>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>{t("ai.settings.usage.totalTokens")}</span>
-          <span className={styles.pickerStatValue}>
-            {formatTokenCount(conversationStats.todayTokens)}
-          </span>
-        </div>
-        <div className={styles.pickerStatCard}>
-          <span className={styles.statLabel}>
-            {t("ai.settings.usage.estimatedCost")}
-          </span>
-          <span className={styles.pickerStatValue}>
-            {conversationStats.todayCostUsd > 0
-              ? `~${formatUsd(conversationStats.todayCostUsd)}`
-              : "—"}
-          </span>
-        </div>
+
+        <Button
+          size="xs"
+          variant="light"
+          fullWidth
+          mt="sm"
+          leftSection={<IconChartBar size={13} />}
+          onClick={() => {
+            onRequestClose();
+            onOpenSettings?.("usage");
+          }}
+        >
+          {t("ai.picker.openStats")}
+        </Button>
+        <div className={styles.popoverHint}>{t("ai.settings.usage.costHint")}</div>
       </div>
+    );
+  };
 
-      <Button
-        size="xs"
-        variant="light"
-        fullWidth
-        mt="sm"
-        leftSection={<IconChartBar size={13} />}
-        onClick={() => {
-          setPickerOpen(false);
-          onOpenSettings?.("usage");
-        }}
+  return (
+    <div className={styles.picker}>
+      <div
+        className={styles.pickerRail}
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label={t("ai.picker.tabsLabel")}
       >
-        {t("ai.picker.openStats")}
-      </Button>
-      <div className={styles.popoverHint}>{t("ai.settings.usage.costHint")}</div>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "models"}
+          aria-label={t("ai.picker.tabs.models")}
+          title={t("ai.picker.tabs.models")}
+          className={`${styles.pickerRailButton} ${
+            tab === "models" ? styles.pickerRailButtonActive : ""
+          }`}
+          onClick={() => onTabChange("models")}
+        >
+          <IconRobot size={15} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "effort"}
+          aria-label={t("ai.picker.tabs.effort")}
+          title={
+            effortCapabilities?.supported
+              ? `${t("ai.picker.tabs.effort")} · ${t(
+                  `ai.effort.${effectiveEffort}`,
+                )}`
+              : t("ai.picker.tabs.effort")
+          }
+          className={`${styles.pickerRailButton} ${
+            tab === "effort" ? styles.pickerRailButtonActive : ""
+          } ${effortActive ? styles.pickerRailButtonOn : ""}`}
+          data-effort-active={effortActive ? "true" : "false"}
+          onClick={() => onTabChange("effort")}
+        >
+          <IconBrain size={15} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "context"}
+          aria-label={t("ai.picker.tabs.context")}
+          title={t("ai.picker.tabs.context")}
+          className={`${styles.pickerRailButton} ${
+            tab === "context" ? styles.pickerRailButtonActive : ""
+          }`}
+          onClick={() => onTabChange("context")}
+        >
+          <IconGauge size={15} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "stats"}
+          aria-label={t("ai.picker.tabs.stats")}
+          title={t("ai.picker.tabs.stats")}
+          className={`${styles.pickerRailButton} ${
+            tab === "stats" ? styles.pickerRailButtonActive : ""
+          }`}
+          onClick={() => onTabChange("stats")}
+        >
+          <IconChartBar size={15} aria-hidden="true" />
+        </button>
+        <div className={styles.pickerRailSpacer} />
+        <button
+          type="button"
+          className={styles.pickerRailButton}
+          aria-label={t("ai.picker.tabs.providers")}
+          title={t("ai.picker.tabs.providers")}
+          onClick={() => {
+            onRequestClose();
+            onOpenSettings?.("providers");
+          }}
+        >
+          <IconPlugConnected size={15} aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className={styles.pickerMain} role="tabpanel">
+        {tab === "models" && renderModelsTab()}
+        {tab === "effort" && renderEffortTab()}
+        {tab === "context" && renderContextTab()}
+        {tab === "stats" && renderStatsTab()}
+        <div className={styles.pickerFooter}>{t("ai.picker.footer")}</div>
+      </div>
     </div>
   );
+};
+ChatComposerPicker.displayName = "ChatComposerPicker";
+
+export const ChatComposer: React.FC<ChatComposerProps> = ({
+  input,
+  onInputChange,
+  onSend,
+  loading,
+  modelValue,
+  modelOptions,
+  onModelChange,
+  textareaRef,
+  contextUsage,
+  generation,
+  modelInfo,
+  onGenerationChange,
+  onCompact,
+  canCompact = false,
+  compacting = false,
+  onOpenSettings,
+}) => {
+  const { t } = useTranslation();
+  const { provider, providerConfigs, providerModels } = useAIStore(
+    useShallow((state) => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      providerModels: state.providerModels,
+    })),
+  );
+
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<PickerTab>("models");
+
+  const canSend = Boolean(input.trim()) && !loading;
+  const contextDanger = Boolean(
+    (contextUsage?.percent ?? 0) >= 90 || contextUsage?.overLimit,
+  );
+  const contextWarn =
+    !contextDanger && (contextUsage?.percent ?? 0) >= 75;
+
+  const contextLabel = contextUsage
+    ? contextUsage.limitTokens !== undefined
+      ? `${formatTokenCount(contextUsage.usedTokens)} / ${formatTokenCount(
+          contextUsage.limitTokens,
+        )}`
+      : `${contextUsage.estimated ? "~" : ""}${formatTokenCount(
+          contextUsage.usedTokens,
+        )}`
+    : "";
+
+  const separator = modelValue.indexOf(":");
+  const activeProviderId =
+    separator >= 0 ? modelValue.slice(0, separator) : provider;
+  const activeModelId =
+    separator >= 0 ? modelValue.slice(separator + 1) : modelValue;
+
+  const selectedLabel = useMemo(() => {
+    const cachedActiveModel = providerModels[activeProviderId]?.models.find(
+      (entry) => entry.id === activeModelId,
+    );
+    const cachedName = cachedActiveModel?.name
+      ? cleanModelName(cachedActiveModel.name)
+      : "";
+    if (cachedName) return cachedName;
+    const optionLabel = modelOptions
+      .flatMap((group) => group.items)
+      .find((item) => item.value === modelValue)?.label;
+    if (optionLabel) return optionLabel;
+    if (activeModelId) return activeModelId;
+    const definition = getProviderDefinition(activeProviderId);
+    return definition
+      ? getProviderDisplayName(
+          definition,
+          t,
+          providerConfigs[activeProviderId],
+        )
+      : activeProviderId;
+  }, [
+    activeProviderId,
+    activeModelId,
+    modelValue,
+    providerModels,
+    modelOptions,
+    providerConfigs,
+    t,
+  ]);
+
+  const handleClosePicker = useCallback(() => {
+    setPickerOpen(false);
+  }, []);
 
   return (
     <div className={styles.composer}>
@@ -1022,90 +1322,26 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               w={370}
               maw="calc(100vw - 24px)"
             >
-              <div className={styles.picker}>
-                <div
-                  className={styles.pickerRail}
-                  role="tablist"
-                  aria-orientation="vertical"
-                  aria-label={t("ai.picker.tabsLabel")}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={pickerTab === "models"}
-                    aria-label={t("ai.picker.tabs.models")}
-                    title={t("ai.picker.tabs.models")}
-                    className={`${styles.pickerRailButton} ${
-                      pickerTab === "models" ? styles.pickerRailButtonActive : ""
-                    }`}
-                    onClick={() => setPickerTab("models")}
-                  >
-                    <IconRobot size={15} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={pickerTab === "effort"}
-                    aria-label={t("ai.picker.tabs.effort")}
-                    title={t("ai.picker.tabs.effort")}
-                    className={`${styles.pickerRailButton} ${
-                      pickerTab === "effort" ? styles.pickerRailButtonActive : ""
-                    }`}
-                    onClick={() => setPickerTab("effort")}
-                  >
-                    <IconBrain size={15} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={pickerTab === "context"}
-                    aria-label={t("ai.picker.tabs.context")}
-                    title={t("ai.picker.tabs.context")}
-                    className={`${styles.pickerRailButton} ${
-                      pickerTab === "context" ? styles.pickerRailButtonActive : ""
-                    }`}
-                    onClick={() => setPickerTab("context")}
-                  >
-                    <IconGauge size={15} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={pickerTab === "stats"}
-                    aria-label={t("ai.picker.tabs.stats")}
-                    title={t("ai.picker.tabs.stats")}
-                    className={`${styles.pickerRailButton} ${
-                      pickerTab === "stats" ? styles.pickerRailButtonActive : ""
-                    }`}
-                    onClick={() => setPickerTab("stats")}
-                  >
-                    <IconChartBar size={15} aria-hidden="true" />
-                  </button>
-                  <div className={styles.pickerRailSpacer} />
-                  <button
-                    type="button"
-                    className={styles.pickerRailButton}
-                    aria-label={t("ai.picker.tabs.providers")}
-                    title={t("ai.picker.tabs.providers")}
-                    onClick={() => {
-                      setPickerOpen(false);
-                      onOpenSettings?.("providers");
-                    }}
-                  >
-                    <IconPlugConnected size={15} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <div className={styles.pickerMain} role="tabpanel">
-                  {pickerTab === "models" && renderModelsTab()}
-                  {pickerTab === "effort" && renderEffortTab()}
-                  {pickerTab === "context" && renderContextTab()}
-                  {pickerTab === "stats" && renderStatsTab()}
-                  <div className={styles.pickerFooter}>
-                    {t("ai.picker.footer")}
-                  </div>
-                </div>
-              </div>
+              <ChatComposerPicker
+                opened={pickerOpen}
+                tab={pickerTab}
+                onTabChange={setPickerTab}
+                activeProviderId={activeProviderId}
+                activeModelId={activeModelId}
+                selectedLabel={selectedLabel}
+                onModelChange={onModelChange}
+                contextUsage={contextUsage}
+                contextDanger={contextDanger}
+                contextWarn={contextWarn}
+                generation={generation}
+                modelInfo={modelInfo}
+                onGenerationChange={onGenerationChange}
+                onCompact={onCompact}
+                canCompact={canCompact}
+                compacting={compacting}
+                onOpenSettings={onOpenSettings}
+                onRequestClose={handleClosePicker}
+              />
             </Popover.Dropdown>
           </Popover>
 

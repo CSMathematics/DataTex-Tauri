@@ -35,3 +35,5 @@ Stoicheia project/
 
 # Generated local architecture-audit output
 graphify-out/
+
+dist-smoke/

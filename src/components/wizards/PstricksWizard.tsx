@@ -20,29 +20,48 @@ import { faCogs, faCode } from "@fortawesome/free-solid-svg-icons";
 interface PstricksWizardProps {
   onInsert: (code: string) => void;
   onChange: (code: string) => void;
+  prefill?: Record<string, unknown>;
 }
 
 export const PstricksWizard: React.FC<PstricksWizardProps> = ({
   onInsert,
   onChange,
+  prefill,
 }) => {
-  const [activeTab, setActiveTab] = useState<string>("config");
+  const p = prefill ?? {};
+  const pStr = (key: string, fallback: string) =>
+    typeof p[key] === "string" ? (p[key] as string) : fallback;
+  const pBool = (key: string, fallback: boolean) =>
+    typeof p[key] === "boolean" ? (p[key] as boolean) : fallback;
+  const pNum = (key: string, fallback: number) => {
+    const value = Number(p[key]);
+    return typeof p[key] === "number" && Number.isFinite(value) ? value : fallback;
+  };
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    pStr("activeTab", "config"),
+  );
 
   // Package Options
-  const [noXcolor, setNoXcolor] = useState(false);
-  const [plain, setPlain] = useState(false);
-  const [customPkgOpts, setCustomPkgOpts] = useState("");
+  const [noXcolor, setNoXcolor] = useState(() => pBool("noXcolor", false));
+  const [plain, setPlain] = useState(() => pBool("plain", false));
+  const [customPkgOpts, setCustomPkgOpts] = useState(() =>
+    pStr("customPkgOpts", ""),
+  );
 
   // Global Settings (\psset)
-  const [unit, setUnit] = useState<number>(1);
-  const [unitType, setUnitType] = useState<string>("cm");
-  const [linewidth, setLinewidth] = useState<number>(0.8);
-  const [linecolor, setLinecolor] = useState<string>("black");
-  const [fillstyle, setFillstyle] = useState<string>("none");
-  const [fillcolor, setFillcolor] = useState<string>("");
+  const [unit, setUnit] = useState<number>(() => pNum("unit", 1));
+  const [unitType, setUnitType] = useState<string>(() => pStr("unitType", "cm"));
+  const [linewidth, setLinewidth] = useState<number>(() => pNum("linewidth", 0.8));
+  const [linecolor, setLinecolor] = useState<string>(() =>
+    pStr("linecolor", "black"),
+  );
+  const [fillstyle, setFillstyle] = useState<string>(() =>
+    pStr("fillstyle", "none"),
+  );
+  const [fillcolor, setFillcolor] = useState<string>(() => pStr("fillcolor", ""));
 
   // Custom \psset additions
-  const [customPsset, setCustomPsset] = useState("");
+  const [customPsset, setCustomPsset] = useState(() => pStr("customPsset", ""));
 
   // Effect to generate code
   useEffect(() => {

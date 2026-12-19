@@ -25,6 +25,7 @@ import {
   ProviderQuota,
 } from "../../../services/providerService";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import { ProviderIcon } from "./ProviderIcon";
 import styles from "./AISettingsPanel.module.css";
 
@@ -66,7 +67,15 @@ export const UsageStatsSettings: React.FC = () => {
     usageDaily,
     conversations,
     clearUsageHistory,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state) => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      usageDaily: state.usageDaily,
+      conversations: state.conversations,
+      clearUsageHistory: state.clearUsageHistory,
+    })),
+  );
 
   const [period, setPeriod] = useState<StatsPeriod>("30d");
   const [quota, setQuota] = useState<ProviderQuota | null>(null);

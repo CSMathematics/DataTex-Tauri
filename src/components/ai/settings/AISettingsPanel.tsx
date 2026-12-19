@@ -22,6 +22,7 @@ import {
 } from "../../../services/aiProviders";
 import { Agent } from "../../../services/agentService";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderBrowser } from "./ProviderBrowser";
 import { ProviderDetail } from "./ProviderDetail";
@@ -75,12 +76,14 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({
       : [{ type: "home" }],
   );
   const [query, setQuery] = useState("");
-  const {
-    provider,
-    providerConfigs,
-    keyStatus,
-    legacySecrets,
-  } = useAIStore();
+  const { provider, providerConfigs, keyStatus, legacySecrets } = useAIStore(
+    useShallow((state) => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      keyStatus: state.keyStatus,
+      legacySecrets: state.legacySecrets,
+    })),
+  );
 
   const currentView = history[history.length - 1];
 

@@ -1,9 +1,8 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Text,
   ActionIcon,
-  ScrollArea,
   Button,
   TextInput,
   Tooltip,
@@ -20,11 +19,40 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { startOfDay, subDays } from "date-fns";
+import { List, type RowComponentProps } from "react-window";
 import { useAIStore, Conversation } from "../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import styles from "./ConversationList.module.css";
 
 interface ConversationListProps {
   onClose?: () => void;
+}
+
+const relativeTimeFormats = new Map<string, Intl.RelativeTimeFormat>();
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+
+const GROUP_ROW_HEIGHT = 28;
+const CONVERSATION_ROW_HEIGHT = 52;
+const DEFAULT_LIST_HEIGHT = 600;
+const OVERSCAN_COUNT = 4;
+
+type ConversationListRow =
+  | { type: "group"; key: string; label: string }
+  | { type: "conversation"; key: string; conversation: Conversation };
+
+interface RowAriaAttributes {
+  role?: React.AriaRole;
+  "aria-posinset"?: number;
+  "aria-setsize"?: number;
+}
+
+function getConversationRowHeight(
+  index: number,
+  props: ConversationListRowProps,
+): number {
+  return props.rows[index]?.type === "group"
+    ? GROUP_ROW_HEIGHT
+    : CONVERSATION_ROW_HEIGHT;
 }
 
 function formatRelativeTime(ts: number, lang: string): string | null {
@@ -32,18 +60,233 @@ function formatRelativeTime(ts: number, lang: string): string | null {
   const abs = Math.abs(diffSec);
   if (abs < 60) return null;
   try {
-    const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
+    let rtf = relativeTimeFormats.get(lang);
+    if (!rtf) {
+      rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
+      relativeTimeFormats.set(lang, rtf);
+    }
     if (abs < 3600) return rtf.format(Math.round(diffSec / 60), "minute");
     if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
     if (abs < 86400 * 30) return rtf.format(Math.round(diffSec / 86400), "day");
-    return new Intl.DateTimeFormat(lang, {
-      month: "short",
-      day: "numeric",
-    }).format(ts);
+    let dtf = dateTimeFormats.get(lang);
+    if (!dtf) {
+      dtf = new Intl.DateTimeFormat(lang, {
+        month: "short",
+        day: "numeric",
+      });
+      dateTimeFormats.set(lang, dtf);
+    }
+    return dtf.format(ts);
   } catch {
     return new Date(ts).toLocaleDateString();
   }
 }
+
+interface ConversationRowProps {
+  conversation: Conversation;
+  isActive: boolean;
+  isEditing: boolean;
+  editValue: string;
+  language: string;
+  editInputRef: React.RefObject<HTMLInputElement | null>;
+  skipBlurCommitRef: React.MutableRefObject<boolean>;
+  onSelect: (id: string) => void;
+  onStartRename: (conversation: Conversation) => void;
+  onRequestDelete: (conversation: Conversation) => void;
+  onEditValueChange: (value: string) => void;
+  onCommitRename: (id: string, value: string) => void;
+  onCancelRename: () => void;
+  style?: React.CSSProperties;
+  ariaAttributes?: RowAriaAttributes;
+}
+
+const ConversationRow: React.FC<ConversationRowProps> = React.memo(
+  ({
+    conversation,
+    isActive,
+    isEditing,
+    editValue,
+    language,
+    editInputRef,
+    skipBlurCommitRef,
+    onSelect,
+    onStartRename,
+    onRequestDelete,
+    onEditValueChange,
+    onCommitRename,
+    onCancelRename,
+    style,
+    ariaAttributes,
+  }) => {
+    const { t } = useTranslation();
+    const relative = formatRelativeTime(conversation.updatedAt, language);
+    const messageCount = conversation.messages.length;
+
+    return (
+      <div
+        {...ariaAttributes}
+        role={ariaAttributes?.role ?? "listitem"}
+        style={style}
+        className={`${styles.itemRow} ${
+          isActive ? styles.itemRowActive : ""
+        }`}
+      >
+        {isEditing ? (
+          <TextInput
+            ref={editInputRef}
+            className={styles.renameInput}
+            size="xs"
+            aria-label={t("ai.renameConversation")}
+            value={editValue}
+            onChange={(e) => onEditValueChange(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                onCommitRename(conversation.id, editValue);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onCancelRename();
+              }
+            }}
+            onBlur={() => {
+              if (skipBlurCommitRef.current) {
+                skipBlurCommitRef.current = false;
+                return;
+              }
+              onCommitRename(conversation.id, editValue);
+            }}
+            autoFocus
+          />
+        ) : (
+          <>
+            <button
+              type="button"
+              className={styles.itemMain}
+              onClick={() => onSelect(conversation.id)}
+              aria-current={isActive ? "true" : undefined}
+            >
+              <span
+                className={`${styles.itemTitle} ${
+                  isActive ? styles.itemTitleActive : ""
+                }`}
+              >
+                {conversation.title || t("ai.newChat")}
+              </span>
+              <span className={styles.itemMeta}>
+                <IconMessage size={12} aria-hidden="true" />
+                {t("ai.messageCount", { count: messageCount })}
+                {relative ? ` · ${relative}` : ""}
+              </span>
+            </button>
+            <div className={styles.itemActions}>
+              <Tooltip label={t("ai.renameConversation")}>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={t("ai.renameConversation")}
+                  onClick={() => onStartRename(conversation)}
+                >
+                  <IconPencil size={14} />
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label={t("ai.deleteConversation")}>
+                <ActionIcon
+                  variant="subtle"
+                  color="red"
+                  size="sm"
+                  aria-label={t("ai.deleteConversation")}
+                  onClick={() => onRequestDelete(conversation)}
+                >
+                  <IconTrash size={14} />
+                </ActionIcon>
+              </Tooltip>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  },
+);
+ConversationRow.displayName = "ConversationRow";
+
+interface ConversationListRowProps {
+  rows: ConversationListRow[];
+  editingId: string | null;
+  editValue: string;
+  activeConversationId: string | null;
+  language: string;
+  editInputRef: React.RefObject<HTMLInputElement | null>;
+  skipBlurCommitRef: React.MutableRefObject<boolean>;
+  onSelect: (id: string) => void;
+  onStartRename: (conversation: Conversation) => void;
+  onRequestDelete: (conversation: Conversation) => void;
+  onEditValueChange: (value: string) => void;
+  onCommitRename: (id: string, value: string) => void;
+  onCancelRename: () => void;
+}
+
+function ConversationListRow({
+  index,
+  style,
+  ariaAttributes,
+  rows,
+  editingId,
+  editValue,
+  activeConversationId,
+  language,
+  editInputRef,
+  skipBlurCommitRef,
+  onSelect,
+  onStartRename,
+  onRequestDelete,
+  onEditValueChange,
+  onCommitRename,
+  onCancelRename,
+}: RowComponentProps<ConversationListRowProps>): React.ReactElement | null {
+  const row = rows[index];
+  if (!row) return null;
+
+  if (row.type === "group") {
+    return (
+      <div style={style} className={styles.virtualGroupRow}>
+        <div className={styles.groupLabel}>{row.label}</div>
+      </div>
+    );
+  }
+
+  const conversation = row.conversation;
+  const isEditing = editingId === conversation.id;
+  const rawHeight = style.height;
+  const rowStyle: React.CSSProperties = {
+    ...style,
+    left: "var(--mantine-spacing-xs)",
+    width: "calc(100% - 2 * var(--mantine-spacing-xs))",
+    top: 1,
+    height: typeof rawHeight === "number" ? rawHeight - 2 : rawHeight,
+  };
+
+  return (
+    <ConversationRow
+      conversation={conversation}
+      isActive={conversation.id === activeConversationId}
+      isEditing={isEditing}
+      editValue={isEditing ? editValue : ""}
+      language={language}
+      editInputRef={editInputRef}
+      skipBlurCommitRef={skipBlurCommitRef}
+      onSelect={onSelect}
+      onStartRename={onStartRename}
+      onRequestDelete={onRequestDelete}
+      onEditValueChange={onEditValueChange}
+      onCommitRename={onCommitRename}
+      onCancelRename={onCancelRename}
+      style={rowStyle}
+      ariaAttributes={ariaAttributes}
+    />
+  );
+}
+ConversationListRow.displayName = "ConversationListRow";
 
 export const ConversationList: React.FC<ConversationListProps> = ({
   onClose,
@@ -56,7 +299,16 @@ export const ConversationList: React.FC<ConversationListProps> = ({
     deleteConversation,
     createConversation,
     updateConversationTitle,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state) => ({
+      conversations: state.conversations,
+      activeConversationId: state.activeConversationId,
+      setActiveConversation: state.setActiveConversation,
+      deleteConversation: state.deleteConversation,
+      createConversation: state.createConversation,
+      updateConversationTitle: state.updateConversationTitle,
+    })),
+  );
 
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -64,37 +316,53 @@ export const ConversationList: React.FC<ConversationListProps> = ({
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
   const skipBlurCommitRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-  const handleCreate = () => {
+  const handleCreate = useCallback(() => {
     createConversation();
-    if (onClose) onClose();
-  };
+    onCloseRef.current?.();
+  }, [createConversation]);
 
-  const handleSelect = (id: string) => {
-    setActiveConversation(id);
-    if (onClose) onClose();
-  };
+  const handleSelect = useCallback(
+    (id: string) => {
+      setActiveConversation(id);
+      onCloseRef.current?.();
+    },
+    [setActiveConversation],
+  );
 
-  const startRename = (conv: Conversation) => {
+  const startRename = useCallback((conv: Conversation) => {
     skipBlurCommitRef.current = false;
     setEditingId(conv.id);
     setEditValue(conv.title || "");
     requestAnimationFrame(() => editInputRef.current?.select());
-  };
+  }, []);
 
-  const commitRename = (id: string) => {
-    const next = editValue.trim();
-    if (next) updateConversationTitle(id, next);
+  const commitRename = useCallback(
+    (id: string, value: string) => {
+      const next = value.trim();
+      if (next) updateConversationTitle(id, next);
+      skipBlurCommitRef.current = true;
+      setEditingId(null);
+      setEditValue("");
+    },
+    [updateConversationTitle],
+  );
+
+  const cancelRename = useCallback(() => {
     skipBlurCommitRef.current = true;
     setEditingId(null);
     setEditValue("");
-  };
+  }, []);
 
-  const cancelRename = () => {
-    skipBlurCommitRef.current = true;
-    setEditingId(null);
-    setEditValue("");
-  };
+  const handleEditValueChange = useCallback((value: string) => {
+    setEditValue(value);
+  }, []);
+
+  const handleRequestDelete = useCallback((conversation: Conversation) => {
+    setPendingDelete(conversation);
+  }, []);
 
   const confirmDelete = () => {
     if (pendingDelete) deleteConversation(pendingDelete.id);
@@ -130,6 +398,56 @@ export const ConversationList: React.FC<ConversationListProps> = ({
     }
     return buckets.filter((b) => b.items.length > 0);
   }, [filtered, t]);
+
+  const rows = useMemo(() => {
+    const nextRows: ConversationListRow[] = [];
+    for (const group of groups) {
+      nextRows.push({
+        type: "group",
+        key: `group-${group.key}`,
+        label: group.label,
+      });
+      for (const conversation of group.items) {
+        nextRows.push({
+          type: "conversation",
+          key: conversation.id,
+          conversation,
+        });
+      }
+    }
+    return nextRows;
+  }, [groups]);
+
+  const rowProps = useMemo<ConversationListRowProps>(
+    () => ({
+      rows,
+      editingId,
+      editValue,
+      activeConversationId,
+      language: i18n.language,
+      editInputRef,
+      skipBlurCommitRef,
+      onSelect: handleSelect,
+      onStartRename: startRename,
+      onRequestDelete: handleRequestDelete,
+      onEditValueChange: handleEditValueChange,
+      onCommitRename: commitRename,
+      onCancelRename: cancelRename,
+    }),
+    [
+      rows,
+      editingId,
+      editValue,
+      activeConversationId,
+      i18n.language,
+      handleSelect,
+      startRename,
+      handleRequestDelete,
+      handleEditValueChange,
+      commitRename,
+      cancelRename,
+    ],
+  );
 
   return (
     <>
@@ -193,122 +511,28 @@ export const ConversationList: React.FC<ConversationListProps> = ({
           }
         />
 
-        <ScrollArea className={styles.scroll} type="auto">
-          {filtered.length === 0 ? (
-            <div className={styles.empty}>
-              {query ? (
-                <IconSearch size={20} className={styles.emptyIcon} />
-              ) : (
-                <IconMessages size={20} className={styles.emptyIcon} />
-              )}
-              <Text size="xs" c="dimmed">
-                {query ? t("ai.noSearchResults") : t("ai.noConversations")}
-              </Text>
-            </div>
-          ) : (
-            groups.map((group) => (
-              <div key={group.key} className={styles.group}>
-                <div className={styles.groupLabel}>{group.label}</div>
-                <div className={styles.items} role="list">
-                  {group.items.map((conv) => {
-                    const isActive = conv.id === activeConversationId;
-                    const isEditing = editingId === conv.id;
-                    const relative = formatRelativeTime(
-                      conv.updatedAt,
-                      i18n.language,
-                    );
-                    const messageCount = conv.messages.length;
-                    return (
-                      <div
-                        key={conv.id}
-                        role="listitem"
-                        className={`${styles.itemRow} ${
-                          isActive ? styles.itemRowActive : ""
-                        }`}
-                      >
-                        {isEditing ? (
-                          <TextInput
-                            ref={editInputRef}
-                            className={styles.renameInput}
-                            size="xs"
-                            aria-label={t("ai.renameConversation")}
-                            value={editValue}
-                            onChange={(e) =>
-                              setEditValue(e.currentTarget.value)
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                commitRename(conv.id);
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                cancelRename();
-                              }
-                            }}
-                            onBlur={() => {
-                              if (skipBlurCommitRef.current) {
-                                skipBlurCommitRef.current = false;
-                                return;
-                              }
-                              commitRename(conv.id);
-                            }}
-                            autoFocus
-                          />
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className={styles.itemMain}
-                              onClick={() => handleSelect(conv.id)}
-                              aria-current={isActive ? "true" : undefined}
-                            >
-                              <span
-                                className={`${styles.itemTitle} ${
-                                  isActive ? styles.itemTitleActive : ""
-                                }`}
-                              >
-                                {conv.title || t("ai.newChat")}
-                              </span>
-                              <span className={styles.itemMeta}>
-                                <IconMessage size={12} aria-hidden="true" />
-                                {t("ai.messageCount", { count: messageCount })}
-                                {relative ? ` · ${relative}` : ""}
-                              </span>
-                            </button>
-                            <div className={styles.itemActions}>
-                              <Tooltip label={t("ai.renameConversation")}>
-                                <ActionIcon
-                                  variant="subtle"
-                                  color="gray"
-                                  size="sm"
-                                  aria-label={t("ai.renameConversation")}
-                                  onClick={() => startRename(conv)}
-                                >
-                                  <IconPencil size={14} />
-                                </ActionIcon>
-                              </Tooltip>
-                              <Tooltip label={t("ai.deleteConversation")}>
-                                <ActionIcon
-                                  variant="subtle"
-                                  color="red"
-                                  size="sm"
-                                  aria-label={t("ai.deleteConversation")}
-                                  onClick={() => setPendingDelete(conv)}
-                                >
-                                  <IconTrash size={14} />
-                                </ActionIcon>
-                              </Tooltip>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))
-          )}
-        </ScrollArea>
+        {filtered.length === 0 ? (
+          <div className={styles.empty}>
+            {query ? (
+              <IconSearch size={20} className={styles.emptyIcon} />
+            ) : (
+              <IconMessages size={20} className={styles.emptyIcon} />
+            )}
+            <Text size="xs" c="dimmed">
+              {query ? t("ai.noSearchResults") : t("ai.noConversations")}
+            </Text>
+          </div>
+        ) : (
+          <List
+            className={styles.scroll}
+            rowComponent={ConversationListRow}
+            rowCount={rows.length}
+            rowHeight={getConversationRowHeight}
+            rowProps={rowProps}
+            defaultHeight={DEFAULT_LIST_HEIGHT}
+            overscanCount={OVERSCAN_COUNT}
+          />
+        )}
       </div>
     </>
   );

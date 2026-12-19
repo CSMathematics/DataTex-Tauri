@@ -23,6 +23,14 @@ if (import.meta.env.VITE_PERF_PROBE === "1") {
   );
 }
 
+// Desktop E2E smoke probe. `pnpm run smoke:ai` builds with
+// VITE_AI_SMOKE_PROBE=1; other builds drop this branch and the chunk.
+if (import.meta.env.VITE_AI_SMOKE_PROBE === "1") {
+  void import("./perf/aiDesktopSmokeProbe").then((module) =>
+    module.runAiDesktopSmokeProbe(),
+  );
+}
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />

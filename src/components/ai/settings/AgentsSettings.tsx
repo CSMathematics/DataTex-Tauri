@@ -4,6 +4,7 @@ import { ActionIcon, Button, Group, Tooltip } from "@mantine/core";
 import { IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { Agent } from "../../../services/agentService";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import styles from "./AISettingsPanel.module.css";
 
 interface AgentsSettingsProps {
@@ -16,7 +17,13 @@ export const AgentsSettings: React.FC<AgentsSettingsProps> = ({
   onCreateAgent,
 }) => {
   const { t } = useTranslation();
-  const { builtInAgents, agents, deleteAgent } = useAIStore();
+  const { builtInAgents, agents, deleteAgent } = useAIStore(
+    useShallow((state) => ({
+      builtInAgents: state.builtInAgents,
+      agents: state.agents,
+      deleteAgent: state.deleteAgent,
+    })),
+  );
 
   return (
     <>

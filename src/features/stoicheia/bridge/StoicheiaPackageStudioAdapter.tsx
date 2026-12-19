@@ -31,6 +31,7 @@ import {
 import { StoicheiaErrorBoundary } from "./StoicheiaErrorBoundary";
 import { registerScopedPortalTarget } from "./scopedPortal";
 import { installScopedPortalFocusManagement } from "./scopedPortalFocus";
+import { registerAppCommands } from "../../../services/appCommandRegistry";
 
 export interface StoicheiaPackageStudioAdapterProps {
   theme: AppTheme;
@@ -208,6 +209,207 @@ export function StoicheiaPackageStudioAdapter(
     host.lang = props.language;
     host.dir = props.language === "ar" ? "rtl" : "ltr";
   }, [props.language, props.theme]);
+
+  useEffect(() => {
+    const snapshot = () => {
+      const state = useEditorStore.getState();
+      return {
+        activeTool: state.activeTool,
+        zoomLevel: state.zoomLevel,
+        snapToGrid: state.snapToGrid,
+        previewMode: state.previewMode,
+        theme: state.theme,
+        language: state.settings.language,
+        showGrid: state.showGrid,
+        showAxes: state.showAxes,
+        showMeasurements: state.showMeasurements,
+        showHandles: state.showHandles,
+        showEditorMinimap: state.showEditorMinimap,
+        selectedNode: state.selectedNode,
+        selectedPoints: state.selectedPoints,
+        parsedNodeCount: state.parsedNodes.length,
+        sourceLength: state.source.length,
+        sourcePreview: state.source.slice(0, 2000),
+        isCompiling: state.isCompiling,
+        hasError: Boolean(state.errorLog),
+        canUndo: state.sourceHistory.length > 0,
+        canRedo: state.sourceRedoStack.length > 0,
+        targetKind,
+        hasActiveHostDocument,
+      };
+    };
+
+    const unregister = registerAppCommands({
+      "stoicheia:get-state": () => snapshot(),
+      "stoicheia:get-source": () => {
+        const source = useEditorStore.getState().source;
+        return {
+          source,
+          sourceLength: source.length,
+          documentFilename: useEditorStore.getState().documentFilename,
+        };
+      },
+      "stoicheia:set-tool": (args: { tool?: string }) => {
+        const tool = String(args?.tool ?? "").trim();
+        if (!/^[a-z0-9_]+$/.test(tool)) {
+          throw new Error("Invalid Stoicheia tool name.");
+        }
+        useEditorStore.getState().setActiveTool(tool as any);
+        return snapshot();
+      },
+      "stoicheia:set-zoom": (args: { zoom?: number }) => {
+        const zoom = Number(args?.zoom);
+        if (!Number.isFinite(zoom) || zoom < 0.1 || zoom > 5) {
+          throw new Error("zoom must be a number between 0.1 and 5.");
+        }
+        useEditorStore.getState().setZoomLevel(zoom);
+        return snapshot();
+      },
+      "stoicheia:set-snap-to-grid": (args: { enabled?: boolean }) => {
+        if (typeof args?.enabled !== "boolean") {
+          throw new Error("enabled boolean is required.");
+        }
+        useEditorStore.getState().setSnapToGrid(args.enabled);
+        return snapshot();
+      },
+      "stoicheia:set-preview-mode": (args: { mode?: string }) => {
+        if (args?.mode !== "instant" && args?.mode !== "latex") {
+          throw new Error("preview mode must be 'instant' or 'latex'.");
+        }
+        useEditorStore.getState().setPreviewMode(args.mode);
+        return snapshot();
+      },
+      "stoicheia:set-setting": (args: { key?: string; value?: unknown }) => {
+        const key = String(args?.key ?? "").trim();
+        const value = args?.value;
+        const state = useEditorStore.getState();
+        const settings = state.settings as unknown as Record<string, unknown>;
+        const directBooleanActions: Record<string, string> = {
+          showGrid: "setShowGrid",
+          showAxes: "setShowAxes",
+          showMeasurements: "setShowMeasurements",
+          showHandles: "setShowHandles",
+          snapToGrid: "setSnapToGrid",
+        };
+        if (key === "previewMode") {
+          if (value !== "instant" && value !== "latex") {
+            throw new Error("previewMode must be 'instant' or 'latex'.");
+          }
+          state.setPreviewMode(value);
+          return snapshot();
+        }
+        if (key === "theme") {
+          if (value !== "light" && value !== "dark") {
+            throw new Error("theme must be 'light' or 'dark'.");
+          }
+          state.setTheme(value);
+          return snapshot();
+        }
+        if (key === "language") {
+          if (typeof value !== "string") {
+            throw new Error("language must be a string.");
+          }
+          state.updateSettings({ language: value as any });
+          return snapshot();
+        }
+        if (directBooleanActions[key]) {
+          if (typeof value !== "boolean") {
+            throw new Error(`${key} expects a boolean.`);
+          }
+          (state as any)[directBooleanActions[key]](value);
+          return snapshot();
+        }
+        if (!(key in settings)) {
+          throw new Error(`Unknown Stoicheia setting '${key}'.`);
+        }
+        const previous = settings[key];
+        if (typeof previous === "number") {
+          const numeric = Number(value);
+          if (!Number.isFinite(numeric)) {
+            throw new Error(`${key} expects a number.`);
+          }
+          state.updateSettings({ [key]: numeric } as any);
+        } else if (typeof previous === "boolean") {
+          if (typeof value !== "boolean") {
+            throw new Error(`${key} expects a boolean.`);
+          }
+          state.updateSettings({ [key]: value } as any);
+        } else {
+          state.updateSettings({ [key]: value } as any);
+        }
+        return snapshot();
+      },
+      "stoicheia:fit-view": () => {
+        useEditorStore.getState().requestFitView();
+        return snapshot();
+      },
+      "stoicheia:undo": () => {
+        useEditorStore.getState().undoSource();
+        return snapshot();
+      },
+      "stoicheia:redo": () => {
+        useEditorStore.getState().redoSource();
+        return snapshot();
+      },
+      "stoicheia:insert-command": (args: { command?: string }) => {
+        const command = String(args?.command ?? "").trim();
+        if (!command) throw new Error("command is required.");
+        useEditorStore.getState().insertTikzCommand(command);
+        return snapshot();
+      },
+      "stoicheia:set-source": (args: { source?: string }) => {
+        if (typeof args?.source !== "string") {
+          throw new Error("source string is required.");
+        }
+        useEditorStore.getState().setSource(args.source);
+        return snapshot();
+      },
+      "stoicheia:apply": (args: { source?: string }) => {
+        if (!props.onRequestApply || !hasActiveHostDocument) {
+          throw new Error("Apply is not available for this Stoicheia session.");
+        }
+        const source =
+          typeof args?.source === "string"
+            ? args.source
+            : useEditorStore.getState().source;
+        requestHostApply(source);
+        return { requested: true, sourceLength: source.length };
+      },
+      "stoicheia:save": () => {
+        if (!props.onRequestSave || !hasActiveHostDocument) {
+          throw new Error("Save is not available for this Stoicheia session.");
+        }
+        requestHostSave(useEditorStore.getState().source);
+        return { requested: true };
+      },
+      "stoicheia:save-as": () => {
+        if (!props.onRequestSaveAs || !hasActiveHostDocument) {
+          throw new Error("Save As is not available for this Stoicheia session.");
+        }
+        requestHostSaveAs(useEditorStore.getState().source);
+        return { requested: true };
+      },
+      "stoicheia:export-svg": () => {
+        const state = useEditorStore.getState();
+        if (!props.onRequestExportSvg || !hasActiveHostDocument) {
+          throw new Error("SVG export is not available for this Stoicheia session.");
+        }
+        if (!state.svgOutput) {
+          throw new Error("No SVG output is available yet.");
+        }
+        requestHostExportSvg(state.svgOutput, state.settings.exportSvgFilename);
+        return { requested: true };
+      },
+    });
+    return unregister;
+  }, [
+    hasActiveHostDocument,
+    props.onRequestApply,
+    props.onRequestSave,
+    props.onRequestSaveAs,
+    props.onRequestExportSvg,
+    targetKind,
+  ]);
 
   return (
     <div

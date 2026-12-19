@@ -24,7 +24,8 @@ export const AgentEditor: React.FC<AgentEditorProps> = ({
   agentToEdit,
 }) => {
   const { t } = useTranslation();
-  const { createAgent, updateAgent } = useAIStore();
+  const createAgent = useAIStore((state) => state.createAgent);
+  const updateAgent = useAIStore((state) => state.updateAgent);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");

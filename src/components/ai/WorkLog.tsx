@@ -4,11 +4,12 @@ import {
   IconBulb,
   IconChevronRight,
   IconEye,
+  IconTool,
 } from "@tabler/icons-react";
 import styles from "./ChatPanel.module.css";
 
 export interface WorkLogEntry {
-  kind: "thought" | "observation";
+  kind: "thought" | "observation" | "tool";
   text: string;
 }
 
@@ -17,7 +18,7 @@ interface WorkLogProps {
   defaultOpen?: boolean;
 }
 
-export const WorkLog: React.FC<WorkLogProps> = ({
+const WorkLogComponent: React.FC<WorkLogProps> = ({
   entries,
   defaultOpen = false,
 }) => {
@@ -55,6 +56,12 @@ export const WorkLog: React.FC<WorkLogProps> = ({
                   className={styles.workLogEntryIcon}
                   aria-hidden="true"
                 />
+              ) : entry.kind === "tool" ? (
+                <IconTool
+                  size={12}
+                  className={styles.workLogEntryIcon}
+                  aria-hidden="true"
+                />
               ) : (
                 <IconEye
                   size={12}
@@ -70,3 +77,6 @@ export const WorkLog: React.FC<WorkLogProps> = ({
     </div>
   );
 };
+
+export const WorkLog = React.memo(WorkLogComponent);
+WorkLog.displayName = "WorkLog";

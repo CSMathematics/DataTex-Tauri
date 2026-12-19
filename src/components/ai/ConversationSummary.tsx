@@ -12,7 +12,7 @@ interface ConversationSummaryProps {
   updatedAt?: number;
 }
 
-export const ConversationSummary: React.FC<ConversationSummaryProps> = ({
+const ConversationSummaryComponent: React.FC<ConversationSummaryProps> = ({
   summary,
   coveredMessages,
   updatedAt,
@@ -65,3 +65,6 @@ export const ConversationSummary: React.FC<ConversationSummaryProps> = ({
     </div>
   );
 };
+
+export const ConversationSummary = React.memo(ConversationSummaryComponent);
+ConversationSummary.displayName = "ConversationSummary";

@@ -173,6 +173,104 @@ describe("ChatComposer", () => {
     expect(screen.getByText(/show thinking in the work log/i)).toBeInTheDocument();
   });
 
+  it("shows model-specific effort levels and allows selecting them", async () => {
+    const onGenerationChange = vi.fn();
+    const modelInfo = resolveModelInfo("openai", "gpt-5.2");
+    renderWithProviders(
+      <ChatComposer
+        {...baseProps}
+        modelValue="openai:gpt-5.2"
+        generation={{ effort: "auto", showReasoning: true }}
+        modelInfo={modelInfo}
+        onGenerationChange={onGenerationChange}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /model and controls/i }),
+    );
+    fireEvent.click(
+      await screen.findByRole("tab", { name: /effort & thinking/i }),
+    );
+
+    expect(
+      screen.getByRole("radiogroup", { name: /^effort$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /extra high/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: /minimal/i }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: /extra high/i }));
+    expect(onGenerationChange).toHaveBeenCalledWith({ effort: "xhigh" });
+  });
+
+  it("shows the effective clamped effort level for the selected model", async () => {
+    const modelInfo = resolveModelInfo("openai", "gpt-5");
+    renderWithProviders(
+      <ChatComposer
+        {...baseProps}
+        modelValue="openai:gpt-5"
+        generation={{ effort: "off", showReasoning: true }}
+        modelInfo={modelInfo}
+        onGenerationChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /model and controls/i }),
+    );
+    fireEvent.click(
+      await screen.findByRole("tab", { name: /effort & thinking/i }),
+    );
+
+    expect(screen.getByRole("radio", { name: /auto/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(
+      screen.queryByRole("radio", { name: /^off$/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets the user enable reasoning for unknown models from the effort tab", async () => {
+    useAIStore.setState({
+      provider: "custom",
+      providerConfigs: {
+        ...createDefaultProviderConfigs(),
+        custom: { model: "my-model" },
+      },
+    });
+    const modelInfo = resolveModelInfo("custom", "my-model");
+    renderWithProviders(
+      <ChatComposer
+        {...baseProps}
+        modelValue="custom:my-model"
+        generation={{ effort: "auto", showReasoning: true }}
+        modelInfo={modelInfo}
+        onGenerationChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /model and controls/i }),
+    );
+    fireEvent.click(
+      await screen.findByRole("tab", { name: /effort & thinking/i }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /enable reasoning for this model/i,
+      }),
+    );
+    expect(
+      useAIStore.getState().modelOverrides["custom::my-model"],
+    ).toMatchObject({ supportsReasoning: true });
+  });
+
   it("lists connected provider models with context badges and favorites", async () => {
     const onModelChange = vi.fn();
     useAIStore.setState({

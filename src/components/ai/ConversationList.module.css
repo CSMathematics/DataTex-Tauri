@@ -19,9 +19,16 @@
   margin: 0 calc(var(--mantine-spacing-xs) * -1);
 }
 
-.group {
+.virtualGroupRow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
   padding: 0 var(--mantine-spacing-xs);
-  margin-bottom: var(--mantine-spacing-sm);
+}
+
+.virtualGroupRow .groupLabel {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .groupLabel {
@@ -33,13 +40,8 @@
   padding: 4px 6px;
 }
 
-.items {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .itemRow {
+  box-sizing: border-box;
   position: relative;
   display: flex;
   align-items: center;

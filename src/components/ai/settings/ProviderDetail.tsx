@@ -37,6 +37,7 @@ import {
   toErrorMessage,
 } from "../../../services/providerService";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import { ProviderIcon } from "./ProviderIcon";
 import styles from "./AISettingsPanel.module.css";
 
@@ -73,7 +74,18 @@ export const ProviderDetail: React.FC<ProviderDetailProps> = ({
     setProvider,
     updateProviderConfig,
     setProviderModels,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state) => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      keyStatus: state.keyStatus,
+      keychainAvailable: state.keychainAvailable,
+      legacySecrets: state.legacySecrets,
+      setProvider: state.setProvider,
+      updateProviderConfig: state.updateProviderConfig,
+      setProviderModels: state.setProviderModels,
+    })),
+  );
 
   const config = providerConfigs[providerId];
   const hasLegacyKey =

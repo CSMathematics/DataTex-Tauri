@@ -3,6 +3,96 @@
 Measurements, kept and reverted attempts, so a discarded idea stays discarded.
 Every entry names the exact command that produced the numbers.
 
+## 2026-12-19 — ConversationList: virtualize drawer rows — KEPT
+
+`ConversationList` now renders day headers and conversations as a flat
+`react-window` `List` instead of mounting every row in a `ScrollArea`. Row
+heights are fixed (28 px group header, 52 px conversation, 2 px gap via inline
+row style), rows keep the existing ARIA `listitem` positions, and row props
+are memoized with stable callbacks and cached `Intl` formatters. The
+search input, empty state, rename input and delete modal are unchanged.
+`scripts/perf-ai-components.bench.tsx` now reports mount/filter/clear commit
+durations and `[role="listitem"]` counts.
+
+Three isolated runs per variant (`pnpm exec vitest run --config
+vitest.ai-perf.config.ts -t "conversation list with 300" --reporter=dot`),
+React 19 development build in jsdom, 300 conversations, medians. The baseline
+is the working tree before this entry (memoized rows, all 300 mounted).
+
+| Scenario | Before | After |
+|---|---:|---:|
+| Drawer open, wall time | 782.8 ms | 92.7 ms |
+| Drawer open, React commit | 502.7 ms | 58.8 ms |
+| Drawer open, mounted rows | 300 | 14 |
+| Search filter `topic 3`, wall time | 45 ms | 31.6 ms |
+| Search filter, React commit | 6.3 ms | 20 ms |
+| Search cleared, wall time | 519.1 ms | 25.3 ms |
+| Search cleared, React commit | 319 ms | 19.4 ms |
+| Search cleared, mounted rows | 300 | 14 |
+| 20 search/clear alternations | 4,314.9 ms | 355.5 ms |
+| Per-alternation commit median | 204 ms | 11.4 ms |
+
+The filter commit alone is slightly slower (6.3 → 20 ms) because index-keyed
+virtual rows now render a different visible slice instead of keeping the 18
+pre-mounted matches; wall time improved and full remounts disappeared. Cold
+isolated mount includes module/JIT warmup (full warm benchmark: 37.7 ms wall /
+28.1 ms commit). A render guard in `AIPerformanceGuards.test.tsx` asserts
+fewer than 25 rows mounted across search and clear.
+
+```sh
+pnpm run perf:ai-components
+pnpm exec vitest run --config vitest.ai-perf.config.ts -t "conversation list with 300" --reporter=dot
+pnpm exec vitest run src/components/ai
+pnpm exec tsc --noEmit --pretty false
+```
+
+## 2026-12-18 — AI chat components: keep history still while typing — KEPT
+
+The components under `src/components/ai/` subscribed to the whole AI store and
+re-ran history work on every keystroke. `MessageItem` now memoizes its markdown
+body separately from copy state, with module-level remark/rehype plugin arrays;
+`ChatPanel` ref-stabilizes `onInsertCode`, memoizes `onModelChange`/`modelLabel`,
+selects store slices with `useShallow`, and caches the context base separately
+from the draft input instead of rescanning every message on each key. The
+composer's popover content moved into `ChatComposerPicker`, so a closed picker
+no longer constructs model rows, and only the active tab's model/stats
+calculations run; model rows are memoized and search state stays inside the
+picker. `ConversationList` renders memoized rows with stable callbacks and
+cached `Intl` formatters. `AISidebar`, `AgentEditor`, `AIReviewTab`, and the
+settings panels select only their store slices; `AIReviewTab` memoizes its
+Monaco options. `ConversationSummary` and `WorkLog` are memoized.
+
+Three alternating baseline/final pairs (`7ef3565` in a worktree vs working
+tree), React 19 development build in jsdom. Times are React Profiler
+`actualDuration` medians per keystroke/update; `0` means no commit because the
+store slice did not change. This measures React work only, not browser paint,
+layout, or network.
+
+| Scenario | Before | After |
+|---|---:|---:|
+| Chat typing, 60 markdown messages (40 keys) | 126.75 ms | 1.87 ms |
+| Chat typing, 60 messages + 300 cached models, picker closed (20 keys) | 90.09 ms | 0.87 ms |
+| Unrelated `usageDaily` update, `ChatPanel` | 94.12 ms | 0 ms (0 commits) |
+| Unrelated `usageDaily` update, `AISidebar` | 111.93 ms | 0 ms (0 commits) |
+| `AISidebar` agent switch | 85.35 ms | 2.26 ms |
+| `ConversationList` incremental search, 300 chats (per commit) | 92.41 ms | 1.65 ms |
+| Model picker search, 300 models (per commit) | 14.13 ms | 4.1 ms |
+
+`ConversationList` clearing search still remounts all 300 rows (the alternating
+search/clear benchmark is unchanged at ~205–245 ms in jsdom); virtualization
+was not added yet (virtualized in the 2026-12-19 entry above). Keeping rows
+mounted but hidden would leave them in the DOM and break search-result behavior. `pnpm run perf:ai-components` runs the synthetic render benchmark
+(`scripts/perf-ai-components.bench.tsx`, contrary to the default test include);
+`src/components/ai/AIPerformanceGuards.test.tsx` locks in the two render
+isolation invariants (typing does not reprocess markdown; unrelated usage
+updates do not commit `ChatPanel`).
+
+```sh
+pnpm run perf:ai-components
+pnpm exec vitest run src/components/ai
+pnpm exec tsc --noEmit --pretty false
+```
+
 ## 2026-12-17 — Package Studio: bound inactive native forms — KEPT
 
 After visiting all nine native builders, eight hidden forms still occupied

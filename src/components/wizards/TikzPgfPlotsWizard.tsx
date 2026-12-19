@@ -128,6 +128,7 @@ export interface PlotParams {
 
 interface TikzPgfPlotsWizardProps {
   onInsert: (code: string) => void;
+  prefill?: Record<string, unknown>;
 }
 
 const DEFAULT_STYLE: ElementStyle = {
@@ -139,10 +140,16 @@ const DEFAULT_STYLE: ElementStyle = {
   arrowHead: "none",
 };
 
-export function TikzPgfPlotsWizard({ onInsert }: TikzPgfPlotsWizardProps) {
+export function TikzPgfPlotsWizard({
+  onInsert,
+  prefill,
+}: TikzPgfPlotsWizardProps) {
+  const p = prefill ?? {};
   const editorTheme = useSettingsStore((state) => state.settings.editor.theme);
   // --- Layout State ---
-  const [activeTab, setActiveTab] = useState<string>("shapes");
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    typeof p.activeTab === "string" ? p.activeTab : "shapes",
+  );
   const {
     size: leftColWidth,
     startResizing: startResizingHoriz,
@@ -170,39 +177,75 @@ export function TikzPgfPlotsWizard({ onInsert }: TikzPgfPlotsWizardProps) {
   });
 
   // --- Data State ---
-  const [elements, setElements] = useState<SceneElement[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [codeValue, setCodeValue] = useState("");
+  const [elements, setElements] = useState<SceneElement[]>(() =>
+    Array.isArray(p.elements) ? (p.elements as SceneElement[]) : [],
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    typeof p.selectedId === "string" ? p.selectedId : null,
+  );
+  const [codeValue, setCodeValue] = useState(() =>
+    typeof p.code === "string" ? p.code : "",
+  );
 
   const shouldSkipUpdate = useRef(false);
 
   // --- Default States for New Objects ---
   // Shapes
-  const [shapeType, setShapeType] = useState<ShapeType>("circle");
-  const [shapeX, setShapeX] = useState(0);
-  const [shapeY, setShapeY] = useState(0);
-  const [shapeR, setShapeR] = useState(1);
-  const [shapeW, setShapeW] = useState(2);
-  const [shapeH, setShapeH] = useState(1);
+  const [shapeType, setShapeType] = useState<ShapeType>(() =>
+    typeof p.shapeType === "string" ? (p.shapeType as ShapeType) : "circle",
+  );
+  const [shapeX, setShapeX] = useState(() => {
+    const value = Number(p.shapeX);
+    return typeof p.shapeX === "number" && Number.isFinite(value) ? value : 0;
+  });
+  const [shapeY, setShapeY] = useState(() => {
+    const value = Number(p.shapeY);
+    return typeof p.shapeY === "number" && Number.isFinite(value) ? value : 0;
+  });
+  const [shapeR, setShapeR] = useState(() => {
+    const value = Number(p.shapeR);
+    return typeof p.shapeR === "number" && Number.isFinite(value) ? value : 1;
+  });
+  const [shapeW, setShapeW] = useState(() => {
+    const value = Number(p.shapeW);
+    return typeof p.shapeW === "number" && Number.isFinite(value) ? value : 2;
+  });
+  const [shapeH, setShapeH] = useState(() => {
+    const value = Number(p.shapeH);
+    return typeof p.shapeH === "number" && Number.isFinite(value) ? value : 1;
+  });
 
   // Plots
-  const [plotExpr, setPlotExpr] = useState("sin(x)");
-  const [plotSource, setPlotSource] = useState<"expression" | "data">(
-    "expression",
+  const [plotExpr, setPlotExpr] = useState(() =>
+    typeof p.plotExpr === "string" ? p.plotExpr : "sin(x)",
   );
-  const [plotData, setPlotData] = useState("-2 4\n-1 1\n0 0\n1 1\n2 4");
+  const [plotSource, setPlotSource] = useState<"expression" | "data">(() =>
+    p.plotSource === "data" ? "data" : "expression",
+  );
+  const [plotData, setPlotData] = useState(() =>
+    typeof p.plotData === "string" ? p.plotData : "-2 4\n-1 1\n0 0\n1 1\n2 4",
+  );
 
-  const [plotType, setPlotType] = useState<PlotParams["plotType"]>("smooth");
-  const [axisParams, setAxisParams] = useState<AxisParams>({
-    xlabel: "$x$",
-    ylabel: "$y$",
-    title: "My Plot",
-    xmin: -5,
-    xmax: 5,
-    ymin: -5,
-    ymax: 5,
-    grid: "major",
-    axisLines: "middle",
+  const [plotType, setPlotType] = useState<PlotParams["plotType"]>(() =>
+    typeof p.plotType === "string"
+      ? (p.plotType as PlotParams["plotType"])
+      : "smooth",
+  );
+  const [axisParams, setAxisParams] = useState<AxisParams>(() => {
+    const defaults: AxisParams = {
+      xlabel: "$x$",
+      ylabel: "$y$",
+      title: "My Plot",
+      xmin: -5,
+      xmax: 5,
+      ymin: -5,
+      ymax: 5,
+      grid: "major",
+      axisLines: "middle",
+    };
+    return p.axisParams && typeof p.axisParams === "object"
+      ? { ...defaults, ...(p.axisParams as Partial<AxisParams>) }
+      : defaults;
   });
 
   // --- Persistence ---
@@ -212,21 +255,21 @@ export function TikzPgfPlotsWizard({ onInsert }: TikzPgfPlotsWizardProps) {
     const savedAxis = localStorage.getItem("datatex_wizard_axisParams");
     const savedShape = localStorage.getItem("datatex_wizard_shapeType");
 
-    if (savedEl) {
+    if (savedEl && p.elements === undefined) {
       try {
         setElements(JSON.parse(savedEl));
       } catch (e) {
         console.error("Failed to load elements", e);
       }
     }
-    if (savedAxis) {
+    if (savedAxis && p.axisParams === undefined) {
       try {
         setAxisParams(JSON.parse(savedAxis));
       } catch (e) {
         console.error("Failed to load axis params", e);
       }
     }
-    if (savedShape) {
+    if (savedShape && p.shapeType === undefined) {
       setShapeType(savedShape as any);
     }
   }, []);
@@ -242,8 +285,12 @@ export function TikzPgfPlotsWizard({ onInsert }: TikzPgfPlotsWizardProps) {
   }, [elements, axisParams, shapeType]);
 
   // Preview settings
-  const [showGrid, setShowGrid] = useState(true);
-  const [showAxes, setShowAxes] = useState(true);
+  const [showGrid, setShowGrid] = useState(() =>
+    typeof p.showGrid === "boolean" ? p.showGrid : true,
+  );
+  const [showAxes, setShowAxes] = useState(() =>
+    typeof p.showAxes === "boolean" ? p.showAxes : true,
+  );
 
   // Pan & Zoom State
   const [viewTransform, setViewTransform] = useState({ x: 0, y: 0, scale: 1 });

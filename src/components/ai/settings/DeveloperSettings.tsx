@@ -7,7 +7,8 @@ import styles from "./AISettingsPanel.module.css";
 
 export const DeveloperSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { provider, setProvider } = useAIStore();
+  const provider = useAIStore((state) => state.provider);
+  const setProvider = useAIStore((state) => state.setProvider);
   const [notice, setNotice] = useState(false);
   const isMockActive = provider === "mock";
 

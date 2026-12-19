@@ -313,6 +313,24 @@ const ResourceInspectorComponent = ({
 
   const [activeInspectorTab, setActiveInspectorTab] =
     useState<string | null>("preview");
+
+  useEffect(() => {
+    const handleOpenTab = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: string }>).detail;
+      const tab = detail?.tab;
+      if (
+        tab === "preview" ||
+        tab === "metadata" ||
+        tab === "bibliography" ||
+        tab === "basket"
+      ) {
+        setActiveInspectorTab(tab);
+      }
+    };
+    window.addEventListener("datatex:open-inspector-tab", handleOpenTab);
+    return () =>
+      window.removeEventListener("datatex:open-inspector-tab", handleOpenTab);
+  }, []);
   const metadataIdentity =
     resource?.id ||
     (activeEditorTab?.isDtexFile ? activeEditorTab.id : undefined);

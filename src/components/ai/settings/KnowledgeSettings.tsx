@@ -9,7 +9,7 @@ import styles from "./AISettingsPanel.module.css";
 
 export const KnowledgeSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { provider } = useAIStore();
+  const provider = useAIStore((state) => state.provider);
   const [isIndexing, setIsIndexing] = useState(indexingService.isIndexing);
   const [indexProgress, setIndexProgress] = useState(
     indexingService.total > 0

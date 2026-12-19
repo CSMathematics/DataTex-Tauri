@@ -9,6 +9,10 @@ import {
 } from "./documentBridge";
 import { getScopedPortalTarget } from "./scopedPortal";
 import { StoicheiaPackageStudioAdapter } from "./StoicheiaPackageStudioAdapter";
+import {
+  executeAppCommand,
+  hasAppCommand,
+} from "../../../services/appCommandRegistry";
 
 vi.mock("../App", () => ({
   default: ({
@@ -116,6 +120,24 @@ describe("Stoicheia Package Studio adapter", () => {
       parsedNodes: [],
       selectedPoints: [],
     });
+  });
+
+  it("registers Stoicheia app commands for the mounted lifetime", async () => {
+    const view = render(<StoicheiaPackageStudioAdapter {...baseProps} />);
+    expect(hasAppCommand("stoicheia:get-state")).toBe(true);
+
+    const zoomed = await executeAppCommand<{ zoomLevel: number }>(
+      "stoicheia:set-zoom",
+      { zoom: 2 },
+    );
+    expect(zoomed.zoomLevel).toBe(2);
+    await executeAppCommand("stoicheia:set-source", {
+      source: "\\draw (0,0) -- (1,0);",
+    });
+    expect(useEditorStore.getState().source).toBe("\\draw (0,0) -- (1,0);");
+
+    view.unmount();
+    expect(hasAppCommand("stoicheia:get-state")).toBe(false);
   });
 
   it("owns a themed scoped portal for exactly the mounted lifetime", () => {

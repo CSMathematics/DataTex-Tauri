@@ -22,6 +22,8 @@
     "check:stoicheia:css": "node --test scripts/scope-stoicheia-css.test.mjs && node scripts/build-stoicheia-css.mjs --check",
     "check:stoicheia:copy": "node scripts/check-stoicheia-copy-baseline.mjs",
     "test:stoicheia:lazy": "pnpm run build:stoicheia:css && node --max-old-space-size=4096 ./node_modules/vite/bin/vite.js build --manifest --logLevel error && node scripts/check-stoicheia-lazy-build.mjs",
+    "perf:ai-components": "vitest run --config vitest.ai-perf.config.ts --reporter=dot",
+    "smoke:ai": "node scripts/smoke-ai-desktop.mjs",
     "perf:latex-editor": "node scripts/perf-latex-editor.mjs",
     "perf:package-studio": "node scripts/perf-package-studio.mjs --check",
     "perf:tauri": "node scripts/perf-tauri-open-path.mjs",

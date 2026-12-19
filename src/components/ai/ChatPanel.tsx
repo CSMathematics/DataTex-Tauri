@@ -6,16 +6,23 @@ import {
   IconArrowDown,
   IconSparkles,
 } from "@tabler/icons-react";
-import { currentProvider } from "../../services/aiService";
+import {
+  currentProvider,
+  getCurrentAgentRunId,
+  stopCurrentAgentRun,
+} from "../../services/aiService";
 import {
   getProviderDefinition,
   getProviderDisplayName,
   PROVIDER_DEFINITIONS,
 } from "../../services/aiProviders";
-import { Message, useAIStore } from "../../stores/aiStore";
+import { Message, ToolCallTrace, useAIStore } from "../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import {
   combineUsage,
   computeContextUsage,
+  ContextUsage,
+  estimateTokens,
   UsageInfo,
 } from "../../services/aiUsage";
 import {
@@ -47,14 +54,66 @@ const SUGGESTION_KEYS = [
 const SUMMARY_HISTORY_PREFIX =
   "Summary of earlier conversation (older messages were compacted):";
 
-export const ChatPanel: React.FC<ChatPanelProps> = ({
+const EMPTY_MESSAGES = [] as Message[];
+
+function contentWithToolHistory(message: Message): string {
+  if (message.role !== "assistant" || !message.toolCalls?.length) {
+    return message.content;
+  }
+  const traceLines = message.toolCalls
+    .map((trace) => {
+      const result = (trace.resultPreview ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 800);
+      return `- ${trace.name} [${trace.status}]${result ? `: ${result}` : ""}`;
+    })
+    .join("\n")
+    .slice(0, 3000);
+  if (!traceLines) return message.content;
+  return `${message.content}\n\n[Tool executions from this turn]\n${traceLines}`;
+}
+
+function applyDraftToContextUsage(
+  base: ContextUsage,
+  draftInput: string,
+): ContextUsage {
+  if (!draftInput.trim()) return base;
+  const usedTokens = base.usedTokens + estimateTokens(draftInput) + 4;
+  const limitTokens = base.limitTokens;
+  const reservedTokens = base.reservedTokens;
+  const remainingTokens =
+    limitTokens !== undefined
+      ? Math.max(0, limitTokens - usedTokens - reservedTokens)
+      : undefined;
+  const percent =
+    limitTokens && limitTokens > 0
+      ? Math.min(100, (usedTokens / limitTokens) * 100)
+      : undefined;
+  return {
+    usedTokens,
+    limitTokens,
+    reservedTokens,
+    remainingTokens,
+    percent,
+    estimated: true,
+    overLimit:
+      limitTokens !== undefined && usedTokens + reservedTokens > limitTokens,
+  };
+}
+
+const ChatPanelComponent: React.FC<ChatPanelProps> = ({
   onInsertCode,
   onOpenSettings,
 }) => {
   const { t } = useTranslation();
   const {
-    conversations,
     activeConversationId,
+    activeMessages,
+    activeSummary,
+    activeSummaryCovered,
+    activeSummaryUpdatedAt,
+    hasConversations,
     addMessageToConversation,
     deleteMessage,
     provider,
@@ -64,15 +123,38 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     generation,
     setGeneration,
     modelOverrides,
+    providerModels,
     compaction,
     createConversation,
     updateConversationTitle,
-  } = useAIStore();
-
-  const activeConversation = conversations.find(
-    (c) => c.id === activeConversationId,
+  } = useAIStore(
+    useShallow((state) => {
+      const active = state.conversations.find(
+        (c) => c.id === state.activeConversationId,
+      );
+      return {
+        activeConversationId: state.activeConversationId,
+        activeMessages: active ? active.messages : EMPTY_MESSAGES,
+        activeSummary: active?.summary,
+        activeSummaryCovered: active?.summaryCoveredMessages,
+        activeSummaryUpdatedAt: active?.summaryUpdatedAt,
+        hasConversations: state.conversations.length > 0,
+        addMessageToConversation: state.addMessageToConversation,
+        deleteMessage: state.deleteMessage,
+        provider: state.provider,
+        setProvider: state.setProvider,
+        providerConfigs: state.providerConfigs,
+        updateProviderConfig: state.updateProviderConfig,
+        generation: state.generation,
+        setGeneration: state.setGeneration,
+        modelOverrides: state.modelOverrides,
+        providerModels: state.providerModels,
+        compaction: state.compaction,
+        createConversation: state.createConversation,
+        updateConversationTitle: state.updateConversationTitle,
+      };
+    }),
   );
-  const activeMessages = activeConversation ? activeConversation.messages : [];
   const currentModel = providerConfigs[provider]?.model ?? "";
   const currentModelValue = `${provider}:${currentModel}`;
 
@@ -82,8 +164,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         provider,
         currentModel,
         modelOverrides[modelOverrideKey(provider, currentModel)],
+        providerModels[provider]?.models.find(
+          (entry) => entry.id === currentModel,
+        ),
       ),
-    [provider, currentModel, modelOverrides],
+    [provider, currentModel, modelOverrides, providerModels],
   );
 
   const modelOptions = useMemo<ModelOptionGroup[]>(() => {
@@ -115,35 +200,46 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       .filter((group) => group.items.length > 0);
   }, [provider, providerConfigs, t]);
 
-  const modelLabel =
-    modelOptions
-      .flatMap((group) => group.items)
-      .find((item) => item.value === currentModelValue)?.label ||
-    currentModel ||
-    getProviderDefinition(provider)?.name ||
-    provider;
+  const modelLabel = useMemo(
+    () =>
+      modelOptions
+        .flatMap((group) => group.items)
+        .find((item) => item.value === currentModelValue)?.label ||
+      currentModel ||
+      getProviderDefinition(provider)?.name ||
+      provider,
+    [modelOptions, currentModelValue, currentModel, provider],
+  );
 
-  const handleModelChange = (val: string | null) => {
-    if (!val) return;
-    const separator = val.indexOf(":");
-    if (separator < 0) return;
-    const newProvider = val.slice(0, separator);
-    const newModel = val.slice(separator + 1);
-    setProvider(newProvider);
-    updateProviderConfig(newProvider, { model: newModel });
-    useAIStore.getState().addRecentModel(newProvider, newModel);
-  };
+  const handleModelChange = useCallback(
+    (val: string | null) => {
+      if (!val) return;
+      const separator = val.indexOf(":");
+      if (separator < 0) return;
+      const newProvider = val.slice(0, separator);
+      const newModel = val.slice(separator + 1);
+      setProvider(newProvider);
+      updateProviderConfig(newProvider, { model: newModel });
+      useAIStore.getState().addRecentModel(newProvider, newModel);
+    },
+    [setProvider, updateProviderConfig],
+  );
 
   // Initialize ONLY if absolutely no conversations exist
   useEffect(() => {
-    if (conversations.length === 0) {
+    if (!hasConversations) {
       createConversation();
     }
-  }, [conversations.length, createConversation]);
+  }, [hasConversations, createConversation]);
 
   const [input, setInput] = useState("");
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [compactingId, setCompactingId] = useState<string | null>(null);
+  const onInsertCodeRef = useRef(onInsertCode);
+  onInsertCodeRef.current = onInsertCode;
+  const handleInsertCode = useCallback((code: string) => {
+    onInsertCodeRef.current(code);
+  }, []);
   const loading =
     loadingId !== null && loadingId === activeConversationId;
   const compacting =
@@ -154,19 +250,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const nearBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingUsageRef = useRef<UsageInfo[]>([]);
+  const toolTraceRef = useRef<ToolCallTrace[]>([]);
   const inFlightRef = useRef(false);
   const previousConversationIdRef = useRef<string | null>(activeConversationId);
 
-  const contextUsage = useMemo(
+  const contextBaseUsage = useMemo(
     () =>
       computeContextUsage(
         activeMessages,
-        input,
+        "",
         modelInfo,
         generation,
-        activeConversation?.summary,
+        activeSummary,
       ),
-    [activeMessages, input, modelInfo, generation, activeConversation?.summary],
+    [activeMessages, modelInfo, generation, activeSummary],
+  );
+
+  const contextUsage = useMemo(
+    () => applyDraftToContextUsage(contextBaseUsage, input),
+    [contextBaseUsage, input],
   );
 
   // Reset per-conversation UI state and stop an in-flight request when switching chats.
@@ -174,6 +276,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     const previousId = previousConversationIdRef.current;
     previousConversationIdRef.current = activeConversationId;
     setThoughts([]);
+    toolTraceRef.current = [];
     setInput("");
     nearBottomRef.current = true;
     setShowJump(false);
@@ -183,11 +286,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       previousId !== activeConversationId
     ) {
       inFlightRef.current = false;
-      void import("@tauri-apps/api/core")
-        .then(({ invoke }) => invoke("stop_agent_cmd"))
-        .catch(() => {
-          // Tauri is unavailable outside the desktop runtime
-        });
+      void stopCurrentAgentRun();
     }
   }, [activeConversationId]);
 
@@ -210,14 +309,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           }
         };
 
+        const eventMatchesRun = (payload: any): boolean =>
+          !payload ||
+          typeof payload !== "object" ||
+          !("runId" in payload) ||
+          payload.runId === getCurrentAgentRunId();
+        const eventText = (payload: any, key = "text"): string =>
+          typeof payload === "string" ? payload : String(payload?.[key] ?? "");
+
         await register("agent-thought", (event: any) => {
-          setThoughts((prev) => [
-            ...prev,
-            { kind: "thought", text: String(event.payload) },
-          ]);
+          if (!eventMatchesRun(event.payload)) return;
+          const text = eventText(event.payload);
+          if (!text) return;
+          setThoughts((prev) => [...prev, { kind: "thought", text }]);
         });
         await register("agent-observation", (event: any) => {
-          const observation = String(event.payload);
+          if (!eventMatchesRun(event.payload)) return;
+          const observation = eventText(event.payload);
+          if (!observation) return;
           const abbreviated =
             observation.length > 400
               ? `${observation.substring(0, 400)}…`
@@ -228,8 +337,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           ]);
         });
         await register("agent-reasoning", (event: any) => {
+          if (!eventMatchesRun(event.payload)) return;
           if (!useAIStore.getState().generation.showReasoning) return;
-          const reasoning = String(event.payload);
+          const reasoning = eventText(event.payload);
           if (!reasoning.trim()) return;
           setThoughts((prev) => [
             ...prev,
@@ -237,9 +347,88 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           ]);
         });
         await register("agent-usage", (event: any) => {
-          if (event.payload && typeof event.payload === "object") {
-            pendingUsageRef.current.push(event.payload as UsageInfo);
+          if (!eventMatchesRun(event.payload)) return;
+          const payload = event.payload;
+          const usage =
+            payload && typeof payload === "object" && "usage" in payload
+              ? payload.usage
+              : payload;
+          if (usage && typeof usage === "object") {
+            pendingUsageRef.current.push(usage as UsageInfo);
           }
+        });
+        await register("agent-tool-call", (event: any) => {
+          const payload = event.payload;
+          if (!eventMatchesRun(payload) || !payload || typeof payload !== "object") {
+            return;
+          }
+          const trace: ToolCallTrace = {
+            callId: typeof payload.callId === "string" ? payload.callId : undefined,
+            name: String(payload.name ?? "tool"),
+            status: "running",
+            argumentsPreview:
+              typeof payload.arguments === "string"
+                ? payload.arguments
+                    .replace(
+                      /("?(?:api[_-]?key|token|password|secret|sessionKey)"?\s*[:=]\s*"?)([^",\s}]+)/gi,
+                      "$1[redacted]",
+                    )
+                    .slice(0, 300)
+                : undefined,
+          };
+          toolTraceRef.current = [...toolTraceRef.current, trace];
+          setThoughts((prev) => [
+            ...prev,
+            { kind: "tool", text: `Calling ${trace.name}` },
+          ]);
+        });
+        await register("agent-tool-result", (event: any) => {
+          const payload = event.payload;
+          if (!eventMatchesRun(payload) || !payload || typeof payload !== "object") {
+            return;
+          }
+          const callId = typeof payload.callId === "string" ? payload.callId : undefined;
+          const name = String(payload.name ?? "tool");
+          const content = String(payload.content ?? "");
+          let rejected = false;
+          let resultOk = !payload.isError;
+          try {
+            const parsed = JSON.parse(content);
+            if (parsed && typeof parsed === "object") {
+              rejected = Boolean(parsed.rejected);
+              resultOk = Boolean(parsed.ok) && !payload.isError;
+            }
+          } catch {
+            // Non-JSON tool output uses the backend isError flag.
+          }
+          const status: ToolCallTrace["status"] = rejected
+            ? "rejected"
+            : resultOk
+              ? "success"
+              : "error";
+          let matched = false;
+          toolTraceRef.current = toolTraceRef.current.map((entry) => {
+            if (matched) return entry;
+            if (callId ? entry.callId === callId : entry.name === name) {
+              matched = true;
+              return {
+                ...entry,
+                status,
+                resultPreview: content.slice(0, 2000),
+              };
+            }
+            return entry;
+          });
+          if (!matched) {
+            toolTraceRef.current = [
+              ...toolTraceRef.current,
+              { callId, name, status, resultPreview: content.slice(0, 2000) },
+            ];
+          }
+          setThoughts((prev) => [
+            ...prev,
+            { kind: "tool", text: `${name}: ${status}` },
+          ]);
         });
       })
       .catch(() => {
@@ -299,6 +488,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     isFirstMessage: boolean,
   ) => {
     pendingUsageRef.current = [];
+    toolTraceRef.current = [];
     const requestProvider = useAIStore.getState().provider;
     const requestModel =
       useAIStore.getState().providerConfigs[requestProvider]?.model ?? "";
@@ -328,6 +518,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         modelId: requestModel,
         usage: combined,
         contextTokens: contextTokens ?? undefined,
+        toolCalls:
+          toolTraceRef.current.length > 0
+            ? [...toolTraceRef.current]
+            : undefined,
       });
 
       if (isFirstMessage) {
@@ -336,6 +530,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       }
     } catch (e: any) {
       pendingUsageRef.current = [];
+      if (e?.name === "AgentRunStoppedError") {
+        return;
+      }
       addMessageToConversation(conversationId, {
         role: "assistant",
         content: e?.message || t("ai.genericError"),
@@ -367,6 +564,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       providerId,
       modelId,
       state.modelOverrides[modelOverrideKey(providerId, modelId)],
+      state.providerModels[providerId]?.models.find(
+        (entry) => entry.id === modelId,
+      ),
     );
     const result = await summarizeConversationForCompaction({
       providerId,
@@ -398,7 +598,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       const result = await performCompaction(
         conversationId,
         activeMessages,
-        activeConversation?.summary,
+        activeSummary,
         2,
       );
       if (!result) {
@@ -427,7 +627,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
     const conversationId = activeConversationId ?? createConversation();
     let workingMessages = activeMessages;
-    let workingSummary = activeConversation?.summary;
+    let workingSummary = activeSummary;
 
     const shouldCompact =
       compaction.enabled &&
@@ -447,7 +647,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           const result = await performCompaction(
             conversationId,
             activeMessages,
-            activeConversation?.summary,
+            activeSummary,
             compaction.keepRecentMessages,
           );
           if (result) {
@@ -489,7 +689,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             },
           ]
         : []),
-      ...workingMessages.map(({ role, content }) => ({ role, content })),
+      ...workingMessages.map((message) => ({
+        role: message.role,
+        content: contentWithToolHistory(message),
+      })),
       userMsg,
     ];
     await addResponseFor(
@@ -515,15 +718,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     setShowJump(false);
 
     const cleanHistory: Message[] = [
-      ...(activeConversation?.summary
+      ...(activeSummary
         ? [
             {
               role: "system" as const,
-              content: `${SUMMARY_HISTORY_PREFIX}\n${activeConversation.summary}`,
+              content: `${SUMMARY_HISTORY_PREFIX}\n${activeSummary}`,
             },
           ]
         : []),
-      ...history.map(({ role, content }) => ({ role, content })),
+      ...history.map((message) => ({
+        role: message.role,
+        content: contentWithToolHistory(message),
+      })),
     ];
     void addResponseFor(
       activeConversationId,
@@ -569,11 +775,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           type="auto"
         >
           <div className={styles.messages}>
-            {activeConversation?.summary && (
+            {activeSummary && (
               <ConversationSummary
-                summary={activeConversation.summary}
-                coveredMessages={activeConversation.summaryCoveredMessages}
-                updatedAt={activeConversation.summaryUpdatedAt}
+                summary={activeSummary}
+                coveredMessages={activeSummaryCovered}
+                updatedAt={activeSummaryUpdatedAt}
               />
             )}
             {activeMessages.map((msg, idx) => {
@@ -589,7 +795,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   <MessageItem
                     message={msg}
                     index={idx}
-                    onInsertCode={onInsertCode}
+                    onInsertCode={handleInsertCode}
                     onDelete={loading ? undefined : deleteMessage}
                     onRetry={
                       msg.isError && isLast && !loading
@@ -669,3 +875,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     </div>
   );
 };
+
+export const ChatPanel = React.memo(ChatPanelComponent);
+ChatPanel.displayName = "ChatPanel";

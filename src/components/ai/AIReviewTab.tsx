@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Box,
   Button,
@@ -28,10 +28,19 @@ export const AIReviewTab: React.FC<AIReviewTabProps> = ({
   path,
   tabId,
 }) => {
-  const { setPendingWrite, addMessage } = useAIStore();
-  const { closeTab } = useTabsStore();
+  const setPendingWrite = useAIStore((state) => state.setPendingWrite);
+  const addMessage = useAIStore((state) => state.addMessage);
+  const closeTab = useTabsStore((state) => state.closeTab);
   const editorTheme = useSettingsStore((state) => state.settings.editor.theme);
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
+  const editorOptions = useMemo(
+    () => ({
+      readOnly: true,
+      renderSideBySide: viewMode === "split",
+      minimap: { enabled: false },
+    }),
+    [viewMode],
+  );
 
   const handleAccept = async () => {
     try {
@@ -140,11 +149,7 @@ export const AIReviewTab: React.FC<AIReviewTabProps> = ({
           language="my-latex"
           beforeMount={configureLatexMonaco}
           theme={editorTheme}
-          options={{
-            readOnly: true,
-            renderSideBySide: viewMode === "split",
-            minimap: { enabled: false },
-          }}
+          options={editorOptions}
         />
       </Box>
     </Box>

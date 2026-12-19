@@ -18,6 +18,7 @@ import {
   ProviderDefinition,
 } from "../../../services/aiProviders";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import { ProviderIcon } from "./ProviderIcon";
 import styles from "./AISettingsPanel.module.css";
 
@@ -30,7 +31,13 @@ export const ProviderBrowser: React.FC<ProviderBrowserProps> = ({
 }) => {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const { provider, providerConfigs, keyStatus } = useAIStore();
+  const { provider, providerConfigs, keyStatus } = useAIStore(
+    useShallow((state) => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      keyStatus: state.keyStatus,
+    })),
+  );
 
   const activeDefinition = getProviderDefinition(provider);
   const activeConfig = providerConfigs[provider];

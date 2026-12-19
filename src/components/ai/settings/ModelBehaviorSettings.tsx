@@ -15,7 +15,10 @@ import {
   modelOverrideKey,
   resolveModelInfo,
 } from "../../../services/modelCatalog";
+import { resolveEffectiveEffort } from "../../../services/effortCapabilities";
 import { useAIStore } from "../../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
+import { EffortLevelSelector } from "../EffortLevelSelector";
 import { ProviderIcon } from "./ProviderIcon";
 import styles from "./AISettingsPanel.module.css";
 
@@ -28,16 +31,39 @@ export const ModelBehaviorSettings: React.FC = () => {
     setGeneration,
     modelOverrides,
     setModelOverride,
+    providerModels,
     compaction,
     setCompaction,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state) => ({
+      provider: state.provider,
+      providerConfigs: state.providerConfigs,
+      generation: state.generation,
+      setGeneration: state.setGeneration,
+      modelOverrides: state.modelOverrides,
+      setModelOverride: state.setModelOverride,
+      providerModels: state.providerModels,
+      compaction: state.compaction,
+      setCompaction: state.setCompaction,
+    })),
+  );
 
   const definition = getProviderDefinition(provider);
   const config = providerConfigs[provider];
   const modelId = config?.model ?? "";
   const overrideKey = modelOverrideKey(provider, modelId);
   const override = modelOverrides[overrideKey];
-  const modelInfo = resolveModelInfo(provider, modelId, override);
+  const modelInfo = resolveModelInfo(
+    provider,
+    modelId,
+    override,
+    providerModels[provider]?.models.find((entry) => entry.id === modelId),
+  );
+  const capabilities = modelInfo.effortCapabilities;
+  const effectiveEffort = resolveEffectiveEffort(
+    generation.effort,
+    capabilities,
+  );
   const providerName = definition
     ? getProviderDisplayName(definition, t, config)
     : provider;
@@ -66,7 +92,9 @@ export const ModelBehaviorSettings: React.FC = () => {
   };
 
   const thinkingActive =
-    generation.effort !== "auto" && generation.effort !== "off";
+    capabilities.supported &&
+    effectiveEffort !== "auto" &&
+    effectiveEffort !== "off";
 
   return (
     <div className={styles.formStack}>
@@ -127,41 +155,49 @@ export const ModelBehaviorSettings: React.FC = () => {
           <span className={styles.fieldLabel}>
             {t("ai.settings.modelBehavior.effort")}
           </span>
-          <SegmentedControl
-            size="xs"
-            fullWidth
-            radius="md"
-            disabled={!modelInfo.supportsReasoning}
-            value={generation.effort}
-            onChange={(value) =>
-              setGeneration({
-                effort: value as typeof generation.effort,
-              })
-            }
-            data={[
-              { label: t("ai.effort.auto"), value: "auto" },
-              { label: t("ai.effort.off"), value: "off" },
-              { label: t("ai.effort.low"), value: "low" },
-              { label: t("ai.effort.medium"), value: "medium" },
-              { label: t("ai.effort.high"), value: "high" },
-            ]}
-          />
+          {capabilities.supported ? (
+            <EffortLevelSelector
+              levels={capabilities.levels}
+              value={effectiveEffort}
+              onChange={(value) =>
+                setGeneration({
+                  effort: value as typeof generation.effort,
+                })
+              }
+              ariaLabel={t("ai.settings.modelBehavior.effort")}
+            />
+          ) : (
+            modelId.trim() && (
+              <Button
+                size="xs"
+                variant="light"
+                onClick={() =>
+                  setModelOverride(overrideKey, {
+                    ...(override ?? {}),
+                    supportsReasoning: true,
+                  })
+                }
+              >
+                {t("ai.generation.enableReasoning")}
+              </Button>
+            )
+          )}
           <span className={styles.fieldHint}>
-            {modelInfo.supportsReasoning
+            {capabilities.supported
               ? t("ai.settings.modelBehavior.effortHint")
               : t("ai.settings.modelBehavior.effortUnsupported")}
           </span>
         </div>
 
-        {modelInfo.supportsThinkingBudget &&
-          modelInfo.supportsReasoning &&
+        {capabilities.supportsThinkingBudget &&
+          capabilities.supported &&
           thinkingActive && (
             <NumberInput
               size="xs"
               label={t("ai.settings.modelBehavior.thinkingBudget")}
               description={t("ai.settings.modelBehavior.thinkingBudgetHint")}
               placeholder={t("ai.settings.modelBehavior.autoPlaceholder")}
-              min={1024}
+              min={Math.max(1024, capabilities.minThinkingBudget)}
               step={1024}
               value={generation.thinkingBudget ?? ""}
               onChange={(value) =>

@@ -111,7 +111,7 @@ describe("compiled PDF refresh", () => {
       if (command === "compile_tex") return new Promise((_, fail) => { reject = fail; });
       return null;
     });
-    let build!: Promise<void>;
+    let build!: Promise<unknown>;
     await act(async () => { build = result.current.handleCompile(); });
     stat.mockResolvedValue({ isFile: true, size: 1100, mtime: new Date(3000) });
     await act(async () => notice());
@@ -134,7 +134,7 @@ describe("compiled PDF refresh", () => {
       return null;
     });
     const { result, rerender } = renderCompilation();
-    let build!: Promise<void>;
+    let build!: Promise<unknown>;
     await act(async () => { build = result.current.handleCompile(); });
     rerender("/test/other.tex");
     await act(async () => { finish(); await build; });

@@ -18,28 +18,43 @@ import { faFolderOpen } from "@fortawesome/free-solid-svg-icons";
 
 interface GraphicxWizardProps {
   onInsert: (code: string) => void;
+  prefill?: Record<string, unknown>;
 }
 
-export const GraphicxWizard: React.FC<GraphicxWizardProps> = ({ onInsert }) => {
+export const GraphicxWizard: React.FC<GraphicxWizardProps> = ({
+  onInsert,
+  prefill,
+}) => {
   const { t } = useTranslation();
+  const p = prefill ?? {};
+  const str = (key: string, fallback: string) =>
+    typeof p[key] === "string" ? (p[key] as string) : fallback;
+  const bool = (key: string, fallback: boolean) =>
+    typeof p[key] === "boolean" ? (p[key] as boolean) : fallback;
+  const numOrEmpty = (key: string): number | "" => {
+    const value = p[key];
+    return typeof value === "number" && Number.isFinite(value) ? value : "";
+  };
   // --- State ---
-  const [filePath, setFilePath] = useState("");
+  const [filePath, setFilePath] = useState(() => str("filePath", ""));
 
   // Size options
-  const [width, setWidth] = useState("");
-  const [widthUnit, setWidthUnit] = useState("\\textwidth"); // \textwidth, cm, mm, etc.
-  const [height, setHeight] = useState("");
-  const [heightUnit, setHeightUnit] = useState("cm");
-  const [keepAspectRatio, setKeepAspectRatio] = useState(true);
-  const [scale, setScale] = useState<number | "">("");
-  const [angle, setAngle] = useState<number | "">("");
+  const [width, setWidth] = useState(() => str("width", ""));
+  const [widthUnit, setWidthUnit] = useState(() => str("widthUnit", "\\textwidth")); // \textwidth, cm, mm, etc.
+  const [height, setHeight] = useState(() => str("height", ""));
+  const [heightUnit, setHeightUnit] = useState(() => str("heightUnit", "cm"));
+  const [keepAspectRatio, setKeepAspectRatio] = useState(() =>
+    bool("keepAspectRatio", true),
+  );
+  const [scale, setScale] = useState<number | "">(() => numOrEmpty("scale"));
+  const [angle, setAngle] = useState<number | "">(() => numOrEmpty("angle"));
 
   // Figure environment options
-  const [useFigure, setUseFigure] = useState(false);
-  const [caption, setCaption] = useState("");
-  const [label, setLabel] = useState("");
-  const [placement, setPlacement] = useState("ht"); // h, t, b, p
-  const [center, setCenter] = useState(true);
+  const [useFigure, setUseFigure] = useState(() => bool("useFigure", false));
+  const [caption, setCaption] = useState(() => str("caption", ""));
+  const [label, setLabel] = useState(() => str("label", ""));
+  const [placement, setPlacement] = useState(() => str("placement", "ht")); // h, t, b, p
+  const [center, setCenter] = useState(() => bool("center", true));
 
   // --- Handlers ---
   const handleBrowse = async () => {

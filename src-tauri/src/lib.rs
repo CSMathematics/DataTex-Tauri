@@ -1016,6 +1016,31 @@ fn can_auto_wrap(kind: &str, path: &str) -> bool {
 }
 
 #[tauri::command]
+fn canonicalize_path_cmd(path: String) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Path is empty.".to_string());
+    }
+    let candidate = std::path::Path::new(trimmed);
+    let canonical = match std::fs::canonicalize(candidate) {
+        Ok(resolved) => resolved,
+        Err(_) => {
+            let parent = candidate
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .ok_or_else(|| format!("Could not resolve path: {}", trimmed))?;
+            let file_name = candidate
+                .file_name()
+                .ok_or_else(|| format!("Could not resolve path: {}", trimmed))?;
+            let resolved_parent = std::fs::canonicalize(parent)
+                .map_err(|error| format!("Could not resolve parent path: {}", error))?;
+            resolved_parent.join(file_name)
+        }
+    };
+    Ok(canonical.to_string_lossy().replace('\\', "/"))
+}
+
+#[tauri::command]
 fn get_system_fonts() -> Vec<String> {
     use std::process::Command;
     let output = if cfg!(target_os = "linux") {
@@ -7771,6 +7796,7 @@ pub fn run() {
             remove_preamble_resource_cmd,
             assign_file_preamble_cmd,
             missing_latex_files_cmd,
+            canonicalize_path_cmd,
             get_system_fonts,
             get_table_data_cmd,
             update_cell_cmd,
@@ -7779,7 +7805,9 @@ pub fn run() {
             vectors::build_index_cmd, // New Command
             // Agent Commands
             agent::start_agent_cmd,
+            agent::submit_agent_tool_result_cmd,
             agent::stop_agent_cmd,
+            tools::agent_semantic_search_cmd,
             ai::list_provider_models,
             ai::list_provider_model_details,
             ai::test_provider_connection,

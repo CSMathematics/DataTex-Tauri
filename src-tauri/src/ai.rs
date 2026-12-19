@@ -30,6 +30,12 @@ pub struct ProviderConfig {
     pub url: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Concrete wire-level effort value computed by the frontend (e.g. "none", "xhigh").
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    /// Wire-level thinking level for models that use thinkingLevel (Gemini 3).
+    #[serde(default)]
+    pub thinking_level: Option<String>,
     #[serde(default)]
     pub thinking: Option<bool>,
     #[serde(default)]
@@ -94,6 +100,24 @@ fn effort_level(config: &ProviderConfig) -> Option<String> {
         .map(|effort| effort.to_lowercase())
 }
 
+fn reasoning_effort_value(config: &ProviderConfig) -> Option<String> {
+    config
+        .reasoning_effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())
+        .map(|effort| effort.to_lowercase())
+}
+
+fn thinking_level_value(config: &ProviderConfig) -> Option<String> {
+    config
+        .thinking_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .map(|level| level.to_lowercase())
+}
+
 fn thinking_disabled(config: &ProviderConfig) -> bool {
     config.thinking == Some(false)
         || config
@@ -101,17 +125,26 @@ fn thinking_disabled(config: &ProviderConfig) -> bool {
             .as_deref()
             .map(|effort| effort.eq_ignore_ascii_case("off"))
             .unwrap_or(false)
+        || reasoning_effort_value(config)
+            .map(|effort| effort.eq_ignore_ascii_case("none") || effort.eq_ignore_ascii_case("off"))
+            .unwrap_or(false)
 }
 
 fn thinking_requested(config: &ProviderConfig) -> bool {
     !thinking_disabled(config)
-        && (config.thinking == Some(true) || effort_level(config).is_some())
+        && (config.thinking == Some(true)
+            || effort_level(config).is_some()
+            || reasoning_effort_value(config).is_some()
+            || thinking_level_value(config).is_some())
 }
 
 fn default_thinking_budget(effort: Option<&str>) -> u32 {
     match effort {
+        Some("minimal") => 1024,
         Some("low") => 1024,
         Some("high") => 8192,
+        Some("xhigh") => 16384,
+        Some("max") => 24576,
         _ => 4096,
     }
 }
@@ -708,6 +741,104 @@ fn tools_to_openai(tools: &[ToolDefinition]) -> Vec<serde_json::Value> {
         .collect()
 }
 
+fn apply_openai_reasoning(
+    payload: &mut serde_json::Value,
+    config: &ProviderConfig,
+) -> bool {
+    let wire = reasoning_effort_value(config);
+    let canonical = effort_level(config);
+    if config.provider == "openrouter" {
+        if let Some(effort) = wire.or(canonical) {
+            if effort.eq_ignore_ascii_case("none") || effort.eq_ignore_ascii_case("off") {
+                payload["reasoning"] = serde_json::json!({ "enabled": false });
+            } else {
+                payload["reasoning"] = serde_json::json!({ "effort": effort });
+            }
+            return true;
+        }
+        if thinking_disabled(config) {
+            payload["reasoning"] = serde_json::json!({ "enabled": false });
+            return true;
+        }
+        return false;
+    }
+    if let Some(effort) = wire.or(canonical) {
+        payload["reasoning_effort"] = serde_json::json!(effort);
+        return true;
+    }
+    false
+}
+
+fn gemini_thinking_config(config: &ProviderConfig) -> Option<serde_json::Value> {
+    if thinking_disabled(config) {
+        return Some(serde_json::json!({
+            "thinkingBudget": 0,
+            "includeThoughts": false
+        }));
+    }
+    if let Some(level) = thinking_level_value(config) {
+        return Some(serde_json::json!({
+            "thinkingLevel": level,
+            "includeThoughts": true
+        }));
+    }
+    if thinking_requested(config) {
+        let effort = effort_level(config);
+        let budget = config
+            .thinking_budget
+            .unwrap_or_else(|| default_thinking_budget(effort.as_deref()));
+        return Some(serde_json::json!({
+            "thinkingBudget": budget,
+            "includeThoughts": true
+        }));
+    }
+    None
+}
+
+fn ollama_think_value(config: &ProviderConfig) -> Option<serde_json::Value> {
+    if thinking_disabled(config) {
+        return Some(serde_json::json!(false));
+    }
+    if let Some(effort) = reasoning_effort_value(config) {
+        return Some(serde_json::json!(effort));
+    }
+    if thinking_requested(config) {
+        return Some(serde_json::json!(true));
+    }
+    None
+}
+
+fn anthropic_thinking_plan(
+    config: &ProviderConfig,
+    configured_max: Option<u32>,
+) -> (u32, Option<serde_json::Value>, Option<String>) {
+    let mut max_tokens = configured_max.unwrap_or(4096);
+    if !thinking_requested(config) {
+        return (max_tokens, None, None);
+    }
+    if let Some(effort) = reasoning_effort_value(config) {
+        return (
+            max_tokens,
+            Some(serde_json::json!({ "type": "adaptive" })),
+            Some(effort),
+        );
+    }
+    let effort = effort_level(config);
+    let budget = config
+        .thinking_budget
+        .filter(|value| *value >= 1024)
+        .unwrap_or_else(|| default_thinking_budget(effort.as_deref()));
+    max_tokens = max_tokens.max(budget + 1024);
+    (
+        max_tokens,
+        Some(serde_json::json!({
+            "type": "enabled",
+            "budget_tokens": budget
+        })),
+        None,
+    )
+}
+
 async fn chat_openai_compatible(
     messages: &[crate::agent::AgentMessage],
     tools: &[ToolDefinition],
@@ -737,18 +868,11 @@ async fn chat_openai_compatible(
         payload["tools"] = serde_json::json!(tools_json);
     }
 
-    let effort = effort_level(config);
-    if let Some(effort) = &effort {
-        if config.provider == "openrouter" {
-            payload["reasoning"] = serde_json::json!({ "effort": effort });
-        } else {
-            payload["reasoning_effort"] = serde_json::json!(effort);
-        }
-    }
+    let reasoning_applied = apply_openai_reasoning(&mut payload, config);
     if let Some(max_tokens) = config.max_output_tokens.filter(|value| *value > 0) {
         if config.provider == "openrouter" {
             payload["max_tokens"] = serde_json::json!(max_tokens);
-        } else if effort.is_some() {
+        } else if reasoning_applied || config.thinking == Some(true) {
             payload["max_completion_tokens"] = serde_json::json!(max_tokens);
         } else {
             payload["max_tokens"] = serde_json::json!(max_tokens);
@@ -913,21 +1037,8 @@ async fn chat_anthropic(
         .collect();
 
     let configured_max = config.max_output_tokens.filter(|value| *value > 0);
-    let mut max_tokens = configured_max.unwrap_or(4096);
-    let mut thinking_payload: Option<serde_json::Value> = None;
-
-    if thinking_requested(config) {
-        let effort = effort_level(config);
-        let budget = config
-            .thinking_budget
-            .filter(|value| *value >= 1024)
-            .unwrap_or_else(|| default_thinking_budget(effort.as_deref()));
-        max_tokens = max_tokens.max(budget + 1024);
-        thinking_payload = Some(serde_json::json!({
-            "type": "enabled",
-            "budget_tokens": budget
-        }));
-    }
+    let (max_tokens, thinking_payload, output_effort) =
+        anthropic_thinking_plan(config, configured_max);
 
     let mut payload = serde_json::json!({
         "model": config.model.as_deref().unwrap_or("claude-sonnet-4-20250514"),
@@ -937,6 +1048,9 @@ async fn chat_anthropic(
 
     if let Some(thinking) = thinking_payload {
         payload["thinking"] = thinking;
+    }
+    if let Some(effort) = output_effort {
+        payload["output_config"] = serde_json::json!({ "effort": effort });
     }
 
     if !system_parts.is_empty() {
@@ -1140,20 +1254,8 @@ async fn chat_gemini(
     if let Some(max_tokens) = config.max_output_tokens.filter(|value| *value > 0) {
         generation_config.insert("maxOutputTokens".to_string(), serde_json::json!(max_tokens));
     }
-    if thinking_disabled(config) {
-        generation_config.insert(
-            "thinkingConfig".to_string(),
-            serde_json::json!({ "thinkingBudget": 0, "includeThoughts": false }),
-        );
-    } else if thinking_requested(config) {
-        let effort = effort_level(config);
-        let budget = config
-            .thinking_budget
-            .unwrap_or_else(|| default_thinking_budget(effort.as_deref()));
-        generation_config.insert(
-            "thinkingConfig".to_string(),
-            serde_json::json!({ "thinkingBudget": budget, "includeThoughts": true }),
-        );
+    if let Some(thinking) = gemini_thinking_config(config) {
+        generation_config.insert("thinkingConfig".to_string(), thinking);
     }
     if !generation_config.is_empty() {
         payload["generationConfig"] = serde_json::Value::Object(generation_config);
@@ -1264,10 +1366,8 @@ async fn chat_ollama(
     if !tools_json.is_empty() {
         payload["tools"] = serde_json::json!(tools_json);
     }
-    if thinking_disabled(config) {
-        payload["think"] = serde_json::json!(false);
-    } else if thinking_requested(config) {
-        payload["think"] = serde_json::json!(true);
+    if let Some(think) = ollama_think_value(config) {
+        payload["think"] = think;
     }
     let mut options = serde_json::Map::new();
     if let Some(max_tokens) = config.max_output_tokens.filter(|value| *value > 0) {
@@ -1450,6 +1550,8 @@ pub async fn summarize_conversation(
 
     let mut summary_config = config;
     summary_config.effort = None;
+    summary_config.reasoning_effort = None;
+    summary_config.thinking_level = None;
     summary_config.thinking = None;
     summary_config.thinking_budget = None;
     summary_config.max_output_tokens = Some(
@@ -1706,4 +1808,148 @@ pub async fn get_embedding(
         other => Err(format!("Embeddings are not supported for protocol '{other}'.")),
     };
     result.map_err(|e| -> Box<dyn Error> { e.into() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_config(provider: &str) -> ProviderConfig {
+        ProviderConfig {
+            provider: provider.to_string(),
+            protocol: None,
+            api_key: None,
+            model: None,
+            url: None,
+            effort: None,
+            reasoning_effort: None,
+            thinking_level: None,
+            thinking: None,
+            thinking_budget: None,
+            max_output_tokens: None,
+            context_window: None,
+        }
+    }
+
+    #[test]
+    fn openai_reasoning_effort_levels() {
+        let mut config = test_config("openai");
+        config.effort = Some("xhigh".to_string());
+        config.reasoning_effort = Some("xhigh".to_string());
+        config.thinking = Some(true);
+        let mut payload = serde_json::json!({});
+        assert!(apply_openai_reasoning(&mut payload, &config));
+        assert_eq!(payload["reasoning_effort"], "xhigh");
+
+        // Explicit "none" disables reasoning on models that support it.
+        let mut off = test_config("openai");
+        off.reasoning_effort = Some("none".to_string());
+        off.thinking = Some(false);
+        let mut payload = serde_json::json!({});
+        assert!(apply_openai_reasoning(&mut payload, &off));
+        assert_eq!(payload["reasoning_effort"], "none");
+
+        // Legacy config with only canonical effort still works.
+        let mut legacy = test_config("openai");
+        legacy.effort = Some("high".to_string());
+        let mut payload = serde_json::json!({});
+        assert!(apply_openai_reasoning(&mut payload, &legacy));
+        assert_eq!(payload["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn openrouter_reasoning_effort_and_disable() {
+        let mut config = test_config("openrouter");
+        config.effort = Some("minimal".to_string());
+        config.reasoning_effort = Some("minimal".to_string());
+        config.thinking = Some(true);
+        let mut payload = serde_json::json!({});
+        assert!(apply_openai_reasoning(&mut payload, &config));
+        assert_eq!(payload["reasoning"]["effort"], "minimal");
+
+        let mut off = test_config("openrouter");
+        off.thinking = Some(false);
+        let mut payload = serde_json::json!({});
+        assert!(apply_openai_reasoning(&mut payload, &off));
+        assert_eq!(payload["reasoning"]["enabled"], false);
+    }
+
+    #[test]
+    fn gemini_thinking_levels_and_budgets() {
+        let mut level = test_config("gemini");
+        level.thinking = Some(true);
+        level.thinking_level = Some("high".to_string());
+        let config = gemini_thinking_config(&level).unwrap();
+        assert_eq!(config["thinkingLevel"], "high");
+        assert_eq!(config["includeThoughts"], true);
+
+        let mut off = test_config("gemini");
+        off.thinking = Some(false);
+        let config = gemini_thinking_config(&off).unwrap();
+        assert_eq!(config["thinkingBudget"], 0);
+        assert_eq!(config["includeThoughts"], false);
+
+        let mut budget = test_config("gemini");
+        budget.effort = Some("medium".to_string());
+        budget.thinking = Some(true);
+        budget.thinking_budget = Some(2048);
+        let config = gemini_thinking_config(&budget).unwrap();
+        assert_eq!(config["thinkingBudget"], 2048);
+
+        let mut mapped = test_config("gemini");
+        mapped.effort = Some("high".to_string());
+        mapped.thinking = Some(true);
+        let config = gemini_thinking_config(&mapped).unwrap();
+        assert_eq!(config["thinkingBudget"], 8192);
+    }
+
+    #[test]
+    fn ollama_think_modes() {
+        let mut effort = test_config("ollama");
+        effort.reasoning_effort = Some("low".to_string());
+        effort.thinking = Some(true);
+        assert_eq!(ollama_think_value(&effort), Some(serde_json::json!("low")));
+
+        let mut off = test_config("ollama");
+        off.thinking = Some(false);
+        assert_eq!(ollama_think_value(&off), Some(serde_json::json!(false)));
+
+        let mut on = test_config("ollama");
+        on.thinking = Some(true);
+        assert_eq!(ollama_think_value(&on), Some(serde_json::json!(true)));
+
+        let auto = test_config("ollama");
+        assert_eq!(ollama_think_value(&auto), None);
+    }
+
+    #[test]
+    fn anthropic_effort_adaptive_and_budget_modes() {
+        let mut native = test_config("anthropic");
+        native.effort = Some("high".to_string());
+        native.reasoning_effort = Some("high".to_string());
+        native.thinking = Some(true);
+        let (max_tokens, thinking, output_effort) =
+            anthropic_thinking_plan(&native, Some(4096));
+        assert_eq!(max_tokens, 4096);
+        assert_eq!(thinking.unwrap()["type"], "adaptive");
+        assert_eq!(output_effort.as_deref(), Some("high"));
+
+        let mut budget = test_config("anthropic");
+        budget.effort = Some("high".to_string());
+        budget.thinking = Some(true);
+        let (max_tokens, thinking, output_effort) =
+            anthropic_thinking_plan(&budget, Some(4096));
+        assert_eq!(max_tokens, 9216);
+        assert_eq!(thinking.unwrap()["budget_tokens"], 8192);
+        assert!(output_effort.is_none());
+
+        let mut off = test_config("anthropic");
+        off.effort = Some("off".to_string());
+        off.thinking = Some(false);
+        let (max_tokens, thinking, output_effort) =
+            anthropic_thinking_plan(&off, Some(4096));
+        assert_eq!(max_tokens, 4096);
+        assert!(thinking.is_none());
+        assert!(output_effort.is_none());
+    }
 }

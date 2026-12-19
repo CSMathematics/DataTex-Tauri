@@ -33,6 +33,7 @@ import { ResizerHandle } from "../ui/ResizerHandle";
 
 interface FancyhdrWizardProps {
   onInsert: (code: string) => void;
+  prefill?: Record<string, unknown>;
 }
 
 // Preset configurations
@@ -115,8 +116,22 @@ const PRESETS = {
   },
 };
 
-export const FancyhdrWizard: React.FC<FancyhdrWizardProps> = ({ onInsert }) => {
-  const [activeTab, setActiveTab] = useState<string>("config");
+export const FancyhdrWizard: React.FC<FancyhdrWizardProps> = ({
+  onInsert,
+  prefill,
+}) => {
+  const p = prefill ?? {};
+  const pStr = (key: string, fallback: string) =>
+    typeof p[key] === "string" ? (p[key] as string) : fallback;
+  const pBool = (key: string, fallback: boolean) =>
+    typeof p[key] === "boolean" ? (p[key] as boolean) : fallback;
+  const pNum = (key: string, fallback: number) => {
+    const value = Number(p[key]);
+    return typeof p[key] === "number" && Number.isFinite(value) ? value : fallback;
+  };
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    pStr("activeTab", "config"),
+  );
   const {
     size: leftPanelWidth,
     startResizing,
@@ -132,33 +147,69 @@ export const FancyhdrWizard: React.FC<FancyhdrWizardProps> = ({ onInsert }) => {
 
   // Configuration options
   const [documentType, setDocumentType] = useState<"oneside" | "twoside">(
-    "twoside"
+    () => (pStr("documentType", "twoside") === "oneside" ? "oneside" : "twoside"),
   );
-  const [headTopLine, setHeadTopLine] = useState(false);
-  const [footBotLine, setFootBotLine] = useState(false);
-  const [headRuleWidth, setHeadRuleWidth] = useState<number>(0.4);
-  const [footRuleWidth, setFootRuleWidth] = useState<number>(0);
-  const [customPackageOptions, setCustomPackageOptions] = useState("");
+  const [headTopLine, setHeadTopLine] = useState(() =>
+    pBool("headTopLine", false),
+  );
+  const [footBotLine, setFootBotLine] = useState(() =>
+    pBool("footBotLine", false),
+  );
+  const [headRuleWidth, setHeadRuleWidth] = useState<number>(() =>
+    pNum("headRuleWidth", 0.4),
+  );
+  const [footRuleWidth, setFootRuleWidth] = useState<number>(() =>
+    pNum("footRuleWidth", 0),
+  );
+  const [customPackageOptions, setCustomPackageOptions] = useState(() =>
+    pStr("customPackageOptions", ""),
+  );
 
   // Header content state
-  const [headerOddLeft, setHeaderOddLeft] = useState("");
-  const [headerOddCenter, setHeaderOddCenter] = useState("");
-  const [headerOddRight, setHeaderOddRight] = useState("\\thepage");
-  const [headerEvenLeft, setHeaderEvenLeft] = useState("\\thepage");
-  const [headerEvenCenter, setHeaderEvenCenter] = useState("");
-  const [headerEvenRight, setHeaderEvenRight] = useState("");
+  const [headerOddLeft, setHeaderOddLeft] = useState(() =>
+    pStr("headerOddLeft", ""),
+  );
+  const [headerOddCenter, setHeaderOddCenter] = useState(() =>
+    pStr("headerOddCenter", ""),
+  );
+  const [headerOddRight, setHeaderOddRight] = useState(() =>
+    pStr("headerOddRight", "\\thepage"),
+  );
+  const [headerEvenLeft, setHeaderEvenLeft] = useState(() =>
+    pStr("headerEvenLeft", "\\thepage"),
+  );
+  const [headerEvenCenter, setHeaderEvenCenter] = useState(() =>
+    pStr("headerEvenCenter", ""),
+  );
+  const [headerEvenRight, setHeaderEvenRight] = useState(() =>
+    pStr("headerEvenRight", ""),
+  );
 
   // Footer content state
-  const [footerOddLeft, setFooterOddLeft] = useState("");
-  const [footerOddCenter, setFooterOddCenter] = useState("");
-  const [footerOddRight, setFooterOddRight] = useState("");
-  const [footerEvenLeft, setFooterEvenLeft] = useState("");
-  const [footerEvenCenter, setFooterEvenCenter] = useState("");
-  const [footerEvenRight, setFooterEvenRight] = useState("");
+  const [footerOddLeft, setFooterOddLeft] = useState(() =>
+    pStr("footerOddLeft", ""),
+  );
+  const [footerOddCenter, setFooterOddCenter] = useState(() =>
+    pStr("footerOddCenter", ""),
+  );
+  const [footerOddRight, setFooterOddRight] = useState(() =>
+    pStr("footerOddRight", ""),
+  );
+  const [footerEvenLeft, setFooterEvenLeft] = useState(() =>
+    pStr("footerEvenLeft", ""),
+  );
+  const [footerEvenCenter, setFooterEvenCenter] = useState(() =>
+    pStr("footerEvenCenter", ""),
+  );
+  const [footerEvenRight, setFooterEvenRight] = useState(() =>
+    pStr("footerEvenRight", ""),
+  );
 
   // Preview mode and zoom
-  const [previewMode, setPreviewMode] = useState<"code" | "visual">("visual");
-  const [zoomLevel, setZoomLevel] = useState(100);
+  const [previewMode, setPreviewMode] = useState<"code" | "visual">(() =>
+    pStr("previewMode", "visual") === "code" ? "code" : "visual",
+  );
+  const [zoomLevel, setZoomLevel] = useState(() => pNum("zoomLevel", 100));
 
   // Generated code
   const [generatedCode, setGeneratedCode] = useState("");

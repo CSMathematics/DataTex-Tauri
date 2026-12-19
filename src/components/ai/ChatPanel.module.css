@@ -982,6 +982,22 @@
   color: var(--ai-accent);
 }
 
+.pickerRailButtonOn {
+  position: relative;
+  color: var(--ai-accent);
+}
+
+.pickerRailButtonOn::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ai-accent);
+}
+
 .pickerRailSpacer {
   flex: 1;
 }
@@ -1322,4 +1338,78 @@
   .pickerModelItem {
     transition: none;
   }
+}
+
+/* Agent tool trace */
+.toolTrace {
+  border: 1px solid var(--ai-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--ai-muted);
+  background: color-mix(in srgb, var(--ai-surface-hover), transparent 55%);
+}
+
+.toolTraceSummary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ai-text);
+}
+
+.toolTraceBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.toolTraceEntry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolTraceName {
+  font-weight: 600;
+  color: var(--ai-text);
+}
+
+.toolTraceStatus {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10px;
+}
+
+.toolTraceEntry[data-status="success"] .toolTraceStatus {
+  color: var(--ai-success);
+}
+
+.toolTraceEntry[data-status="error"] .toolTraceStatus,
+.toolTraceEntry[data-status="rejected"] .toolTraceStatus {
+  color: var(--ai-error);
+}
+
+.toolTraceResult {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 10px;
+}
+
+/* AI tool approval */
+.approvalDiffScroll {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 6px;
+}
+
+.approvalDiff {
+  margin: 0;
+  padding: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  font-family: var(--mantine-font-family-monospace);
+  white-space: pre;
+  overflow-x: auto;
 }

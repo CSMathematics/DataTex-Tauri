@@ -8,6 +8,7 @@ import {
   RuntimeProviderConfig,
 } from "./aiProviders";
 import { modelOverrideKey, resolveModelInfo } from "./modelCatalog";
+import { resolveEffectiveEffort } from "./effortCapabilities";
 import type { UsageInfo } from "./aiUsage";
 
 export interface ProviderDraft {
@@ -125,20 +126,51 @@ export function buildRuntimeProviderConfig(
   if (options.includeGeneration !== false) {
     const generation = state.generation;
     const override = state.modelOverrides[modelOverrideKey(providerId, model)];
-    const modelInfo = resolveModelInfo(providerId, model, override);
+    const discovered = state.providerModels[providerId]?.models.find(
+      (entry) => entry.id === model,
+    );
+    const modelInfo = resolveModelInfo(providerId, model, override, discovered);
 
     if (generation.maxOutputTokens && generation.maxOutputTokens > 0) {
       config.max_output_tokens = generation.maxOutputTokens;
     }
 
-    if (modelInfo.supportsReasoning && generation.effort !== "auto") {
-      if (generation.effort === "off") {
+    if (modelInfo.supportsReasoning) {
+      const capabilities = modelInfo.effortCapabilities;
+      const effectiveEffort = resolveEffectiveEffort(
+        generation.effort,
+        capabilities,
+      );
+
+      if (effectiveEffort === "off") {
         config.thinking = false;
-      } else {
-        config.effort = generation.effort;
+        const wireOff = capabilities.wireEffort.off;
+        if (wireOff) {
+          config.reasoning_effort = wireOff;
+        }
+      } else if (effectiveEffort !== "auto") {
+        config.effort = effectiveEffort;
         config.thinking = true;
-        if (generation.thinkingBudget && generation.thinkingBudget >= 1024) {
-          config.thinking_budget = generation.thinkingBudget;
+
+        if (capabilities.mode === "effort") {
+          config.reasoning_effort =
+            capabilities.wireEffort[effectiveEffort] ?? effectiveEffort;
+        } else if (capabilities.mode === "thinkingLevel") {
+          config.thinking_level =
+            capabilities.wireThinkingLevel[effectiveEffort] ?? effectiveEffort;
+        } else if (capabilities.mode === "budget") {
+          const minBudget = Math.max(1024, capabilities.minThinkingBudget);
+          const requestedBudget =
+            generation.thinkingBudget &&
+            generation.thinkingBudget >= minBudget
+              ? generation.thinkingBudget
+              : undefined;
+          const mappedBudget = capabilities.budgets[effectiveEffort];
+          config.thinking_budget = Math.max(
+            1024,
+            capabilities.minThinkingBudget,
+            requestedBudget ?? mappedBudget ?? 4096,
+          );
         }
       }
     }

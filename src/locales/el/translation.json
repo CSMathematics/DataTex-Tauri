@@ -1762,7 +1762,7 @@
         "pricing": "Τιμές καταλόγου: ${{input}} είσοδος / ${{output}} έξοδος ανά 1M tokens",
         "generationTitle": "Προεπιλογές παραγωγής",
         "effort": "Effort",
-        "effortHint": "Εφαρμόζεται σε μοντέλα που υποστηρίζουν reasoning. Η τιμή μεταφράζεται ανά πάροχο· το Off παραλείπει τις παραμέτρους reasoning και ορισμένοι πάροχοι μπορεί να χρησιμοποιήσουν την προεπιλογή τους.",
+        "effortHint": "Εφαρμόζεται σε μοντέλα που υποστηρίζουν reasoning. Τα διαθέσιμα επίπεδα εξαρτώνται από το επιλεγμένο μοντέλο και μεταφράζονται ανά πάροχο· το Off απενεργοποιεί το reasoning όπου υποστηρίζεται ή παραλείπει τις παραμέτρους reasoning.",
         "effortUnsupported": "Το μοντέλο δεν δηλώνει υποστήριξη reasoning/effort.",
         "thinkingBudget": "Budget σκέψης (tokens)",
         "thinkingBudgetHint": "Ελάχιστο 1024. Άφησέ το κενό για την προεπιλογή του παρόχου.",
@@ -1899,9 +1899,12 @@
     "effort": {
       "auto": "Αυτόματο",
       "off": "Ανενεργό",
+      "minimal": "Ελάχιστο",
       "low": "Χαμηλό",
       "medium": "Μέτριο",
-      "high": "Υψηλό"
+      "high": "Υψηλό",
+      "xhigh": "Πολύ υψηλό",
+      "max": "Μέγιστο"
     },
     "context": {
       "title": "Παράθυρο context",
@@ -1922,7 +1925,8 @@
       "maxOutputTokens": "Μέγιστα tokens εξόδου",
       "autoPlaceholder": "Αυτόματο",
       "showReasoning": "Εμφάνιση σκέψης στο work log",
-      "unsupportedEffort": "Το μοντέλο δεν δηλώνει υποστήριξη effort/thinking."
+      "unsupportedEffort": "Το μοντέλο δεν δηλώνει υποστήριξη effort/thinking.",
+      "enableReasoning": "Ενεργοποίηση reasoning για αυτό το μοντέλο"
     },
     "usage": {
       "in": "Είσοδος",
@@ -1970,6 +1974,16 @@
       "today": "Σήμερα",
       "openStats": "Άνοιγμα στατιστικών",
       "footer": "Esc κλείσιμο · Tab αλλαγή καρτέλας"
+    },
+    "toolTrace": {
+      "title": "Εργαλεία που χρησιμοποιήθηκαν ({{count}})"
+    },
+    "approval": {
+      "title": "Έγκριση ενέργειας AI",
+      "diff": "Αλλαγές: {{path}}",
+      "newFile": "Νέο αρχείο: {{path}}",
+      "reject": "Απόρριψη",
+      "approve": "Έγκριση"
     }
   },
   "preambles": {

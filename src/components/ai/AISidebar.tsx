@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
@@ -22,6 +22,7 @@ import { AgentEditor } from "./AgentEditor";
 import { ConversationList } from "./ConversationList";
 import { AISettingsPanel } from "./settings/AISettingsPanel";
 import { useAIStore } from "../../stores/aiStore";
+import { useShallow } from "zustand/react/shallow";
 import { Agent } from "../../services/agentService";
 import { initializeProviderKeys } from "../../services/providerService";
 import styles from "./AISidebar.module.css";
@@ -50,18 +51,59 @@ export const AISidebar: React.FC<AISidebarProps> = ({
     builtInAgents,
     activeAgentId,
     setActiveAgent,
-    conversations,
-    activeConversationId,
+    activeConversation,
     createConversation,
     clearMessages,
-  } = useAIStore();
+  } = useAIStore(
+    useShallow((state) => ({
+      agents: state.agents,
+      builtInAgents: state.builtInAgents,
+      activeAgentId: state.activeAgentId,
+      setActiveAgent: state.setActiveAgent,
+      activeConversation: state.conversations.find(
+        (c) => c.id === state.activeConversationId,
+      ),
+      createConversation: state.createConversation,
+      clearMessages: state.clearMessages,
+    })),
+  );
+
+  const onInsertCodeRef = useRef(onInsertCode);
+  onInsertCodeRef.current = onInsertCode;
+  const handleInsertCode = useCallback((code: string) => {
+    onInsertCodeRef.current(code);
+  }, []);
+  const handleOpenSettings = useCallback(
+    (target?: "providers" | "usage") => {
+      setSettingsInitialCategory(target);
+      setShowSettings(true);
+    },
+    [],
+  );
 
   useEffect(() => {
     void initializeProviderKeys();
   }, []);
 
-  const activeConversation = conversations.find(
-    (c) => c.id === activeConversationId,
+  const agentSelectValue = activeAgentId
+    ? activeAgentId === "latex_expert"
+      ? "builtin_latex_expert"
+      : activeAgentId
+    : "standard";
+
+  const agentOptions = useMemo(
+    () => [
+      { value: "standard", label: t("ai.standardAssistant") },
+      ...builtInAgents.map((a) => ({
+        value: a.id,
+        label: `${t("ai.agentPrefix")} ${a.name}`,
+      })),
+      ...agents.map((a) => ({
+        value: a.id,
+        label: `${t("ai.agentPrefix")} ${a.name}`,
+      })),
+    ],
+    [builtInAgents, agents, t],
   );
 
   return (
@@ -165,18 +207,8 @@ export const AISidebar: React.FC<AISidebarProps> = ({
               <div className={styles.headerActions}>
                 <Select
                   className={styles.agentSelect}
-                  data={[
-                    { value: "standard", label: t("ai.standardAssistant") },
-                    ...builtInAgents.map((a) => ({
-                      value: a.id,
-                      label: `${t("ai.agentPrefix")} ${a.name}`,
-                    })),
-                    ...agents.map((a) => ({
-                      value: a.id,
-                      label: `${t("ai.agentPrefix")} ${a.name}`,
-                    })),
-                  ]}
-                  value={activeAgentId || "standard"}
+                  data={agentOptions}
+                  value={agentSelectValue}
                   onChange={(val) =>
                     setActiveAgent(val === "standard" ? null : val)
                   }
@@ -231,11 +263,8 @@ export const AISidebar: React.FC<AISidebarProps> = ({
 
             <div className={styles.content}>
               <ChatPanel
-                onInsertCode={onInsertCode}
-                onOpenSettings={(target) => {
-                  setSettingsInitialCategory(target);
-                  setShowSettings(true);
-                }}
+                onInsertCode={handleInsertCode}
+                onOpenSettings={handleOpenSettings}
               />
             </div>
           </div>

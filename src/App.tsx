@@ -60,6 +60,7 @@ import { WorkspacePane } from "./components/workspace/WorkspacePane";
 import { useWorkspaceLayout } from "./components/workspace/useWorkspaceLayout";
 import { WorkspaceLayout } from "./components/workspace/WorkspaceLayout";
 import { LayoutSelector } from "./components/workspace/LayoutSelector";
+import { validLayout } from "./components/workspace/layoutPresets";
 import { DraftActions, SolutionToggle, SourceLock } from "./components/workspace/SolutionControls";
 import { SolutionMenu } from "./components/workspace/SolutionMenu";
 import { useSolutionLibrary, type SolutionDetails } from "./components/workspace/useSolutionLibrary";
@@ -67,6 +68,9 @@ import { useSolutionNavigation } from "./components/workspace/useSolutionNavigat
 import type { SolutionSession } from "./components/workspace/SolutionEditor";
 import { PackageStudioWorkspace } from "./components/packages/PackageStudioEntries";
 import { markPerf } from "./services/perfMarks";
+import { registerAppCommands } from "./services/appCommandRegistry";
+import { AIToolApprovalModal } from "./components/ai/AIToolApprovalModal";
+import { useWizardPrefillStore } from "./stores/wizardPrefillStore";
 import { StatusBar } from "./components/layout/StatusBar";
 
 // --- UI Components ---
@@ -132,7 +136,6 @@ import { useSolutionPdf } from "./hooks/useSolutionPdf";
 import { resolveLatexEngine } from "./data/preambles";
 import { usePdfState } from "./hooks/usePdfState";
 import { useCursorStore } from "./stores/cursorStore";
-import { usePendingWriteListener } from "./hooks/usePendingWriteListener";
 import { loadLocalMonaco, preloadLocalMonaco } from "./services/monacoLoader";
 import { prewarmPdfium } from "./services/pdfiumPrewarm";
 
@@ -333,7 +336,6 @@ const resolver: CSSVariablesResolver = (theme) => ({
 });
 
 export default function App() {
-  usePendingWriteListener();
 
   const {
     settings,
@@ -383,8 +385,11 @@ export default function App() {
   } | null>(null);
   const fileSaveQueueRef = useRef(new Map<string, Promise<boolean>>());
   const editorRef = useRef<any>(null);
-  const compileSourceRef = useRef<(() => Promise<void>) | null>(null);
+  const compileSourceRef = useRef<(() => Promise<unknown>) | null>(null);
   const [activeView, applyActiveView] = useState<ViewType>("editor");
+  const wizardPrefillWizard = useWizardPrefillStore((state) => state.wizard);
+  const wizardPrefillData = useWizardPrefillStore((state) => state.data);
+  const wizardPrefillRevision = useWizardPrefillStore((state) => state.revision);
   const activeViewRef = useRef<ViewType>(activeView);
   const preambleNavigationGuard = useRef<((next: () => void) => void) | null>(null);
   const setActiveView = useCallback((next: React.SetStateAction<ViewType>) => {
@@ -659,6 +664,8 @@ export default function App() {
   const solving = canSolve && Boolean(activeTab.solutionMode);
   const sourceLocked = solving && Boolean(activeTab.solutionMode?.locked);
   const workspace = useWorkspaceLayout(solving ? "solution" : "editor");
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
   const managed = canArrange && Boolean(workspace.current);
   const solutions = useSolutionLibrary(canSolve ? activeTabId : null, solving, tabs, () => {
     if (projectData.length) void reloadProjectFiles(projectData.map((node) => node.path));
@@ -2016,6 +2023,13 @@ export default function App() {
 
   // Metadata forms can ask for the preamble library without a callback chain.
   useEffect(() => {
+    if (!activeView.startsWith("wizard-")) {
+      const prefillState = useWizardPrefillStore.getState();
+      if (prefillState.wizard !== null) prefillState.setPrefill(null);
+    }
+  }, [activeView]);
+
+  useEffect(() => {
     const handleOpenPreambles = (event: Event) => {
       const detail = (event as CustomEvent<import("./components/preambles/FilePreambleField").OpenPreamblesDetail>).detail;
       handleOpenPreambleLibrary(detail?.preambleId, detail?.resourceId);
@@ -3305,6 +3319,456 @@ export default function App() {
     [handleOpenFileNode, handleMoveItem],
   );
 
+  // --- AI APP COMMANDS ---
+  useEffect(() => {
+    const readTabContent = (tabId: string): string => {
+      const tabsState = useTabsStore.getState();
+      const tab = tabsState.tabs.find((candidate) => candidate.id === tabId);
+      if (!tab || tab.type !== "editor") return "";
+      if (
+        tabsState.activeTabId === tabId &&
+        latestEditorSourceRef.current?.documentId === tabId &&
+        editorSurfaceActiveRef.current
+      ) {
+        return latestEditorSourceRef.current.source;
+      }
+      return tab.content ?? "";
+    };
+
+    const unregister = registerAppCommands({
+      "ai:get-ui-state": () => {
+        const tabsState = useTabsStore.getState();
+        const dbState = useDatabaseStore.getState();
+        const workspaceState = workspaceRef.current;
+        return {
+          activeView: activeViewRef.current,
+          activeTabId: tabsState.activeTabId,
+          activeActivity,
+          sidebarOpen: isSidebarOpen,
+          showDatabasePanel,
+          showRightSidebar,
+          activeResourceId: dbState.activeResourceId,
+          activeCollection: dbState.activeCollection,
+          loadedCollections: dbState.loadedCollections,
+          workspace: {
+            mode: workspaceState.mode,
+            visible: workspaceState.visible,
+            maximized: workspaceState.maximized,
+            splitAxis: workspaceState.splitAxis,
+          },
+        };
+      },
+      "ai:workspace-get-state": () => {
+        const workspaceState = workspaceRef.current;
+        return {
+          mode: workspaceState.mode,
+          available: workspaceState.available,
+          visible: workspaceState.visible,
+          maximized: workspaceState.maximized,
+          splitAxis: workspaceState.splitAxis,
+          current: workspaceState.current,
+          saved: workspaceState.saved.map((entry) => entry.name),
+          presets: Object.keys(workspaceState.choices),
+        };
+      },
+      "ai:workspace-apply-preset": (args: { preset?: string }) => {
+        const workspaceState = workspaceRef.current;
+        const presetName = String(args?.preset ?? "");
+        const preset =
+          workspaceState.choices[
+            presetName as keyof typeof workspaceState.choices
+          ];
+        if (!preset) {
+          throw new Error(
+            `Unknown workspace preset '${presetName}'. Available: ${Object.keys(workspaceState.choices).join(", ")}`,
+          );
+        }
+        workspaceState.apply(preset);
+        return {
+          preset: presetName,
+          visible: workspaceState.available.filter(
+            (id: string) => !preset.hidden.includes(id as any),
+          ),
+          splitAxis:
+            typeof preset.root === "object" ? preset.root.axis : undefined,
+        };
+      },
+      "ai:workspace-apply-layout": (args: { layout?: unknown }) => {
+        const workspaceState = workspaceRef.current;
+        if (!validLayout(args?.layout, workspaceState.mode)) {
+          throw new Error("Invalid workspace layout.");
+        }
+        const layout = args.layout;
+        workspaceState.apply(layout);
+        return {
+          visible: workspaceState.available.filter(
+            (id: string) => !layout.hidden.includes(id as any),
+          ),
+          splitAxis:
+            typeof layout.root === "object" ? layout.root.axis : undefined,
+        };
+      },
+      "ai:workspace-toggle-pane": (args: {
+        pane?: string;
+        fallback?: string;
+      }) => {
+        const workspaceState = workspaceRef.current;
+        const pane = String(args?.pane ?? "");
+        if (!workspaceState.available.includes(pane as any)) {
+          throw new Error(
+            `Unknown pane '${pane}'. Available: ${workspaceState.available.join(", ")}`,
+          );
+        }
+        workspaceState.toggle(
+          pane as any,
+          typeof args?.fallback === "string"
+            ? (args.fallback as any)
+            : undefined,
+        );
+        return { visible: workspaceState.visible };
+      },
+      "ai:workspace-reveal-pane": (args: { pane?: string }) => {
+        const workspaceState = workspaceRef.current;
+        const pane = String(args?.pane ?? "");
+        if (!workspaceState.available.includes(pane as any)) {
+          throw new Error(
+            `Unknown pane '${pane}'. Available: ${workspaceState.available.join(", ")}`,
+          );
+        }
+        workspaceState.reveal(pane as any);
+        return { visible: workspaceState.visible };
+      },
+      "ai:workspace-maximize-pane": (args: { pane?: string }) => {
+        const workspaceState = workspaceRef.current;
+        const pane = String(args?.pane ?? "");
+        if (!workspaceState.available.includes(pane as any)) {
+          throw new Error(
+            `Unknown pane '${pane}'. Available: ${workspaceState.available.join(", ")}`,
+          );
+        }
+        workspaceState.maximize(pane as any);
+        return {
+          maximized: workspaceState.maximized,
+          visible: workspaceState.visible,
+        };
+      },
+      "ai:workspace-rotate-split": () => {
+        const workspaceState = workspaceRef.current;
+        const root = workspaceState.current?.root;
+        workspaceState.rotate();
+        return {
+          splitAxis:
+            typeof root === "object"
+              ? root.axis === "x"
+                ? "y"
+                : "x"
+              : undefined,
+        };
+      },
+      "ai:workspace-resize-split": (args: {
+        path?: string;
+        ratio?: number;
+      }) => {
+        const workspaceState = workspaceRef.current;
+        const ratio = Number(args?.ratio);
+        if (!Number.isFinite(ratio) || ratio < 0.1 || ratio > 0.9) {
+          throw new Error("ratio must be a number between 0.1 and 0.9.");
+        }
+        workspaceState.resize(
+          typeof args?.path === "string" ? args.path : "",
+          ratio,
+        );
+        return { current: workspaceState.current };
+      },
+      "ai:workspace-swap-panes": (args: { a?: string; b?: string }) => {
+        const workspaceState = workspaceRef.current;
+        const a = String(args?.a ?? "");
+        const b = String(args?.b ?? "");
+        if (
+          !workspaceState.available.includes(a as any) ||
+          !workspaceState.available.includes(b as any)
+        ) {
+          throw new Error(
+            `Invalid panes. Available: ${workspaceState.available.join(", ")}`,
+          );
+        }
+        workspaceState.swap(a as any, b as any);
+        return {
+          visible: workspaceState.visible,
+          current: workspaceState.current,
+        };
+      },
+      "ai:workspace-save-layout": (args: { name?: string }) => {
+        const workspaceState = workspaceRef.current;
+        const name = String(args?.name ?? "").trim();
+        if (!name) throw new Error("Layout name is required.");
+        workspaceState.save(name);
+        const names = new Set(workspaceState.saved.map((entry) => entry.name));
+        names.add(name);
+        return { saved: Array.from(names) };
+      },
+      "ai:workspace-remove-layout": (args: { name?: string }) => {
+        const workspaceState = workspaceRef.current;
+        const name = String(args?.name ?? "").trim();
+        if (!name) throw new Error("Layout name is required.");
+        workspaceState.remove(name);
+        return {
+          saved: workspaceState.saved
+            .map((entry) => entry.name)
+            .filter((entryName) => entryName !== name),
+        };
+      },
+      "ai:open-resource": async (args: { resourceId?: string; path?: string }) => {
+        let path = args?.path;
+        let resourceId = args?.resourceId;
+        if (resourceId && !path) {
+          const resource = await invoke<{ id: string; path: string } | null>(
+            "get_resource_cmd",
+            { id: resourceId },
+          );
+          path = resource?.path;
+        }
+        if (!path) throw new Error("Resource not found.");
+        const node: FileSystemNode = {
+          id: path,
+          name: path.split(/[/\\]/).pop() || path,
+          type: "file",
+          path,
+          children: [],
+        };
+        await handleOpenFileNode(node);
+        if (resourceId) {
+          useDatabaseStore.getState().selectResource(resourceId);
+        }
+        setShowRightSidebar(true);
+        handleNavigateView("editor");
+        return { opened: true, path, resourceId };
+      },
+      "ai:open-view": (args: { view?: string; builderId?: string }) => {
+        const view = String(args?.view ?? "") as ViewType;
+        const allowed: ViewType[] = [
+          "editor",
+          "database",
+          "bibliography-workspace",
+          "package-studio",
+          "tag-studio",
+          "settings",
+          "preambles",
+          "ai-assistant",
+        ];
+        // AI sidebar shares the wizard-style right panel but has its own view id.
+        if (!allowed.includes(view)) {
+          throw new Error(`Unknown view '${view}'.`);
+        }
+        if (view === "package-studio" && typeof args?.builderId === "string") {
+          setActivePackageStudioBuilderId(args.builderId);
+        }
+        handleNavigateView(view);
+        return { view, builderId: args?.builderId };
+      },
+      "ai:open-wizard": (args: {
+        wizard?: string;
+        prefill?: Record<string, unknown>;
+      }) => {
+        const wizard = String(args?.wizard ?? "");
+        const allowed = [
+          "table",
+          "tabularray",
+          "math",
+          "graphicx",
+          "fancyhdr",
+          "pstricks",
+          "tikz",
+        ];
+        if (!allowed.includes(wizard)) {
+          throw new Error(`Unknown wizard '${wizard}'.`);
+        }
+        useWizardPrefillStore
+          .getState()
+          .setPrefill(
+            wizard as
+              | "table"
+              | "tabularray"
+              | "math"
+              | "graphicx"
+              | "fancyhdr"
+              | "pstricks"
+              | "tikz",
+            args?.prefill ?? {},
+          );
+        handleNavigateView(`wizard-${wizard}` as ViewType);
+        return { view: `wizard-${wizard}` };
+      },
+      "ai:get-active-document": () => {
+        const tabsState = useTabsStore.getState();
+        const tab = tabsState.tabs.find(
+          (candidate) => candidate.id === tabsState.activeTabId,
+        );
+        if (!tab || tab.type !== "editor") return null;
+        const content = readTabContent(tab.id);
+        return {
+          tabId: tab.id,
+          path: tab.id,
+          title: tab.title,
+          language: tab.language,
+          content,
+          isDirty: Boolean(tab.isDirty),
+        };
+      },
+      "ai:replace-document-content": async (args: {
+        tabId?: string;
+        path?: string;
+        content?: string;
+        expectedSource?: string;
+      }) => {
+        const id = args?.tabId ?? args?.path;
+        const content = args?.content;
+        if (!id || typeof content !== "string") {
+          return { applied: false, reason: "missing-target" };
+        }
+        const tabsState = useTabsStore.getState();
+        const existing = tabsState.tabs.find((candidate) => candidate.id === id);
+        let current = "";
+        if (existing && existing.type === "editor") {
+          current = readTabContent(id);
+        } else {
+          try {
+            current = await readTextFile(id);
+          } catch {
+            current = "";
+          }
+        }
+        if (
+          typeof args?.expectedSource === "string" &&
+          current !== args.expectedSource
+        ) {
+          return { applied: false, reason: "stale-source" };
+        }
+        if (!existing || existing.type !== "editor") {
+          tabsState.openTab({
+            id,
+            title: id.split(/[/\\]/).pop() || id,
+            type: "editor",
+            content,
+            isDirty: true,
+            language: "latex",
+          });
+        } else {
+          tabsState.updateTabContent(id, content);
+          tabsState.markDirty(id, true);
+          tabsState.setActiveTab(id);
+        }
+        if (
+          useTabsStore.getState().activeTabId === id &&
+          editorSurfaceActiveRef.current
+        ) {
+          try {
+            editorRef.current?.setValue?.(content);
+            latestEditorSourceRef.current = { documentId: id, source: content };
+          } catch {
+            // The tab content is updated even if the mounted editor cannot sync.
+          }
+        }
+        return { applied: true };
+      },
+      "ai:insert-snippet": (args: { code?: string }) => {
+        const code = args?.code;
+        if (typeof code !== "string") throw new Error("Missing code.");
+        const editor = commandEditor();
+        if (!editor) throw new Error("No active editor is available.");
+        handleInsertSnippet(code);
+        return { inserted: true, chars: code.length };
+      },
+      "ai:save-document": async (args: { tabId?: string }) => {
+        const saved = await handleSave(args?.tabId, { skipCompileOnSave: true });
+        return { saved };
+      },
+      "ai:compile-active-document": async () => {
+        const result = await Promise.resolve(compileActiveFile());
+        return result ?? { ok: true };
+      },
+      "ai:open-solution": async (args: { path?: string; id?: string }) => {
+        if (!args?.path) throw new Error("Missing solution path.");
+        await openSolution(args.path, args.id);
+        return { opened: true, path: args.path, id: args.id };
+      },
+      "ai:open-preamble-library": (args: {
+        preambleId?: string;
+        resourceId?: string;
+      }) => {
+        handleOpenPreambleLibrary(args?.preambleId, args?.resourceId);
+        return {
+          opened: true,
+          preambleId: args?.preambleId,
+          resourceId: args?.resourceId,
+        };
+      },
+      "ai:show-inspector-tab": (args: { tab?: string }) => {
+        const tab = String(args?.tab ?? "");
+        setShowRightSidebar(true);
+        window.dispatchEvent(
+          new CustomEvent("datatex:open-inspector-tab", { detail: { tab } }),
+        );
+        return { tab };
+      },
+      "ai:select-resource": (args: { resourceId?: string }) => {
+        if (!args?.resourceId) throw new Error("Missing resourceId.");
+        useDatabaseStore.getState().selectResource(args.resourceId);
+        setShowRightSidebar(true);
+        return { resourceId: args.resourceId };
+      },
+      "ai:sync-written-file": (args: {
+        path?: string;
+        content?: string;
+        clean?: boolean;
+      }) => {
+        const path = args?.path;
+        const content = args?.content;
+        if (!path || typeof content !== "string") {
+          return { synced: false };
+        }
+        const normalized = path.replace(/\\/g, "/");
+        const tabsState = useTabsStore.getState();
+        const tab = tabsState.tabs.find(
+          (candidate) =>
+            candidate.type === "editor" &&
+            candidate.id.replace(/\\/g, "/") === normalized,
+        );
+        if (!tab) return { synced: false };
+        if (
+          tabsState.activeTabId === tab.id &&
+          editorSurfaceActiveRef.current
+        ) {
+          try {
+            editorRef.current?.setValue?.(content);
+          } catch {
+            // Store content is still synchronized below.
+          }
+        }
+        tabsState.updateTabContent(tab.id, content);
+        tabsState.markDirty(tab.id, args?.clean === false);
+        if (tabsState.activeTabId === tab.id) {
+          latestEditorSourceRef.current = { documentId: tab.id, source: content };
+        }
+        return { synced: true, tabId: tab.id };
+      },
+    });
+    return unregister;
+  }, [
+    activeActivity,
+    compileActiveFile,
+    handleInsertSnippet,
+    handleNavigateView,
+    handleOpenFileNode,
+    handleOpenPreambleLibrary,
+    handleSave,
+    isSidebarOpen,
+    openSolution,
+    showDatabasePanel,
+    showRightSidebar,
+    commandEditor,
+  ]);
+
   // --- RENDER ---
   return (
     <MantineProvider
@@ -3313,6 +3777,7 @@ export default function App() {
       cssVariablesResolver={resolver}
     >
       <Notifications position="top-right" />
+      <AIToolApprovalModal />
       <DndContext onDragEnd={handleDragEnd} sensors={sensors}>
         <AppShell header={{ height: 35 }} footer={{ height: 24 }} padding={0}>
           {/* HEADER */}
@@ -3397,9 +3862,10 @@ export default function App() {
                 )
               }
               // Tools
-              onOpenWizard={(wizard) =>
-                setActiveView(`wizard-${wizard}` as ViewType)
-              }
+              onOpenWizard={(wizard) => {
+                useWizardPrefillStore.getState().setPrefill(null);
+                setActiveView(`wizard-${wizard}` as ViewType);
+              }}
                onOpenSettings={() => handleToggleSidebar("settings")}
               // Database Menu Actions
               onOpenDatabase={handleOpenFolder}
@@ -3897,6 +4363,13 @@ export default function App() {
                         onClose={() => setActiveView("editor")}
                       >
                         <UnifiedTableWizard
+                          key={`table-${wizardPrefillWizard === "table" || wizardPrefillWizard === "tabularray" ? wizardPrefillRevision : 0}`}
+                          prefill={
+                            wizardPrefillWizard === "table" ||
+                            wizardPrefillWizard === "tabularray"
+                              ? wizardPrefillData
+                              : undefined
+                          }
                           onInsert={(code) => {
                             handleInsertSnippet(code);
                             setActiveView("editor");
@@ -3909,6 +4382,12 @@ export default function App() {
                         onClose={() => setActiveView("editor")}
                       >
                         <MathWizard
+                          key={`math-${wizardPrefillWizard === "math" ? wizardPrefillRevision : 0}`}
+                          prefill={
+                            wizardPrefillWizard === "math"
+                              ? wizardPrefillData
+                              : undefined
+                          }
                           onInsert={(code) => {
                             handleInsertSnippet(code);
                             setActiveView("editor");
@@ -3921,6 +4400,12 @@ export default function App() {
                         onClose={() => setActiveView("editor")}
                       >
                         <GraphicxWizard
+                          key={`graphicx-${wizardPrefillWizard === "graphicx" ? wizardPrefillRevision : 0}`}
+                          prefill={
+                            wizardPrefillWizard === "graphicx"
+                              ? wizardPrefillData
+                              : undefined
+                          }
                           onInsert={(code) => {
                             handleInsertSnippet(code);
                             setActiveView("editor");
@@ -3933,6 +4418,12 @@ export default function App() {
                         onClose={() => setActiveView("editor")}
                       >
                         <TikzPgfPlotsWizard
+                          key={`tikz-${wizardPrefillWizard === "tikz" ? wizardPrefillRevision : 0}`}
+                          prefill={
+                            wizardPrefillWizard === "tikz"
+                              ? wizardPrefillData
+                              : undefined
+                          }
                           onInsert={(code) => {
                             handleInsertSnippet(code);
                             setActiveView("editor");
@@ -3945,6 +4436,12 @@ export default function App() {
                         onClose={() => setActiveView("editor")}
                       >
                         <FancyhdrWizard
+                          key={`fancyhdr-${wizardPrefillWizard === "fancyhdr" ? wizardPrefillRevision : 0}`}
+                          prefill={
+                            wizardPrefillWizard === "fancyhdr"
+                              ? wizardPrefillData
+                              : undefined
+                          }
                           onInsert={(code) => {
                             handleInsertSnippet(code);
                             setActiveView("editor");
@@ -3957,6 +4454,12 @@ export default function App() {
                         onClose={() => setActiveView("editor")}
                       >
                         <PstricksWizard
+                          key={`pstricks-${wizardPrefillWizard === "pstricks" ? wizardPrefillRevision : 0}`}
+                          prefill={
+                            wizardPrefillWizard === "pstricks"
+                              ? wizardPrefillData
+                              : undefined
+                          }
                           onInsert={(code) => {
                             handleInsertSnippet(code);
                             setActiveView("editor");

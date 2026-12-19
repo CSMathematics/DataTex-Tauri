@@ -87,13 +87,19 @@ interface UseCompilationOptions {
   setCompileError: (error: string | null) => void;
 }
 
+export interface CompileOutcome {
+  ok: boolean;
+  filePath?: string;
+  error?: string;
+}
+
 interface UseCompilationReturn {
   isCompiling: boolean;
   logEntries: LogEntry[];
   showLogPanel: boolean;
   setShowLogPanel: React.Dispatch<React.SetStateAction<boolean>>;
   pdfRefreshTrigger: number;
-  handleCompile: (engine?: string) => Promise<void>;
+  handleCompile: (engine?: string) => Promise<CompileOutcome>;
   handleStopCompile: () => Promise<void>;
   handleCloseLogPanel: () => void;
 }
@@ -146,11 +152,13 @@ export function useCompilation({
   });
 
   const handleCompile = useCallback(
-    async (engine?: string) => {
+    async (engine?: string): Promise<CompileOutcome> => {
       if (!activeTab || !activeTab.id || !isTexFile) {
-        return;
+        return { ok: false, error: "No active LaTeX document." };
       }
-      if (compilationBusyRef.current) return;
+      if (compilationBusyRef.current) {
+        return { ok: false, error: "Compilation is already in progress." };
+      }
       compilationBusyRef.current = true;
 
       // Save before compiling
@@ -162,10 +170,14 @@ export function useCompilation({
       }
       if (!saved) {
         compilationBusyRef.current = false;
-        return;
+        return {
+          ok: false,
+          error: "The document could not be saved before compilation.",
+        };
       }
 
       const filePath = activeTab.id;
+      let outcome: CompileOutcome = { ok: false, filePath };
       const compilationId =
         globalThis.crypto?.randomUUID?.() ??
         `compile-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -215,8 +227,11 @@ export function useCompilation({
 
         setCompiledSource(filePath);
         refreshPdfForSource(filePath);
+        outcome = { ok: true, filePath };
       } catch (error: any) {
-        setCompileError(String(error));
+        const message = String(error);
+        setCompileError(message);
+        outcome = { ok: false, filePath, error: message };
       } finally {
         try {
           const { exists } = await import("@tauri-apps/plugin-fs");
@@ -250,6 +265,7 @@ export function useCompilation({
           activeCompilationIdRef.current = null;
         }
       }
+      return outcome;
     },
     [
       activeTab,

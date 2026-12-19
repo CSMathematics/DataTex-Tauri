@@ -323,6 +323,19 @@ export const DynamicMetadataEditor: React.FC<DynamicMetadataEditorProps> = ({
     return () => window.removeEventListener("datatex:preamble-assigned", updatePreamble);
   }, [resourceId, resourceType, skipDatabaseSave]);
 
+  useEffect(() => {
+    if (skipDatabaseSave) return;
+    const handleResourceUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ resourceId?: string; metadata?: unknown }>).detail;
+      if (detail?.resourceId === resourceId && detail.metadata !== undefined) {
+        setMetadata(detail.metadata);
+      }
+    };
+    window.addEventListener("datatex:resource-updated", handleResourceUpdated);
+    return () =>
+      window.removeEventListener("datatex:resource-updated", handleResourceUpdated);
+  }, [resourceId, skipDatabaseSave]);
+
   // Load lookup data and resource metadata on mount
   useEffect(() => {
     let cancelled = false;

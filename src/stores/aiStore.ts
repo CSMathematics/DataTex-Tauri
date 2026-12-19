@@ -27,6 +27,14 @@ import {
 
 export type AIProviderId = string;
 
+export interface ToolCallTrace {
+  callId?: string;
+  name: string;
+  status: "running" | "success" | "error" | "rejected";
+  argumentsPreview?: string;
+  resultPreview?: string;
+}
+
 export interface Message {
   role: "user" | "assistant" | "system";
   content: string;
@@ -37,6 +45,7 @@ export interface Message {
   usage?: UsageInfo;
   contextTokens?: number;
   isError?: boolean;
+  toolCalls?: ToolCallTrace[];
 }
 
 export interface PendingWrite {
@@ -259,7 +268,11 @@ export function migratePersistedAIState(
     legacySecrets:
       Object.keys(legacySecrets).length > 0 ? legacySecrets : null,
     agents: Array.isArray(old.agents) ? old.agents : [],
-    activeAgentId: old.activeAgentId ?? "latex_expert",
+    activeAgentId: old.activeAgentId
+      ? old.activeAgentId === "latex_expert"
+        ? "builtin_latex_expert"
+        : old.activeAgentId
+      : "builtin_latex_expert",
     pendingWrite: old.pendingWrite ?? null,
     conversations,
     activeConversationId,
@@ -289,7 +302,7 @@ export const useAIStore = create<AIState>()(
 
       builtInAgents: getBuiltInAgents(),
       agents: [],
-      activeAgentId: "latex_expert",
+      activeAgentId: "builtin_latex_expert",
       pendingWrite: null,
 
       conversations: [],
@@ -373,7 +386,14 @@ export const useAIStore = create<AIState>()(
         set((state) => {
           const override =
             state.modelOverrides[modelOverrideKey(providerId, modelId)];
-          const info = resolveModelInfo(providerId, modelId, override);
+          const info = resolveModelInfo(
+            providerId,
+            modelId,
+            override,
+            state.providerModels[providerId]?.models.find(
+              (entry) => entry.id === modelId,
+            ),
+          );
           const cost = estimateCostUsd(info, usage);
           const bucket = usageBucketKey(providerId, modelId, dateKey());
           const next: Record<string, UsageAggregate> = {

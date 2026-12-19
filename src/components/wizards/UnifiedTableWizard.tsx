@@ -40,6 +40,7 @@ import { ResizerHandle } from "../ui/ResizerHandle";
 export interface UnifiedTableWizardProps {
   onInsert: (code: string) => void;
   initialMode?: "tabularray" | "standard" | "booktabs";
+  prefill?: Record<string, unknown>;
 }
 
 // --- Extended Cell Data (Superset) ---
@@ -75,15 +76,46 @@ interface Selection {
 export const UnifiedTableWizard: React.FC<UnifiedTableWizardProps> = ({
   onInsert,
   initialMode = "tabularray",
+  prefill,
 }) => {
+  const p = prefill ?? {};
+  const initialRows = Math.min(
+    30,
+    Math.max(1, Number.isFinite(Number(p.rows)) ? Math.trunc(Number(p.rows)) : 4),
+  );
+  const initialCols = Math.min(
+    20,
+    Math.max(1, Number.isFinite(Number(p.cols)) ? Math.trunc(Number(p.cols)) : 4),
+  );
+  const initialModeValue =
+    p.mode === "tabularray" || p.mode === "standard" || p.mode === "booktabs"
+      ? p.mode
+      : initialMode;
+  const prefillCells = Array.isArray(p.cells) ? (p.cells as unknown[][]) : null;
+  const prefillColOptions = Array.isArray(p.colOptions)
+    ? (p.colOptions as unknown[])
+    : null;
+  const cellStyleKeys = [
+    "content",
+    "bold",
+    "italic",
+    "fgColor",
+    "bgColor",
+    "halign",
+    "valign",
+    "rowSpan",
+    "colSpan",
+    "hidden",
+  ] as const;
+
   // --- Mode State ---
   const [mode, setMode] = useState<"tabularray" | "standard" | "booktabs">(
-    initialMode
+    initialModeValue
   );
 
   // --- Grid State ---
-  const [rows, setRows] = useState(4);
-  const [cols, setCols] = useState(4);
+  const [rows, setRows] = useState(initialRows);
+  const [cols, setCols] = useState(initialCols);
 
   const createCell = (r: number, c: number): CellData => ({
     id: `${r}-${c}`,
@@ -95,10 +127,22 @@ export const UnifiedTableWizard: React.FC<UnifiedTableWizardProps> = ({
 
   const [grid, setGrid] = useState<CellData[][]>(() => {
     const initialGrid: CellData[][] = [];
-    for (let r = 0; r < 4; r++) {
+    for (let r = 0; r < initialRows; r++) {
       const row: CellData[] = [];
-      for (let c = 0; c < 4; c++) {
-        row.push(createCell(r, c));
+      for (let c = 0; c < initialCols; c++) {
+        const cell = createCell(r, c);
+        const value = prefillCells?.[r]?.[c];
+        if (typeof value === "string") {
+          cell.content = value;
+        } else if (value && typeof value === "object") {
+          const source = value as Record<string, unknown>;
+          for (const key of cellStyleKeys) {
+            if (source[key] !== undefined) {
+              (cell as unknown as Record<string, unknown>)[key] = source[key];
+            }
+          }
+        }
+        row.push(cell);
       }
       initialGrid.push(row);
     }
@@ -106,8 +150,20 @@ export const UnifiedTableWizard: React.FC<UnifiedTableWizardProps> = ({
   });
 
   // --- Layout State ---
-  const [colOptions, setColOptions] = useState<ColOption[]>(
-    Array(4).fill({ type: "c" })
+  const [colOptions, setColOptions] = useState<ColOption[]>(() =>
+    Array.from({ length: initialCols }, (_, index) => {
+      const value = prefillColOptions?.[index];
+      if (value && typeof value === "object") {
+        const option = value as Record<string, unknown>;
+        if (typeof option.type === "string") {
+          return {
+            type: option.type,
+            width: typeof option.width === "string" ? option.width : undefined,
+          };
+        }
+      }
+      return { type: "c" };
+    })
   );
 
   // --- Selection State ---
@@ -124,21 +180,37 @@ export const UnifiedTableWizard: React.FC<UnifiedTableWizardProps> = ({
   });
 
   // --- Global Options ---
-  const [caption, setCaption] = useState("");
-  const [label, setLabel] = useState("");
+  const [caption, setCaption] = useState(() =>
+    typeof p.caption === "string" ? p.caption : ""
+  );
+  const [label, setLabel] = useState(() =>
+    typeof p.label === "string" ? p.label : ""
+  );
 
   // Tabularray Options
-  const [theme] = useState("");
-  const [hlines, setHlines] = useState<boolean>(true);
-  const [vlines, setVlines] = useState<boolean>(true);
-  const [longTable, setLongTable] = useState(false);
+  const [theme] = useState(typeof p.theme === "string" ? p.theme : "");
+  const [hlines, setHlines] = useState<boolean>(() =>
+    typeof p.hlines === "boolean" ? p.hlines : true
+  );
+  const [vlines, setVlines] = useState<boolean>(() =>
+    typeof p.vlines === "boolean" ? p.vlines : true
+  );
+  const [longTable, setLongTable] = useState(() =>
+    typeof p.longTable === "boolean" ? p.longTable : false
+  );
 
   // Standard/Booktabs Options
-  const [centerTable, setCenterTable] = useState(true);
+  const [centerTable, setCenterTable] = useState(() =>
+    typeof p.centerTable === "boolean" ? p.centerTable : true
+  );
 
   // --- Toolbar State ---
-  const [activeColor, setActiveColor] = useState("#f0f0f0");
-  const [activeColorMode, setActiveColorMode] = useState<"bg" | "fg">("bg");
+  const [activeColor, setActiveColor] = useState(() =>
+    typeof p.activeColor === "string" ? p.activeColor : "#f0f0f0"
+  );
+  const [activeColorMode, setActiveColorMode] = useState<"bg" | "fg">(() =>
+    p.activeColorMode === "fg" ? "fg" : "bg"
+  );
 
   // --- Resize Logic ---
   const {
