@@ -6,6 +6,7 @@ import {
   IconArrowLeft,
   IconChevronRight,
   IconCode,
+  IconCommand,
   IconDatabase,
   IconGauge,
   IconPlugConnected,
@@ -27,6 +28,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import { ProviderBrowser } from "./ProviderBrowser";
 import { ProviderDetail } from "./ProviderDetail";
 import { AgentsSettings } from "./AgentsSettings";
+import { SkillsCommandsSettings } from "./SkillsCommandsSettings";
 import { KnowledgeSettings } from "./KnowledgeSettings";
 import { PrivacySettings } from "./PrivacySettings";
 import { DeveloperSettings } from "./DeveloperSettings";
@@ -39,6 +41,7 @@ type CategoryId =
   | "model"
   | "usage"
   | "agents"
+  | "skills"
   | "knowledge"
   | "privacy"
   | "developers";
@@ -116,6 +119,13 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({
         descriptionKey: "ai.settings.categories.agentsDesc",
         keywords: "agents assistant personas βοηθοί agents",
         icon: <IconUsers size={15} aria-hidden="true" />,
+      },
+      {
+        id: "skills",
+        labelKey: "ai.settings.categories.skills",
+        descriptionKey: "ai.settings.categories.skillsDesc",
+        keywords: "skills commands slash skills εντολές commands .agents",
+        icon: <IconCommand size={15} aria-hidden="true" />,
       },
       {
         id: "knowledge",
@@ -378,6 +388,8 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({
             onCreateAgent={onCreateAgent}
           />
         );
+      case "skills":
+        return <SkillsCommandsSettings />;
       case "knowledge":
         return <KnowledgeSettings />;
       case "privacy":

@@ -378,6 +378,100 @@ describe("ChatComposer", () => {
     );
     expect(screen.getByRole("button", { name: /^send/i })).toBeDisabled();
   });
+
+  it("shows the effort level chip and opens/closes the effort tab", () => {
+    const modelInfo = resolveModelInfo("openai", "gpt-5.2");
+    renderWithProviders(
+      <ChatComposer
+        {...baseProps}
+        modelValue="openai:gpt-5.2"
+        generation={{ effort: "high", showReasoning: true }}
+        modelInfo={modelInfo}
+        onGenerationChange={vi.fn()}
+      />,
+    );
+
+    const effortChip = screen.getByRole("button", { name: /effort: high/i });
+    expect(effortChip).toHaveTextContent("High");
+
+    fireEvent.click(effortChip);
+    expect(
+      screen.getByRole("tab", { name: /effort & thinking/i }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("radio", { name: /^high$/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    fireEvent.click(effortChip);
+    expect(
+      screen.queryByRole("tab", { name: /effort & thinking/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("closes the model picker when the model button is clicked again", () => {
+    renderWithProviders(<ChatComposer {...baseProps} />);
+    const modelButton = screen.getByRole("button", {
+      name: /model and controls/i,
+    });
+
+    fireEvent.mouseDown(modelButton);
+    fireEvent.mouseUp(modelButton);
+    fireEvent.click(modelButton);
+    expect(screen.getByPlaceholderText(/search models/i)).toBeInTheDocument();
+
+    fireEvent.mouseDown(modelButton);
+    fireEvent.mouseUp(modelButton);
+    fireEvent.click(modelButton);
+    expect(
+      screen.queryByPlaceholderText(/search models/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("expands and collapses provider groups in the model picker", () => {
+    useAIStore.setState({
+      provider: "openai",
+      providerConfigs: {
+        ...createDefaultProviderConfigs(),
+        openai: { model: "gpt-4o" },
+        groq: { model: "llama-3.3-70b-versatile" },
+      },
+      keyStatus: { openai: true, groq: true },
+      providerModels: {
+        openai: {
+          fetchedAt: Date.now(),
+          models: [
+            { id: "gpt-4o", name: "GPT-4o" },
+            { id: "gpt-4.1", name: "GPT-4.1" },
+          ],
+        },
+        groq: {
+          fetchedAt: Date.now(),
+          models: [{ id: "llama-3.3-70b-versatile", name: "Llama 3.3 70B" }],
+        },
+      },
+    });
+    renderWithProviders(
+      <ChatComposer {...baseProps} modelValue="openai:gpt-4o" />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /model and controls/i }),
+    );
+
+    expect(screen.getByText("GPT-4.1")).toBeInTheDocument();
+    expect(screen.getByText("Llama 3.3 70B")).toBeInTheDocument();
+
+    const openAiToggle = screen.getByRole("button", { name: /^OpenAI/ });
+    expect(openAiToggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(openAiToggle);
+    expect(openAiToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("GPT-4.1")).not.toBeInTheDocument();
+    expect(screen.getByText("Llama 3.3 70B")).toBeInTheDocument();
+
+    fireEvent.click(openAiToggle);
+    expect(openAiToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("GPT-4.1")).toBeInTheDocument();
+  });
 });
 
 describe("ConversationList", () => {

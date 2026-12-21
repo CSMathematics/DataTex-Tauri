@@ -14,6 +14,7 @@ export function useSolutionNavigation(
   solving: boolean,
   reveal: (pane: "solution") => void,
   editor: { current: { getValue(): string } | null },
+  lockSource = true,
 ) {
   const { t } = useTranslation();
   const sequence = useRef(0);
@@ -28,19 +29,26 @@ export function useSolutionNavigation(
       if (text !== tab.content) state.updateTabContent(tab.id, text);
     }
     if (!state.hasTab(path)) {
+      const unsubscribe = useTabsStore.subscribe(
+        (tabs) => tabs.activeTabId,
+        () => { if (sequence.current === token) sequence.current++; },
+      );
+      let content: string;
       try {
         const { readTextFile } = await import("@tauri-apps/plugin-fs");
-        const content = await readTextFile(path);
-        if (sequence.current !== token || useTabsStore.getState().activeTabId !== state.activeTabId) return;
-        state.openTab({ id: path, title: path.split(/[/\\]/).pop() || path, type: "editor", language: "latex", content });
+        content = await readTextFile(path);
       } catch (error) {
         if (sequence.current === token) notifications.show({ color: "red", message: String(error) });
         return;
+      } finally {
+        unsubscribe();
       }
+      if (sequence.current !== token) return;
+      state.openTab({ id: path, title: path.split(/[/\\]/).pop() || path, type: "editor", language: "latex", content });
     } else state.setActiveTab(path);
-    if (!useTabsStore.getState().getTabById(path)?.solutionMode) state.toggleSolutionMode(path);
+    if (!useTabsStore.getState().getTabById(path)?.solutionMode) state.toggleSolutionMode(path, lockSource);
     setRequest({ path, id });
-  }, [editor]);
+  }, [editor, lockSource]);
 
   useEffect(() => {
     if (!request) return;

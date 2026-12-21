@@ -3,11 +3,11 @@ import { IconDoorExit, IconLock, IconLockOpen, IconPencilPlus, IconDeviceFloppy,
 import { useTranslation } from "react-i18next";
 import styles from "./WorkspaceLayout.module.css";
 
-export function SolutionToggle({ active, onClick }: { active: boolean; onClick: () => void }) {
+export function SolutionToggle({ active, onClick, shortcut }: { active: boolean; onClick: () => void; shortcut?: string }) {
   const { t } = useTranslation();
   const label = t(active ? "solution.exit" : "solution.enter");
   return (
-    <Tooltip label={label}>
+    <Tooltip label={shortcut ? `${label} (${shortcut})` : label}>
       <Button size="compact-xs" variant={active ? "filled" : "light"} onClick={onClick}
         aria-label={label} aria-pressed={active} className={styles.mode}
         leftSection={active ? <IconDoorExit size={15} /> : <IconPencilPlus size={15} />}>

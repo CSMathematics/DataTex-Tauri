@@ -60,6 +60,26 @@ import { useAIStore } from "../../stores/aiStore";
 import { useShallow } from "zustand/react/shallow";
 import { ProviderIcon } from "./settings/ProviderIcon";
 import { EffortLevelSelector } from "./EffortLevelSelector";
+import {
+  ComposerSuggestions,
+  type ComposerSuggestion,
+} from "./ComposerSuggestions";
+import { ComposerAttachments } from "./ComposerAttachments";
+import { useComposerSuggestions } from "./useComposerSuggestions";
+import {
+  commandExpectsArguments,
+  expandPromptCommand,
+  type SkillDefinition,
+} from "../../services/ai/aiAssets";
+import type { BuiltInCommandId } from "../../services/ai/builtInCommands";
+import {
+  findComposerTrigger,
+  replaceTriggerRange,
+} from "../../services/ai/composerTriggers";
+import type {
+  DatabaseSuggestion,
+  DraftAttachment,
+} from "../../services/ai/databaseMentions";
 import styles from "./ChatPanel.module.css";
 
 export interface ModelOptionGroup {
@@ -86,6 +106,13 @@ interface ChatComposerProps {
   canCompact?: boolean;
   compacting?: boolean;
   onOpenSettings?: (target?: "providers" | "usage") => void;
+  pendingAttachments?: DraftAttachment[];
+  attachmentsLoading?: boolean;
+  onRemoveAttachment?: (key: string) => void;
+  onSelectResource?: (suggestion: DatabaseSuggestion) => void;
+  onAttachSkill?: (skill: SkillDefinition) => void;
+  onRunBuiltInCommand?: (id: BuiltInCommandId) => void;
+  modelPickerSignal?: number;
 }
 
 interface PickerStoreState {
@@ -308,7 +335,22 @@ const ChatComposerPicker: React.FC<ChatComposerPickerProps> = ({
   const [loadingProviders, setLoadingProviders] = useState<
     Record<string, boolean>
   >({});
+  const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(
+    () => new Set(),
+  );
   const attemptedRefreshRef = useRef<Set<string>>(new Set());
+
+  const toggleProviderCollapsed = useCallback((providerId: string) => {
+    setCollapsedProviders((previous) => {
+      const next = new Set(previous);
+      if (next.has(providerId)) {
+        next.delete(providerId);
+      } else {
+        next.add(providerId);
+      }
+      return next;
+    });
+  }, []);
 
   const effortCapabilities = modelInfo?.effortCapabilities;
   const effectiveEffort =
@@ -579,7 +621,13 @@ const ChatComposerPicker: React.FC<ChatComposerPickerProps> = ({
           placeholder={t("ai.picker.searchModels")}
           aria-label={t("ai.picker.searchModels")}
           value={modelQuery}
-          onChange={(event) => setModelQuery(event.currentTarget.value)}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setModelQuery(value);
+            if (value.trim() && collapsedProviders.size > 0) {
+              setCollapsedProviders(new Set());
+            }
+          }}
         />
         <button
           type="button"
@@ -628,13 +676,31 @@ const ChatComposerPicker: React.FC<ChatComposerPickerProps> = ({
             t,
             providerConfigs[definition.id],
           );
+          const isCollapsed = collapsedProviders.has(definition.id);
           return (
             <div key={definition.id} className={styles.pickerGroup}>
               <div className={styles.pickerGroupHeader}>
-                <span className={styles.pickerGroupTitle}>
-                  <ProviderIcon providerId={definition.id} size={13} />
-                  <span>{providerName}</span>
-                </span>
+                <button
+                  type="button"
+                  className={styles.pickerGroupToggle}
+                  onClick={() => toggleProviderCollapsed(definition.id)}
+                  aria-expanded={!isCollapsed}
+                >
+                  <span className={styles.pickerGroupTitle}>
+                    <ProviderIcon providerId={definition.id} size={13} />
+                    <span>{providerName}</span>
+                  </span>
+                  <span className={styles.pickerGroupCount}>
+                    {entries.length}
+                  </span>
+                  <IconChevronDown
+                    size={12}
+                    className={`${styles.pickerGroupChevron} ${
+                      isCollapsed ? styles.pickerGroupChevronCollapsed : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
                 {definition.id !== "mock" && (
                   <button
                     type="button"
@@ -655,33 +721,37 @@ const ChatComposerPicker: React.FC<ChatComposerPickerProps> = ({
                   </button>
                 )}
               </div>
-              {cache?.error && !isLoading && (
-                <div className={styles.pickerStatusError}>
-                  {t("ai.picker.modelsError", { message: cache.error })}
-                </div>
-              )}
-              {isLoading && entries.length === 0 && (
-                <div className={styles.pickerStatus}>
-                  {t("ai.picker.loadingModels")}
-                </div>
-              )}
-              {entries.map((entry) => (
-                <ModelPickerRow
-                  key={`${definition.id}::${entry.id}`}
-                  providerId={definition.id}
-                  entry={entry}
-                  isSelected={
-                    definition.id === activeProviderId &&
-                    entry.id === activeModelId
-                  }
-                  isFavorite={favoriteModels.includes(
-                    modelOverrideKey(definition.id, entry.id),
+              {!isCollapsed && (
+                <>
+                  {cache?.error && !isLoading && (
+                    <div className={styles.pickerStatusError}>
+                      {t("ai.picker.modelsError", { message: cache.error })}
+                    </div>
                   )}
-                  modelOverrides={modelOverrides}
-                  onSelect={handleSelectModel}
-                  onToggleFavorite={toggleFavoriteModel}
-                />
-              ))}
+                  {isLoading && entries.length === 0 && (
+                    <div className={styles.pickerStatus}>
+                      {t("ai.picker.loadingModels")}
+                    </div>
+                  )}
+                  {entries.map((entry) => (
+                    <ModelPickerRow
+                      key={`${definition.id}::${entry.id}`}
+                      providerId={definition.id}
+                      entry={entry}
+                      isSelected={
+                        definition.id === activeProviderId &&
+                        entry.id === activeModelId
+                      }
+                      isFavorite={favoriteModels.includes(
+                        modelOverrideKey(definition.id, entry.id),
+                      )}
+                      modelOverrides={modelOverrides}
+                      onSelect={handleSelectModel}
+                      onToggleFavorite={toggleFavoriteModel}
+                    />
+                  ))}
+                </>
+              )}
             </div>
           );
         })}
@@ -1163,6 +1233,13 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   canCompact = false,
   compacting = false,
   onOpenSettings,
+  pendingAttachments,
+  attachmentsLoading = false,
+  onRemoveAttachment,
+  onSelectResource,
+  onAttachSkill,
+  onRunBuiltInCommand,
+  modelPickerSignal,
 }) => {
   const { t } = useTranslation();
   const { provider, providerConfigs, providerModels } = useAIStore(
@@ -1175,8 +1252,184 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<PickerTab>("models");
+  const [caret, setCaret] = useState(input.length);
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(
+    null,
+  );
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
+  const [pendingCaret, setPendingCaret] = useState<number | null>(null);
 
-  const canSend = Boolean(input.trim()) && !loading;
+  useEffect(() => {
+    if (modelPickerSignal && modelPickerSignal > 0) {
+      setPickerTab("models");
+      setPickerOpen(true);
+    }
+  }, [modelPickerSignal]);
+
+  const trigger = useMemo(
+    () => findComposerTrigger(input, caret),
+    [input, caret],
+  );
+  const triggerKey = trigger
+    ? `${trigger.type}:${trigger.start}:${trigger.query}`
+    : null;
+  const suggestionsOpen = Boolean(trigger) && dismissedTriggerKey !== triggerKey;
+
+  useEffect(() => {
+    if (dismissedTriggerKey && dismissedTriggerKey !== triggerKey) {
+      setDismissedTriggerKey(null);
+    }
+  }, [dismissedTriggerKey, triggerKey]);
+
+  useEffect(() => {
+    setActiveSuggestionIndex(0);
+  }, [triggerKey]);
+
+  useEffect(() => {
+    setCaret((current) => Math.min(current, input.length));
+  }, [input.length]);
+
+  useEffect(() => {
+    if (pendingCaret === null) return;
+    const element = textareaRef?.current;
+    const position = Math.min(pendingCaret, input.length);
+    if (element) {
+      element.focus();
+      try {
+        element.setSelectionRange(position, position);
+      } catch {
+        // Ignore selection errors in non-text contexts.
+      }
+    }
+    setCaret(position);
+    setPendingCaret(null);
+  }, [pendingCaret, input.length, textareaRef]);
+
+  const attachedResourceIds = useMemo(
+    () =>
+      (pendingAttachments ?? []).flatMap((draft) =>
+        draft.attachment?.kind === "resource"
+          ? [draft.attachment.resourceId]
+          : [],
+      ),
+    [pendingAttachments],
+  );
+  const attachedSkillIds = useMemo(
+    () =>
+      (pendingAttachments ?? []).flatMap((draft) =>
+        draft.attachment?.kind === "skill" ? [draft.attachment.id] : [],
+      ),
+    [pendingAttachments],
+  );
+
+  const {
+    groups: suggestionGroups,
+    loading: suggestionsLoading,
+    emptyLabel: suggestionsEmptyLabel,
+  } = useComposerSuggestions({
+    trigger: suggestionsOpen ? trigger : null,
+    attachedResourceIds,
+    attachedSkillIds,
+  });
+
+  const suggestionItems = useMemo<ComposerSuggestion[]>(
+    () => suggestionGroups.flatMap((group) => group.items),
+    [suggestionGroups],
+  );
+  const safeActiveSuggestionIndex =
+    suggestionItems.length === 0
+      ? 0
+      : Math.min(activeSuggestionIndex, suggestionItems.length - 1);
+
+  const handleSelectSuggestion = useCallback(
+    (item: ComposerSuggestion) => {
+      if (!trigger) return;
+      if (trigger.type === "mention") {
+        if (!item.resource) return;
+        const next = replaceTriggerRange(input, trigger, "");
+        onInputChange(next.text);
+        setPendingCaret(next.caret);
+        setDismissedTriggerKey(null);
+        onSelectResource?.(item.resource);
+        return;
+      }
+      if (item.type === "builtin" && item.builtinId) {
+        const next = replaceTriggerRange(input, trigger, "");
+        onInputChange(next.text);
+        setPendingCaret(next.caret);
+        setDismissedTriggerKey(null);
+        onRunBuiltInCommand?.(item.builtinId);
+        return;
+      }
+      if (item.type === "command" && item.command) {
+        const replacement = commandExpectsArguments(item.command)
+          ? `/${item.command.id} `
+          : expandPromptCommand(item.command, "");
+        const next = replaceTriggerRange(input, trigger, replacement);
+        onInputChange(next.text);
+        setPendingCaret(next.caret);
+        setDismissedTriggerKey(null);
+        return;
+      }
+      if (item.type === "skill" && item.skill) {
+        const next = replaceTriggerRange(input, trigger, "");
+        onInputChange(next.text);
+        setPendingCaret(next.caret);
+        setDismissedTriggerKey(null);
+        onAttachSkill?.(item.skill);
+      }
+    },
+    [
+      trigger,
+      input,
+      onInputChange,
+      onSelectResource,
+      onRunBuiltInCommand,
+      onAttachSkill,
+    ],
+  );
+
+  const handleTextareaKeyDown = (
+    event: React.KeyboardEvent<HTMLTextAreaElement>,
+  ) => {
+    if (event.nativeEvent.isComposing) return;
+    if (suggestionsOpen && trigger) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissedTriggerKey(triggerKey);
+        return;
+      }
+      if (suggestionItems.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setActiveSuggestionIndex(
+            (safeActiveSuggestionIndex + 1) % suggestionItems.length,
+          );
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setActiveSuggestionIndex(
+            (safeActiveSuggestionIndex - 1 + suggestionItems.length) %
+              suggestionItems.length,
+          );
+          return;
+        }
+        if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+          event.preventDefault();
+          handleSelectSuggestion(suggestionItems[safeActiveSuggestionIndex]);
+          return;
+        }
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      onSend();
+    }
+  };
+
+  const canSend =
+    Boolean(input.trim()) && !loading && !attachmentsLoading;
   const contextDanger = Boolean(
     (contextUsage?.percent ?? 0) >= 90 || contextUsage?.overLimit,
   );
@@ -1230,27 +1483,99 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     t,
   ]);
 
+  const effortCapabilities = modelInfo?.effortCapabilities;
+  const effectiveEffort =
+    generation && effortCapabilities
+      ? resolveEffectiveEffort(generation.effort, effortCapabilities)
+      : "auto";
+  const effortLabel = t(`ai.effort.${effectiveEffort}`);
+  const effortActive =
+    Boolean(effortCapabilities?.supported) &&
+    effectiveEffort !== "auto" &&
+    effectiveEffort !== "off";
+
   const handleClosePicker = useCallback(() => {
     setPickerOpen(false);
   }, []);
 
+  const togglePickerTab = useCallback(
+    (targetTab: PickerTab) => {
+      if (pickerOpen && pickerTab === targetTab) {
+        setPickerOpen(false);
+        return;
+      }
+      setPickerTab(targetTab);
+      setPickerOpen(true);
+    },
+    [pickerOpen, pickerTab],
+  );
+
   return (
     <div className={styles.composer}>
+      <ComposerSuggestions
+        id="composer-suggestions"
+        open={suggestionsOpen}
+        groups={suggestionGroups}
+        activeIndex={safeActiveSuggestionIndex}
+        loading={suggestionsLoading}
+        emptyLabel={suggestionsEmptyLabel}
+        onHover={setActiveSuggestionIndex}
+        onSelect={handleSelectSuggestion}
+      />
       <div className={styles.composerBox}>
+        {pendingAttachments && pendingAttachments.length > 0 && (
+          <ComposerAttachments
+            attachments={pendingAttachments}
+            onRemove={(key) => onRemoveAttachment?.(key)}
+          />
+        )}
         <Textarea
           ref={textareaRef}
           classNames={{ input: styles.textarea }}
           variant="unstyled"
           placeholder={t("ai.inputPlaceholder")}
           aria-label={t("ai.inputPlaceholder")}
+          aria-expanded={suggestionsOpen}
+          aria-controls={suggestionsOpen ? "composer-suggestions" : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            suggestionsOpen && suggestionItems.length > 0
+              ? `composer-suggestions-option-${safeActiveSuggestionIndex}`
+              : undefined
+          }
           value={input}
-          onChange={(e) => onInputChange(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              onSend();
+          onBlur={() => {
+            if (suggestionsOpen && triggerKey) {
+              setDismissedTriggerKey(triggerKey);
             }
           }}
+          onChange={(e) => {
+            const element = e.currentTarget;
+            setCaret(element.selectionStart ?? element.value.length);
+            onInputChange(element.value);
+          }}
+          onSelect={(e) =>
+            setCaret(
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            )
+          }
+          onClick={(e) =>
+            setCaret(
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            )
+          }
+          onKeyUp={(e) => {
+            if (
+              !["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(
+                e.key,
+              )
+            ) {
+              setCaret(
+                e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+              );
+            }
+          }}
+          onKeyDown={handleTextareaKeyDown}
           autosize
           minRows={1}
           maxRows={8}
@@ -1267,14 +1592,15 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             offset={8}
           >
             <Popover.Target>
-              <div className={styles.pickerTargets}>
+              <div
+                className={styles.pickerTargets}
+                onMouseDown={(event) => event.stopPropagation()}
+                onTouchStart={(event) => event.stopPropagation()}
+              >
                 <button
                   type="button"
                   className={styles.modelPickerButton}
-                  onClick={() => {
-                    setPickerTab("models");
-                    setPickerOpen(true);
-                  }}
+                  onClick={() => togglePickerTab("models")}
                   aria-label={t("ai.picker.openModels", {
                     model: selectedLabel,
                   })}
@@ -1293,6 +1619,21 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   />
                 </button>
 
+                <Tooltip label={`${t("ai.generation.effort")}: ${effortLabel}`}>
+                  <button
+                    type="button"
+                    className={`${styles.contextButton} ${
+                      styles.effortChip
+                    } ${effortActive ? styles.effortChipActive : ""}`}
+                    aria-label={`${t("ai.generation.effort")}: ${effortLabel}`}
+                    aria-expanded={pickerOpen && pickerTab === "effort"}
+                    onClick={() => togglePickerTab("effort")}
+                  >
+                    <IconBrain size={12} aria-hidden="true" />
+                    <span>{effortLabel}</span>
+                  </button>
+                </Tooltip>
+
                 {contextUsage && (
                   <button
                     type="button"
@@ -1304,10 +1645,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                           : ""
                     }`}
                     aria-label={`${t("ai.context.title")}: ${contextLabel}`}
-                    onClick={() => {
-                      setPickerTab("context");
-                      setPickerOpen(true);
-                    }}
+                    aria-expanded={pickerOpen && pickerTab === "context"}
+                    onClick={() => togglePickerTab("context")}
                   >
                     <IconGauge size={12} aria-hidden="true" />
                     <span>{contextLabel}</span>

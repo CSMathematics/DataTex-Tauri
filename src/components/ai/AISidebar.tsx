@@ -265,6 +265,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
               <ChatPanel
                 onInsertCode={handleInsertCode}
                 onOpenSettings={handleOpenSettings}
+                onRequestClear={() => setClearConfirmOpen(true)}
               />
             </div>
           </div>

@@ -239,14 +239,6 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
     return neighbors;
   }, []);
 
-  const handleSearch = (val: string) => {
-    setSearchValue(val);
-    const node = graphData.nodes.find((n) => n.name === val || n.path === val);
-    if (node) {
-      selectResource(node.id); // This will trigger the focus effect
-    }
-  };
-
   // Sync: Focus on active resource
   useEffect(() => {
     if (graphRef.current) {
@@ -434,6 +426,24 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
     return { nodes, links };
   }, [tagFilteredGraphData, hiddenKinds]);
 
+  const searchOptions = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { name } of visibleGraphData.nodes) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return visibleGraphData.nodes.map(({ id, name, path }) => ({
+      value: id,
+      label: counts.get(name) === 1 ? name : `${name} · ${path}`,
+      path,
+    }));
+  }, [visibleGraphData.nodes]);
+
+  const handleSearch = (value: string) => {
+    setSearchValue(value);
+    const match = searchOptions.find((option) => option.label === value || option.path === value);
+    if (match) selectResource(match.value);
+  };
+
   const toggleKind = (kind: string) => {
     setHiddenKinds((previous) => {
       const next = new Set(previous);
@@ -555,7 +565,7 @@ export const VisualGraphView = ({ onOpenFile, onOpenSolution }: VisualGraphViewP
           {/* Search Overlay */}
           <Autocomplete
             placeholder={t("database.searchPlaceholder")}
-            data={tagFilteredGraphData.nodes.map((n) => n.name)}
+            data={searchOptions}
             value={searchValue}
             onChange={handleSearch}
             leftSection={<IconSearch size={16} />}

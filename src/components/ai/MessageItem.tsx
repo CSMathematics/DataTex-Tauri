@@ -25,6 +25,10 @@ import {
   modelOverrideKey,
   resolveModelInfo,
 } from "../../services/modelCatalog";
+import {
+  attachmentToneColor,
+  AttachmentIcon,
+} from "./AttachmentIcon";
 import styles from "./ChatPanel.module.css";
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
@@ -288,7 +292,80 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
             }`}
           >
             {isUser ? (
-              <div className={styles.userText}>{message.content}</div>
+              <>
+                {message.attachments && message.attachments.length > 0 && (
+                  <div className={styles.messageAttachments}>
+                    {message.attachments.map((attachment, attachmentIndex) => {
+                      const label =
+                        attachment.kind === "skill"
+                          ? `/${attachment.id}`
+                          : attachment.title;
+                      const tooltip =
+                        attachment.kind === "skill"
+                          ? [attachment.name, attachment.path]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : [
+                              attachment.path,
+                              attachment.collection,
+                              attachment.truncated
+                                ? t("ai.composer.suggestions.truncated")
+                                : undefined,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                      return (
+                        <Tooltip
+                          key={`${attachment.kind}:${attachment.kind === "skill" ? attachment.id : attachment.resourceId || attachment.path}:${attachmentIndex}`}
+                          label={tooltip}
+                          withArrow
+                        >
+                          <span
+                            className={styles.messageAttachmentChip}
+                            data-kind={attachment.kind}
+                          >
+                            <span
+                              className={styles.messageAttachmentIcon}
+                              style={{
+                                color:
+                                  attachment.kind === "skill"
+                                    ? attachmentToneColor("skill")
+                                    : attachmentToneColor(
+                                        "resource",
+                                        attachment.resourceKind,
+                                        attachment.path,
+                                      ),
+                              }}
+                              aria-hidden="true"
+                            >
+                              <AttachmentIcon
+                                attachmentKind={attachment.kind}
+                                resourceKind={
+                                  attachment.kind === "resource"
+                                    ? attachment.resourceKind
+                                    : undefined
+                                }
+                                path={attachment.path}
+                                size={11}
+                              />
+                            </span>
+                            <span className={styles.messageAttachmentLabel}>
+                              {label}
+                            </span>
+                            {attachment.kind === "resource" &&
+                              attachment.collection && (
+                                <span className={styles.messageAttachmentMeta}>
+                                  {attachment.collection}
+                                </span>
+                              )}
+                          </span>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className={styles.userText}>{message.content}</div>
+              </>
             ) : (
               <MessageMarkdown
                 content={message.content}

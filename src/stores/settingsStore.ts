@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import i18n from "../i18n";
+import { presets, type SolutionLayout } from "../components/workspace/layoutPresets";
 import {
   DEFAULT_LATEX_SYNTAX_HIGHLIGHTING,
   normalizeLatexSyntaxColor,
@@ -67,6 +68,32 @@ export interface CompilationSettings {
   defaultFilePreamble: string;
 }
 
+export interface SolutionSettings {
+  initialLayout: SolutionLayout;
+  lockSource: boolean;
+  copyTags: boolean;
+  compileOnSave: "inherit" | "always" | "never";
+  showPdf: boolean;
+}
+
+export function solutionCompileOnSave(mode: SolutionSettings["compileOnSave"], global: boolean) {
+  return mode === "inherit" ? global : mode === "always";
+}
+
+function readSolutionSettings(value?: Partial<SolutionSettings> | null): SolutionSettings {
+  const defaults = DEFAULT_SETTINGS.solutions;
+  const layout = value?.initialLayout;
+  const compile = value?.compileOnSave;
+  return {
+    initialLayout: typeof layout === "string" && Object.prototype.hasOwnProperty.call(presets.solution, layout)
+      ? layout : defaults.initialLayout,
+    lockSource: typeof value?.lockSource === "boolean" ? value.lockSource : defaults.lockSource,
+    copyTags: typeof value?.copyTags === "boolean" ? value.copyTags : defaults.copyTags,
+    compileOnSave: compile === "always" || compile === "never" ? compile : defaults.compileOnSave,
+    showPdf: typeof value?.showPdf === "boolean" ? value.showPdf : defaults.showPdf,
+  };
+}
+
 export interface TexEngineSettings {
   defaultEngine: "pdflatex" | "xelatex" | "lualatex";
   pdflatexPath: string;
@@ -129,6 +156,7 @@ export interface AppSettings {
   editorBehavior: EditorBehaviorSettings;
   pdfViewer: PdfViewerSettings;
   compilation: CompilationSettings;
+  solutions: SolutionSettings;
   texEngine: TexEngineSettings;
   database: DatabaseSettings;
   accessibility: AccessibilitySettings;
@@ -168,6 +196,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showByDefault: true,
     syncTexHighlight: true,
     scrollSync: false,
+  },
+  solutions: {
+    initialLayout: "last",
+    lockSource: true,
+    copyTags: false,
+    compileOnSave: "inherit",
+    showPdf: true,
   },
   compilation: {
     compileOnSave: false,
@@ -227,12 +262,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
     "file.newTemplate": "Ctrl+Shift+N",
     "editor.find": "Ctrl+F",
     "editor.replace": "Ctrl+H",
+    "editor.toggleSolution": "Ctrl+Alt+S",
     "compilation.build": "F5",
   },
 };
 
 interface SettingsState {
   settings: AppSettings;
+  updateSolutionSettings: (patch: Partial<SolutionSettings>) => void;
   updateEditorSetting: <K extends keyof EditorSettings>(
     key: K,
     value: EditorSettings[K]
@@ -306,6 +343,14 @@ export const useSettingsStore = create<SettingsState>()(
       settings: DEFAULT_SETTINGS,
 
       // Actions
+      updateSolutionSettings: (patch) =>
+        set(({ settings }) => ({
+          settings: {
+            ...settings,
+            solutions: readSolutionSettings({ ...settings.solutions, ...patch }),
+          },
+        })),
+
       updateEditorSetting: (key, value) =>
         set((state) => ({
           settings: {
@@ -635,6 +680,7 @@ export const useSettingsStore = create<SettingsState>()(
         const mergedSettings = {
           ...DEFAULT_SETTINGS,
           ...loadedSettings,
+          solutions: readSolutionSettings(loadedSettings.solutions),
           editor: {
             ...DEFAULT_SETTINGS.editor,
             ...(loadedSettings.editor || {}),

@@ -260,11 +260,30 @@
       "editor": "Εμφάνιση Editor",
       "syntaxColors": "Επισήμανση Σύνταξης LaTeX",
       "editorBehavior": "Συμπεριφορά Editor",
+      "solutions": "Λύσεις και αποδείξεις",
       "pdfViewer": "Προβολή PDF",
       "database": "Βάση Δεδομένων",
       "accessibility": "Προσβασιμότητα",
       "shortcuts": "Συντομεύσεις Πληκτρολογίου",
       "theme": "Θέμα"
+    },
+    "solutions": {
+      "opening": "Είσοδος στη λειτουργία επίλυσης",
+      "layout": "Αρχική διάταξη",
+      "layoutHint": "Η επιλογή ισχύει από την επόμενη είσοδο. Την πρώτη φορά, η «Τελευταία διάταξη» ανοίγει τους δύο επεξεργαστές δίπλα δίπλα.",
+      "last": "Τελευταία διάταξη",
+      "lock": "Κλείδωμα εκφώνησης κατά την είσοδο",
+      "lockHint": "Μπορείτε να ξεκλειδώσετε την εκφώνηση ξεχωριστά σε κάθε καρτέλα.",
+      "saving": "Αποθήκευση και μεταγλώττιση",
+      "tagsHint": "Στην πρώτη αποθήκευση νέας λύσης ή απόδειξης. Οι ετικέτες παραμένουν ανεξάρτητες.",
+      "compile": "Μεταγλώττιση λύσης κατά την αποθήκευση",
+      "inheritOn": "Γενική ρύθμιση (ενεργή)",
+      "inheritOff": "Γενική ρύθμιση (ανενεργή)",
+      "always": "Πάντα",
+      "never": "Ποτέ",
+      "showPdf": "Άνοιγμα του PDF λύσης κατά τη μεταγλώττιση",
+      "pdfHint": "Αν το απενεργοποιήσετε, το PDF ενημερώνεται χωρίς να αλλάζει η διάταξη.",
+      "reset": "Επαναφορά προεπιλογών επίλυσης"
     },
     "general": {
       "title": "Γενικές Ρυθμίσεις",
@@ -765,6 +784,9 @@
         "editor.replace": {
           "description": "Εύρεση και αντικατάσταση"
         },
+        "editor.toggleSolution": {
+          "description": "Είσοδος ή έξοδος από τη λειτουργία επίλυσης"
+        },
         "compilation.build": {
           "description": "Μεταγλώττιση εγγράφου"
         },
@@ -779,6 +801,8 @@
       "edit": "Επεξεργασία",
       "reset": "Επαναφορά",
       "editModal": {
+        "conflict": "Αυτή η συντόμευση χρησιμοποιείται ήδη για την εντολή «{{action}}».",
+        "modifier": "Χρησιμοποιήστε Ctrl, Alt ή Meta μαζί με άλλο πλήκτρο, ή ένα πλήκτρο λειτουργίας (F1–F12).",
         "title": "Επεξεργασία Συντόμευσης",
         "instruction": "Πατήστε το επιθυμητό συνδυασμό πλήκτρων για:",
         "listening": "Αναμονή πλήκτρων...",
@@ -1635,6 +1659,8 @@
         "providersDesc": "Σύνδεση παρόχων AI, διαχείριση κλειδιών και επιλογή μοντέλου.",
         "agents": "Agents",
         "agentsDesc": "Ενσωματωμένοι και προσαρμοσμένοι βοηθοί.",
+        "skills": "Skills & εντολές",
+        "skillsDesc": "Markdown skills και slash εντολές από φακέλους .agents.",
         "knowledge": "Γνώση",
         "knowledgeDesc": "Ευρετηρίαση αρχείων project για σημασιολογική αναζήτηση.",
         "privacy": "Απόρρητο & δεδομένα",
@@ -1645,6 +1671,27 @@
         "modelDesc": "Effort, thinking, όρια εξόδου και metadata μοντέλου.",
         "usage": "Χρήση & στατιστικά",
         "usageDesc": "Tokens, εκτιμώμενο κόστος, latency και υπόλοιπο λογαριασμού."
+      },
+      "assets": {
+        "title": "Skills & εντολές",
+        "hint": "Αρχεία Markdown από τους φακέλους του project και του χρήστη. Γράψε / στη συνομιλία για να φορτώσεις skill ή να εκτελέσεις εντολή.",
+        "refresh": "Ανανέωση",
+        "loadError": "Αποτυχία φόρτωσης skills και εντολών: {{message}}",
+        "projectLocationTitle": "Φάκελοι project",
+        "projectLocationHint": ".agents/skills/<name>/SKILL.md και .agents/commands/<name>.md",
+        "userLocationTitle": "Φάκελος χρήστη",
+        "userLocationHint": "skills/<name>/SKILL.md και commands/<name>.md",
+        "noProject": "Δεν έχει ανοίξει φάκελος project",
+        "unknownPath": "Μη διαθέσιμο",
+        "warnings": "Προειδοποιήσεις",
+        "warningEmpty": "Το αρχείο δεν έχει σώμα οδηγιών και παραλείφθηκε.",
+        "warningMissingName": "Το αρχείο δεν έχει έγκυρο όνομα και παραλείφθηκε.",
+        "commands": "Εντολές",
+        "skills": "Skills",
+        "noCustomCommands": "Δεν βρέθηκαν προσαρμοσμένες εντολές. Πρόσθεσε ένα αρχείο .md στον φάκελο .agents/commands.",
+        "noSkills": "Δεν βρέθηκαν skills. Πρόσθεσε ένα SKILL.md στο .agents/skills/<name>/.",
+        "sourceProject": "Project",
+        "sourceUser": "Χρήστης"
       },
       "providerBrowser": {
         "searchPlaceholder": "Αναζήτηση παρόχων…",
@@ -1984,6 +2031,52 @@
       "newFile": "Νέο αρχείο: {{path}}",
       "reject": "Απόρριψη",
       "approve": "Έγκριση"
+    },
+    "composer": {
+      "attachmentsLabel": "Συνημμένο περιεχόμενο",
+      "suggestions": {
+        "label": "Προτάσεις",
+        "files": "Αρχεία βάσης",
+        "commands": "Εντολές",
+        "skills": "Skills",
+        "loading": "Φόρτωση…",
+        "noFiles": "Δεν βρέθηκαν αρχεία στη βάση.",
+        "noCommands": "Δεν βρέθηκαν εντολές ή skills.",
+        "hint": "↑↓ πλοήγηση · Enter επιλογή · Esc κλείσιμο",
+        "builtinBadge": "Ενσωματωμένη",
+        "projectBadge": "Project",
+        "userBadge": "Χρήστης",
+        "truncated": "περικομμένο",
+        "argumentsHint": "Ορίσματα: {{hint}}",
+        "removeAttachment": "Αφαίρεση {{title}}",
+        "attachmentLimitTitle": "Όριο συνημμένων",
+        "attachmentLimit": "Μπορείς να επισυνάψεις έως {{count}} αρχεία βάσης ανά μήνυμα.",
+        "skillLimit": "Μπορείς να φορτώσεις έως {{count}} skills ανά μήνυμα.",
+        "cannotAttachTitle": "Αδυναμία προσάρτησης περιεχομένου",
+        "cannotRead": "Δεν ήταν δυνατή η φόρτωση του «{{title}}» ως κείμενο.",
+        "budgetLimit": "Δεν υπάρχει αρκετός χώρος για αυτό το αρχείο. Αφαίρεσε άλλο αρχείο και δοκίμασε ξανά.",
+        "skillBudget": "Δεν υπάρχει αρκετός χώρος για άλλο skill. Αφαίρεσε κάποιο και δοκίμασε ξανά."
+      },
+      "commands": {
+        "new": {
+          "description": "Νέα συνομιλία"
+        },
+        "clear": {
+          "description": "Καθαρισμός μηνυμάτων αυτής της συνομιλίας"
+        },
+        "compact": {
+          "description": "Σύνοψη παλαιότερων μηνυμάτων για ελεύθερο context"
+        },
+        "model": {
+          "description": "Άνοιγμα επιλογής μοντέλου και effort"
+        },
+        "settings": {
+          "description": "Άνοιγμα ρυθμίσεων AI"
+        },
+        "retry": {
+          "description": "Επανάληψη της τελευταίας αποτυχημένης απάντησης"
+        }
+      }
     }
   },
   "preambles": {

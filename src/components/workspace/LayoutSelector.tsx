@@ -6,7 +6,7 @@ import { presets, visibleTree, type Layout, type LayoutNode } from "./layoutPres
 import type { LayoutController } from "./useWorkspaceLayout";
 import styles from "./WorkspaceLayout.module.css";
 
-function Thumbnail({ layout }: { layout: Layout }) {
+export function LayoutThumbnail({ layout }: { layout: Layout }) {
   function draw(node: LayoutNode, x: number, y: number, w: number, h: number): ReactNode {
     if (typeof node === "string") {
       const pdf = node === "pdf" || node === "solutionPdf";
@@ -59,7 +59,7 @@ export function LayoutSelector({ layout }: { layout: LayoutController }) {
           {Object.entries(layout.choices).map(([id, preset]) => (
             <button type="button" className={styles.choice} key={id}
               aria-pressed={selected(preset)} onClick={() => apply(preset)}>
-              <Thumbnail layout={preset} />
+              <LayoutThumbnail layout={preset} />
               {t(`workspace.presets.${id}`)}
             </button>
           ))}
@@ -78,7 +78,7 @@ export function LayoutSelector({ layout }: { layout: LayoutController }) {
           <div className={styles.row} key={entry.name}>
             <button type="button" className={styles.choice} aria-pressed={selected(entry.layout)}
               onClick={() => apply(entry.layout)}>
-              <Thumbnail layout={entry.layout} /><span>{entry.name}</span>
+              <LayoutThumbnail layout={entry.layout} /><span>{entry.name}</span>
             </button>
             <ActionIcon size={26} variant="subtle" color="gray"
               aria-label={`${t("workspace.delete")}: ${entry.name}`} onClick={() => layout.remove(entry.name)}>

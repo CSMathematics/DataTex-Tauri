@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -11,7 +12,7 @@ import React from "react";
 
 import i18n from "../../i18n";
 import en from "../../locales/en/translation.json";
-import { HistoryPanel } from "./HistoryPanel";
+import { HistoryPanel, type SolutionHistory } from "./HistoryPanel";
 import * as historyService from "../../services/historyService";
 
 vi.mock("../../services/historyService", async () => {
@@ -70,6 +71,84 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+function answer(id: string, finalized = false) {
+  let text = "disk";
+  const restore = vi.fn().mockReturnValue(true);
+  const listeners = new Set<() => void>();
+  const model = {
+    getValue: () => text,
+    isDisposed: () => false,
+    onDidChangeContent: (fn: () => void) => {
+      listeners.add(fn);
+      return { dispose: () => listeners.delete(fn) };
+    },
+  };
+  const solution: SolutionHistory = {
+    file: { id, title: id, path: `${id}.tex`, kind: "solution", content: text, number: 1, finalized, archived: false },
+    session: { solutionId: id, editor: { getModel: () => model }, restore } as unknown as SolutionHistory["session"],
+    busy: false, revision: 0,
+  };
+  return { solution, restore, edit(value: string) { text = value; listeners.forEach((fn) => fn()); } };
+}
+
+describe("Solution history", () => {
+  beforeEach(() => {
+    service.getFileHistory.mockImplementation(async (path) => [entry("snap-1", path)]);
+    service.getSnapshotContent.mockResolvedValue("old");
+    service.diffWithCurrent.mockImplementation(async (oldContent, newContent) => ({
+      oldContent, newContent, changes: [], stats: { additions: 1, deletions: 0, unchanged: 0 },
+    }));
+  });
+
+  async function confirmRestore() {
+    const button = await screen.findByRole("button", { name: "Restore" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(service.restoreSnapshot).toHaveBeenCalledWith("snap-1"));
+  }
+
+  it("diffs live edits and restores only the active draft", async () => {
+    const draft = answer("solution");
+    const sourceRestore = vi.fn();
+    service.restoreSnapshot.mockResolvedValue(["solution.tex", "old"]);
+    renderPanel({ solution: draft.solution, onRestoreContent: sourceRestore });
+    const snapshot = await screen.findByText(/snap-1-h/);
+    expect(service.getFileHistory).toHaveBeenCalledWith("solution.tex");
+    act(() => draft.edit("unsaved answer"));
+    fireEvent.click(snapshot);
+    await confirmRestore();
+    expect(service.diffWithCurrent).toHaveBeenCalledWith("old", "unsaved answer");
+    expect(draft.restore).toHaveBeenCalledWith("old");
+    expect(sourceRestore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(en.workspace.pair.source));
+    await waitFor(() => expect(service.getFileHistory).toHaveBeenCalledWith("a.tex"));
+  });
+
+  it("allows inspection but disables restore for a finalized answer", async () => {
+    renderPanel({ solution: answer("solution", true).solution });
+    fireEvent.click(await screen.findByText(/snap-1-h/));
+    await waitFor(() => expect(service.diffWithCurrent).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Restore" })).toBeDisabled();
+  });
+
+  it("ignores an accepted restore when the answer changes during the read", async () => {
+    const first = answer("first");
+    const second = answer("second");
+    let resolve!: (value: [string, string]) => void;
+    service.restoreSnapshot.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const view = renderPanel({ solution: first.solution });
+    fireEvent.click(await screen.findByText(/snap-1-h/));
+    await confirmRestore();
+    view.rerender(<MantineProvider>
+      <HistoryPanel activeFilePath="a.tex" currentContent="source" solution={second.solution} />
+    </MantineProvider>);
+    await act(async () => resolve(["first.tex", "old"]));
+    expect(first.restore).not.toHaveBeenCalled();
+    expect(second.restore).not.toHaveBeenCalled();
+  });
 });
 
 describe("HistoryPanel", () => {

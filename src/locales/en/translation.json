@@ -260,11 +260,30 @@
       "editor": "Editor Appearance",
       "syntaxColors": "LaTeX Syntax Highlighting",
       "editorBehavior": "Editor Behavior",
+      "solutions": "Solutions and proofs",
       "pdfViewer": "PDF Viewer",
       "database": "Database",
       "accessibility": "Accessibility",
       "shortcuts": "Keyboard Shortcuts",
       "theme": "Theme"
+    },
+    "solutions": {
+      "opening": "Entering solution mode",
+      "layout": "Initial layout",
+      "layoutHint": "Applies the next time you enter solution mode. On first use, Last layout opens both editors side by side.",
+      "last": "Last layout",
+      "lock": "Lock the source when entering solution mode",
+      "lockHint": "You can unlock the source separately in each tab.",
+      "saving": "Saving and compilation",
+      "tagsHint": "Copy tags on the first save of a new solution or proof. Later edits are independent.",
+      "compile": "Compile the solution on save",
+      "inheritOn": "Use global setting (on)",
+      "inheritOff": "Use global setting (off)",
+      "always": "Always",
+      "never": "Never",
+      "showPdf": "Open the solution PDF when compiling",
+      "pdfHint": "Turn this off to update the PDF without changing the layout.",
+      "reset": "Reset solution preferences"
     },
     "general": {
       "title": "General Settings",
@@ -765,6 +784,9 @@
         "editor.replace": {
           "description": "Find and replace"
         },
+        "editor.toggleSolution": {
+          "description": "Toggle solution mode"
+        },
         "compilation.build": {
           "description": "Compile current document"
         },
@@ -779,6 +801,8 @@
       "edit": "Edit Shortcut",
       "reset": "Reset to Default",
       "editModal": {
+        "conflict": "This shortcut is already assigned to “{{action}}”.",
+        "modifier": "Use Ctrl, Alt or Meta with another key, or a function key (F1–F12).",
         "title": "Edit Shortcut",
         "instruction": "Press the desired key combination for:",
         "listening": "Listening for keys...",
@@ -1652,6 +1676,8 @@
         "providersDesc": "Connect AI providers, manage keys and pick models.",
         "agents": "Agents",
         "agentsDesc": "Built-in and custom assistant personas.",
+        "skills": "Skills & commands",
+        "skillsDesc": "Markdown skills and slash commands from .agents folders.",
         "knowledge": "Knowledge",
         "knowledgeDesc": "Index project files for semantic search.",
         "privacy": "Privacy & data",
@@ -1662,6 +1688,27 @@
         "modelDesc": "Effort, thinking, output limits and model metadata.",
         "usage": "Usage & stats",
         "usageDesc": "Tokens, estimated cost, latency and account balance."
+      },
+      "assets": {
+        "title": "Skills & commands",
+        "hint": "Markdown files discovered from project and user folders. Type / in the chat to load a skill or run a command.",
+        "refresh": "Refresh",
+        "loadError": "Could not load skills and commands: {{message}}",
+        "projectLocationTitle": "Project folders",
+        "projectLocationHint": ".agents/skills/<name>/SKILL.md and .agents/commands/<name>.md",
+        "userLocationTitle": "User folder",
+        "userLocationHint": "skills/<name>/SKILL.md and commands/<name>.md",
+        "noProject": "No project folder open",
+        "unknownPath": "Unavailable",
+        "warnings": "Warnings",
+        "warningEmpty": "The file has no instructions body and was skipped.",
+        "warningMissingName": "The file has no usable name and was skipped.",
+        "commands": "Commands",
+        "skills": "Skills",
+        "noCustomCommands": "No custom commands found yet. Add a .md file under .agents/commands.",
+        "noSkills": "No skills found yet. Add a SKILL.md under .agents/skills/<name>/.",
+        "sourceProject": "Project",
+        "sourceUser": "User"
       },
       "providerBrowser": {
         "searchPlaceholder": "Search providers…",
@@ -2001,6 +2048,52 @@
       "newFile": "New file: {{path}}",
       "reject": "Reject",
       "approve": "Approve"
+    },
+    "composer": {
+      "attachmentsLabel": "Attached context",
+      "suggestions": {
+        "label": "Suggestions",
+        "files": "Database files",
+        "commands": "Commands",
+        "skills": "Skills",
+        "loading": "Loading…",
+        "noFiles": "No matching files in the database.",
+        "noCommands": "No matching commands or skills.",
+        "hint": "↑↓ navigate · Enter select · Esc close",
+        "builtinBadge": "Built-in",
+        "projectBadge": "Project",
+        "userBadge": "User",
+        "truncated": "truncated",
+        "argumentsHint": "Args: {{hint}}",
+        "removeAttachment": "Remove {{title}}",
+        "attachmentLimitTitle": "Attachment limit",
+        "attachmentLimit": "You can attach up to {{count}} database files per message.",
+        "skillLimit": "You can load up to {{count}} skills per message.",
+        "cannotAttachTitle": "Could not attach context",
+        "cannotRead": "Could not load “{{title}}” as text.",
+        "budgetLimit": "Not enough attachment space left for this file. Remove another file and try again.",
+        "skillBudget": "Not enough skill space left. Remove another skill and try again."
+      },
+      "commands": {
+        "new": {
+          "description": "Start a new conversation"
+        },
+        "clear": {
+          "description": "Clear messages in this conversation"
+        },
+        "compact": {
+          "description": "Summarize older messages to free context"
+        },
+        "model": {
+          "description": "Open the model and effort picker"
+        },
+        "settings": {
+          "description": "Open AI settings"
+        },
+        "retry": {
+          "description": "Retry the last failed response"
+        }
+      }
     }
   },
   "preambles": {

@@ -60,6 +60,12 @@ const SHORTCUT_DEFINITIONS: ShortcutDef[] = [
 
   // Editor
   {
+    id: "editor.toggleSolution",
+    category: "Editor",
+    description: "Toggle solution mode",
+    defaultKeys: "Ctrl+Alt+S",
+  },
+  {
     id: "editor.find",
     category: "Editor",
     description: "Find in file",
@@ -141,8 +147,18 @@ export const KeyboardShortcutsSettings: React.FC = () => {
     };
   }, [editingId]);
 
+  const conflict = recordedKeys && SHORTCUT_DEFINITIONS.find((item) =>
+    item.id !== editingId && (settings.shortcuts[item.id] || item.defaultKeys) === recordedKeys);
+  const needsModifier = editingId === "editor.toggleSolution" && recordedKeys &&
+    !/^(?:Ctrl\+|Meta\+|Alt\+|F\d+$)/.test(recordedKeys);
+  const warning = conflict
+    ? t("settings.shortcuts.editModal.conflict", {
+        action: t(`settings.shortcuts.actions.${conflict.id}.description`, { defaultValue: conflict.description }),
+      })
+    : needsModifier ? t("settings.shortcuts.editModal.modifier") : null;
+
   const handleSaveShortcut = () => {
-    if (editingId && recordedKeys) {
+    if (editingId && recordedKeys && !warning) {
       updateShortcut(editingId, recordedKeys);
       setEditingId(null);
       setRecordedKeys(null);
@@ -289,13 +305,14 @@ export const KeyboardShortcutsSettings: React.FC = () => {
             )}
           </Box>
 
+          {warning && <Text size="sm" c="red" role="alert">{warning}</Text>}
           <Group mt="md">
             <Button variant="default" onClick={handleCancelEdit}>
               {t("common.cancel")}
             </Button>
             <Button
               onClick={handleSaveShortcut}
-              disabled={!recordedKeys}
+              disabled={!recordedKeys || !!warning}
               color="blue"
             >
               {t("settings.shortcuts.editModal.save")}

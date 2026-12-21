@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
-import { useDatabaseStore } from "../../stores/databaseStore";
+import { invalidateResourcesPrefetch, useDatabaseStore } from "../../stores/databaseStore";
 import type { AppTab } from "../../stores/useTabsStore";
 import { pending, read, recoveryKey, selectedKey } from "../../services/solutionRecovery";
 import { solutionLinks } from "../database/solutionLinks";
@@ -95,7 +95,9 @@ function select(source: string, catalog: Catalog, previous?: Library, preferred?
   return { ...catalog, items, selected: selected.id };
 }
 
-export function useSolutionLibrary(source: string | null, enabled: boolean, tabs: AppTab[], onCreated: () => void) {
+export function useSolutionLibrary(
+  source: string | null, enabled: boolean, tabs: AppTab[], onCreated: () => void, copyTags = false,
+) {
   const { t } = useTranslation();
   const cache = useRef(new Map<string, Library>());
   const [libraries, setLibraries] = useState(() => new Map<string, Library>());
@@ -169,6 +171,7 @@ export function useSolutionLibrary(source: string | null, enabled: boolean, tabs
       const links = solutionLinks(source, catalog.items);
       const byPath = new Map(links.map((link) => [link.path, link]));
       const graphChanged = action.type !== "save" || action.finalized;
+      if (graphChanged) invalidateResourcesPrefetch();
       useDatabaseStore.setState((state) => {
         const update = (rows: typeof state.resources) => rows.map((row) => {
           if (row.path === source && row.kind === "file") {
@@ -176,7 +179,9 @@ export function useSolutionLibrary(source: string | null, enabled: boolean, tabs
           }
           const link = byPath.get(row.path);
           if (link) return { ...row, solutionLinks: [link] };
-          if (action.type === "unlink" && row.path === current?.path) return { ...row, solutionLinks: [] };
+          if (action.type === "unlink" && row.solutionLinks?.some((link) => link.id === id)) {
+            return { ...row, solutionLinks: row.solutionLinks.filter((link) => link.id !== id) };
+          }
           return row;
         });
         return graphChanged ? {
@@ -185,9 +190,12 @@ export function useSolutionLibrary(source: string | null, enabled: boolean, tabs
         } : state;
       });
       if (action.type === "create") onCreated();
-      if ((catalog.collection || current?.resourceId) && ["create", "details", "rename", "link", "unlink"].includes(action.type)) {
-        void useDatabaseStore.getState().fetchResourcesForLoadedCollections();
-        void import("../../stores/tagStore").then(({ useTagStore }) => useTagStore.getState().refresh());
+      if (graphChanged && (catalog.collection || current?.resourceId)) {
+        const db = useDatabaseStore.getState();
+        const metadataChanged = ["create", "details", "rename", "link", "unlink"].includes(action.type);
+        // Supersede a pending read that could overwrite the new links with stale rows.
+        if (metadataChanged || db.isLoading) void db.fetchResourcesForLoadedCollections();
+        if (metadataChanged) void import("../../stores/tagStore").then(({ useTagStore }) => useTagStore.getState().refresh());
       }
       if (saving) notifications.show({ color: "teal", message: t("solution.saved") });
       return true;
@@ -203,8 +211,12 @@ export function useSolutionLibrary(source: string | null, enabled: boolean, tabs
     }
   }
 
+  const inheritedTags = copyTags ? library?.defaults?.customTags : undefined;
   return {
-    current, items: library?.items ?? [], busy: !library || !!library.busy, failed: library?.failed,
+    current: current && !current.path && inheritedTags?.length
+      ? { ...current, metadata: { ...current.metadata, customTags: inheritedTags } }
+      : current,
+    copyTags, items: library?.items ?? [], busy: !library || !!library.busy, failed: library?.failed,
     defaults: library?.defaults, collection: library?.collection, defaultKind: library?.defaultKind,
     revision: library?.revision ?? 0,
     choose, change,
@@ -224,7 +236,8 @@ export function useSolutionLibrary(source: string | null, enabled: boolean, tabs
       if (!current) return Promise.resolve(false);
       return change(current.path
         ? { type: "save", expected, content, finalized }
-        : { type: "create", kind: current.kind, title: current.title, content, finalized, ...details });
+        : { type: "create", kind: current.kind, title: current.title, content, finalized,
+            metadata: inheritedTags?.length ? { customTags: inheritedTags } : undefined, ...details });
     },
   };
 }

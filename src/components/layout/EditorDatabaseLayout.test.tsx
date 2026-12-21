@@ -28,10 +28,11 @@ describe("editor pane lifetime", () => {
       useEffect(() => () => { dispose(); }, []);
       return <Editor />;
     }
-    const layout = (position: "left" | "bottom", open = true) => (
+    const layout = (position: "left" | "bottom", open = true, parked = false) => (
       <StrictMode>
         <MantineProvider env="test">
           <EditorDatabaseLayout
+            parked={parked}
             position={position}
             database={open && <div>Database</div>}
             onResizeWidth={resizeWidth}
@@ -54,7 +55,12 @@ describe("editor pane lifetime", () => {
       fireEvent.pointerDown(handle);
       expect(view.getByLabelText("Source")).toBe(source);
     }
+    view.rerender(layout("left", false, true));
+    expect(source.closest("[inert]")).toBeTruthy();
+    expect(source).not.toBeVisible();
     view.rerender(layout("left", false));
+    expect(source.closest("[inert]")).toBeNull();
+    expect(source).toBeVisible();
     expect(view.getByLabelText("Source")).toBe(source);
     expect(source).toHaveValue("unsaved text");
     expect([source.selectionStart, source.selectionEnd]).toEqual([2, 6]);

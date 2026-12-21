@@ -816,7 +816,7 @@ export const DatabaseView = React.memo(
           height: "100%",
           display: "flex",
           flexDirection: "column",
-          borderRight: "1px solid var(--mantine-color-gray-8)",
+          borderRight: "0px solid var(--mantine-color-gray-8)",
         }}
       >
         {/* Toolbar */}

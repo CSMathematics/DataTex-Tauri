@@ -8,6 +8,7 @@ use walkdir::WalkDir; // For typed metadata queries
 
 mod agent;
 mod ai;
+mod ai_assets;
 mod bibliography;
 mod compiler;
 mod database;
@@ -7807,6 +7808,7 @@ pub fn run() {
             agent::start_agent_cmd,
             agent::submit_agent_tool_result_cmd,
             agent::stop_agent_cmd,
+            ai_assets::list_ai_asset_files_cmd,
             tools::agent_semantic_search_cmd,
             ai::list_provider_models,
             ai::list_provider_model_details,

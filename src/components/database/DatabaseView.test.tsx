@@ -48,11 +48,14 @@ const localeKeys = (locale: string): Set<string> => {
 };
 
 /** Literal t("...") keys in the component source. */
-const staticKeys = (file: string): string[] => {
+const staticKeys = (file: string, keys: Set<string>): string[] => {
   const source = componentSource(file);
   return [
     ...new Set(
-      [...source.matchAll(/\bt\(\s*["']([^"']+)["']/g)].map((m) => m[1]),
+      [...source.matchAll(/\bt\(\s*["']([^"']+)["'](,\s*\{\s*count\s*:)?/g)].flatMap(
+        // i18next resolves counted messages to localized plural forms.
+        ([, key, counted]) => counted && !keys.has(key) ? [`${key}_one`, `${key}_other`] : [key],
+      ),
     ),
   ].filter((key) => key.includes("."));
 };
@@ -74,9 +77,9 @@ const columnKeys = (): string[] => {
   ];
 };
 
-const requiredKeys = () => [
+const requiredKeys = (keys: Set<string>) => [
   ...new Set([
-    ...staticKeys("DatabaseView.tsx"),
+    ...staticKeys("DatabaseView.tsx", keys),
     ...columnKeys(),
     // Labels for the rows in the kind select.
     "database.table.kinds.all",
@@ -92,6 +95,6 @@ const requiredKeys = () => [
 describe("DatabaseView i18n", () => {
   it.each(LANGS)("%s has every key DatabaseView uses", (lang) => {
     const keys = localeKeys(lang);
-    expect(requiredKeys().filter((key) => !keys.has(key))).toEqual([]);
+    expect(requiredKeys(keys).filter((key) => !keys.has(key))).toEqual([]);
   });
 });

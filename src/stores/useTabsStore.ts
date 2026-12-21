@@ -54,7 +54,7 @@ interface TabsState {
   closeTab: (id: string) => boolean; // returns false if needs confirmation
   closeTabsById: (ids: string[]) => void;
   setActiveTab: (id: string) => void;
-  toggleSolutionMode: (id: string) => void;
+  toggleSolutionMode: (id: string, lockSource?: boolean) => void;
   toggleSourceLock: (id: string) => void;
   updateTabContent: (id: string, content: string) => void;
   markDirty: (id: string, isDirty: boolean) => void;
@@ -178,10 +178,10 @@ export const useTabsStore = create<TabsState>()(
       }
     },
 
-    toggleSolutionMode: (id) => set((state) => ({
+    toggleSolutionMode: (id, lockSource = true) => set((state) => ({
       tabs: state.tabs.map((tab) =>
         tab.id === id && tab.type === "editor" && /\.tex$/i.test(tab.title)
-          ? { ...tab, solutionMode: tab.solutionMode ? undefined : { locked: true } }
+          ? { ...tab, solutionMode: tab.solutionMode ? undefined : { locked: lockSource } }
           : tab,
       ),
     })),

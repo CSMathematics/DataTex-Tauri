@@ -152,6 +152,7 @@ export const TAURI_COMMAND_NAMES = [
   "import_folder_cmd",
   "link_bibliography_source_cmd",
   "link_resources_cmd",
+  "list_ai_asset_files_cmd",
   "list_all_bibliography_sources_cmd",
   "list_bibliography_collection_federation_cmd",
   "list_bibliography_entries_for_resource_cmd",

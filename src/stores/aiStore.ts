@@ -35,6 +35,31 @@ export interface ToolCallTrace {
   resultPreview?: string;
 }
 
+export interface ResourceAttachment {
+  kind: "resource";
+  resourceId: string;
+  title: string;
+  path: string;
+  collection: string;
+  resourceKind: string;
+  content: string;
+  truncated?: boolean;
+  totalChars?: number;
+}
+
+export interface SkillAttachment {
+  kind: "skill";
+  id: string;
+  name: string;
+  description?: string;
+  body: string;
+  source: "project" | "global";
+  path?: string;
+  truncated?: boolean;
+}
+
+export type MessageAttachment = ResourceAttachment | SkillAttachment;
+
 export interface Message {
   role: "user" | "assistant" | "system";
   content: string;
@@ -46,6 +71,8 @@ export interface Message {
   contextTokens?: number;
   isError?: boolean;
   toolCalls?: ToolCallTrace[];
+  /** Context loaded into the message with @ files or / skills. */
+  attachments?: MessageAttachment[];
 }
 
 export interface PendingWrite {

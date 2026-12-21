@@ -23,7 +23,7 @@ export const panes: Record<LayoutMode, PaneId[]> = {
 
 // Keep hidden leaves in the tree. Reopening a pane restores its exact slot.
 const full = row(column("source", "pdf"), column("solution", "solutionPdf"));
-export const presets: Record<LayoutMode, Record<string, Layout>> = {
+export const presets = {
   editor: {
     right: { root: row("source", "pdf", 0.55), hidden: [] },
     left: { root: row("pdf", "source", 0.45), hidden: [] },
@@ -47,7 +47,9 @@ export const presets: Record<LayoutMode, Record<string, Layout>> = {
     reading: { root: full, hidden: ["source", "solution"] },
     focus: { root: column(row("source", "pdf"), row("solution", "solutionPdf")), hidden: ["source", "pdf"] },
   },
-};
+} satisfies Record<LayoutMode, Record<string, Layout>>;
+
+export type SolutionLayout = "last" | keyof typeof presets.solution;
 
 export function visibleTree(node: LayoutNode, hidden: PaneId[]): LayoutNode | null {
   if (typeof node === "string") return hidden.includes(node) ? null : node;

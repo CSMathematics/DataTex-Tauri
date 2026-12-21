@@ -33,6 +33,7 @@ function fakeMonaco() {
         return text;
       },
       setValue(next: string) { text = next; change?.(); },
+      getFullModelRange: () => "full range",
       onDidChangeContent(handler: () => void) {
         change = handler;
         return { dispose: () => { change = undefined; } };
@@ -42,6 +43,12 @@ function fakeMonaco() {
   }
   let model: ReturnType<typeof createModel> | null = null;
   const create = () => ({
+    getModel: () => model,
+    pushUndoStop: vi.fn(),
+    executeEdits: vi.fn((_: string, edits: { text: string }[]) => {
+      model!.setValue(edits[0].text);
+      return true;
+    }),
     setModel: (next: typeof model) => { model = next; },
     onDidFocusEditorText: subscription,
     onDidBlurEditorText: subscription,
@@ -61,6 +68,35 @@ function fakeMonaco() {
 }
 
 describe("solution mode", () => {
+  it("restores as one undoable edit and rejects finalized and detached sessions", () => {
+    const monaco = fakeMonaco();
+    const source = exercise("/a/question.tex");
+    const file: SolutionFile = {
+      id: "one", path: "/a/one.tex", kind: "solution", title: "", content: "disk",
+      finalized: false, archived: false, number: 1,
+    };
+    let session!: SolutionSession;
+    const onSession = (next: SolutionSession | null) => { if (next) session = next; };
+    const pane = (answer: SolutionFile) => (
+      <SolutionEditor monaco={monaco.api} sourceId={source.id} files={[source]} file={answer}
+        options={{}} saveShortcut="" onSession={onSession} />
+    );
+    const view = render(pane(file));
+    const original = session;
+    expect(original.restore("older")).toBe(true);
+    expect(original.editor.pushUndoStop).toHaveBeenCalledTimes(2);
+    expect(original.editor.executeEdits).toHaveBeenCalledWith("solution-history", [
+      { range: "full range", text: "older", forceMoveMarkers: true },
+    ]);
+    expect(JSON.parse(localStorage.getItem(recoveryKey(source.id, file))!))
+      .toEqual({ text: "older", baseline: "disk" });
+    view.rerender(pane({ ...file, finalized: true }));
+    expect(session.restore("blocked")).toBe(false);
+    view.rerender(pane({ ...file, id: "two", path: "/a/two.tex" }));
+    expect(original.restore("late")).toBe(false);
+    expect(monaco.model().getValue()).toBe("disk");
+  });
+
   it("moves an unsaved draft and selection with its exercise without replacing another draft", () => {
     const tabs = useTabsStore.getState();
     const original = exercise("/a/question.tex");

@@ -23,6 +23,7 @@ import {
   faUniversalAccess,
   faSearch,
   faHighlighter,
+  faPenToSquare,
 } from "@fortawesome/free-solid-svg-icons";
 import { TexEngineSettings } from "./TexEngineSettings";
 import { EditorSettings } from "./EditorSettings";
@@ -30,6 +31,7 @@ import { EditorBehaviorSettings } from "./EditorBehaviorSettings";
 import { PdfViewerSettings } from "./PdfViewerSettings";
 import { CompilationSettings } from "./CompilationSettings";
 import { DatabaseSettings } from "./DatabaseSettings";
+import { SolutionSettings } from "./SolutionSettings";
 import { AccessibilitySettings } from "./AccessibilitySettings";
 import { KeyboardShortcutsSettings } from "./KeyboardShortcutsSettings";
 import { ThemeSettings } from "./ThemeSettings";
@@ -63,6 +65,7 @@ type SettingsCategory =
   | "editorBehavior"
   | "pdfViewer"
   | "database"
+  | "solutions"
   | "accessibility"
   | "shortcuts"
   | "theme";
@@ -70,6 +73,7 @@ type SettingsCategory =
 interface SettingsPanelProps {
   initialCategory?: SettingsCategory;
   settings: AppSettings;
+  onUpdateSolutions: (patch: Partial<AppSettings["solutions"]>) => void;
   onUpdateEditor: <K extends keyof IEditorSettings>(
     key: K,
     value: IEditorSettings[K]
@@ -145,6 +149,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onUpdateCompilation,
   onUpdateTexEngine,
   onUpdateDatabase,
+  onUpdateSolutions,
   onUpdateAccessibility,
   onUpdateGeneral,
   onUpdateUi,
@@ -212,6 +217,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           label: t("settings.categories.pdfViewer"),
           icon: faFilePdf,
           keywords: "zoom pdf split view synctex scroll",
+        },
+        {
+          id: "solutions",
+          label: t("settings.categories.solutions"),
+          icon: faPenToSquare,
+          keywords: "solutions proofs exercise theorem layout lock tags compile pdf λύση απόδειξη άσκηση θεώρημα διάταξη κλείδωμα ετικέτες μεταγλώττιση",
         },
         {
           id: "database",
@@ -309,6 +320,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <PdfViewerSettings
             settings={settings.pdfViewer}
             onUpdate={onUpdatePdfViewer}
+          />
+        );
+      case "solutions":
+        return (
+          <SolutionSettings
+            settings={settings.solutions}
+            globalCompileOnSave={settings.compilation.compileOnSave}
+            onUpdate={onUpdateSolutions}
           />
         );
       case "database":
@@ -420,6 +439,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               >
                 {filteredCategories.map((cat) => (
                   <NavLink
+                    component="button"
+                    type="button"
                     key={cat.id}
                     label={cat.label}
                     leftSection={

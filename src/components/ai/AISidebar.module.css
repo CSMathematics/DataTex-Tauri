@@ -59,7 +59,7 @@
   width: 22px;
   height: 22px;
   flex: 0 0 auto;
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ai-accent);
   background: color-mix(in srgb, var(--ai-accent), transparent 86%);
 }

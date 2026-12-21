@@ -5,6 +5,8 @@ import i18n from "../../i18n";
 import { DatabaseView } from "./DatabaseView";
 import { useTagStore } from "../../stores/tagStore";
 import type { Tag } from "../../types/tags";
+import type { Resource } from "../../stores/databaseStore";
+import type { SolutionLink } from "./solutionLinks";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(null),
@@ -52,7 +54,7 @@ const makeTag = (overrides: Partial<Tag> & Pick<Tag, "id" | "name">): Tag => ({
 const algebra = makeTag({ id: "t1", name: "Algebra", color: "#e8590c" });
 const hard = makeTag({ id: "t2", name: "hard", color: "#d6336c" });
 
-const resources = [
+const resources: Resource[] = [
   {
     id: "r1",
     path: "/col/alpha.tex",
@@ -180,7 +182,33 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  dbState.allLoadedResources = resources;
   localStorage.clear();
+});
+
+it("opens the preferred answer from the count and an exact answer from its own row", async () => {
+  const first: SolutionLink = {
+    id: "one", sourcePath: resources[0].path, path: resources[1].path, kind: "solution",
+    title: "Beta", number: 1, finalized: true, preferred: false, archived: false,
+  };
+  const second = { ...first, id: "two", path: "/col/two.tex", number: 2, preferred: true };
+  dbState.allLoadedResources = [
+    { ...resources[0], solutionLinks: [first, second] },
+    { ...resources[1], solutionLinks: [first] },
+    { ...resources[2], metadata: { fileTypeId: "exercise" } },
+  ];
+  localStorage.setItem("datatex-visible-columns", JSON.stringify(["title", "solutionCount"]));
+  const onOpenSolution = vi.fn();
+  const onOpenFile = vi.fn();
+  render(<MantineProvider><DatabaseView {...{ onOpenSolution, onOpenFile }} /></MantineProvider>);
+  await screen.findByText("Alpha");
+  fireEvent.click(within(rowFor("Alpha")).getByText("2"));
+  fireEvent.click(rowFor("Beta"));
+  fireEvent.click(within(rowFor("Gamma")).getByText("0"));
+  expect(onOpenSolution.mock.calls).toEqual([
+    [first.sourcePath, "two"], [first.sourcePath, "one"], [resources[2].path, undefined],
+  ]);
+  expect(onOpenFile).not.toHaveBeenCalled();
 });
 
 describe("Database table tags", () => {

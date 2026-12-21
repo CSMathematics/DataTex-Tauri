@@ -16,6 +16,7 @@ export default defineConfig({
       "src/components/database/**/*.test.{ts,tsx}",
       "src/components/layout/**/*.test.{ts,tsx}",
       "src/components/workspace/**/*.test.{ts,tsx}",
+      "src/components/settings/**/*.test.{ts,tsx}",
       "src/components/packages/**/*.test.{ts,tsx}",
       "src/components/preambles/**/*.test.{ts,tsx}",
       "src/components/tags/**/*.test.{ts,tsx}",

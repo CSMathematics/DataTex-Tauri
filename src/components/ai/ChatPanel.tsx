@@ -16,8 +16,28 @@ import {
   getProviderDisplayName,
   PROVIDER_DEFINITIONS,
 } from "../../services/aiProviders";
-import { Message, ToolCallTrace, useAIStore } from "../../stores/aiStore";
+import {
+  Message,
+  MessageAttachment,
+  ToolCallTrace,
+  useAIStore,
+} from "../../stores/aiStore";
 import { useShallow } from "zustand/react/shallow";
+import { useAIAssetsStore } from "../../stores/aiAssetsStore";
+import type { SkillDefinition } from "../../services/ai/aiAssets";
+import type { BuiltInCommandId } from "../../services/ai/builtInCommands";
+import { resolveSlashInput } from "../../services/ai/composerTriggers";
+import {
+  buildModelContent,
+  buildResourceAttachment,
+  buildSkillAttachment,
+  estimateAttachmentsTokens,
+  MAX_RESOURCE_ATTACHMENTS,
+  MAX_SKILL_ATTACHMENTS,
+  readDatabaseResourceText,
+  type DatabaseSuggestion,
+  type DraftAttachment,
+} from "../../services/ai/databaseMentions";
 import {
   combineUsage,
   computeContextUsage,
@@ -43,6 +63,7 @@ import styles from "./ChatPanel.module.css";
 interface ChatPanelProps {
   onInsertCode: (code: string) => void;
   onOpenSettings?: (target?: "providers" | "usage") => void;
+  onRequestClear?: () => void;
 }
 
 const SUGGESTION_KEYS = [
@@ -57,8 +78,9 @@ const SUMMARY_HISTORY_PREFIX =
 const EMPTY_MESSAGES = [] as Message[];
 
 function contentWithToolHistory(message: Message): string {
+  const baseContent = buildModelContent(message);
   if (message.role !== "assistant" || !message.toolCalls?.length) {
-    return message.content;
+    return baseContent;
   }
   const traceLines = message.toolCalls
     .map((trace) => {
@@ -70,16 +92,21 @@ function contentWithToolHistory(message: Message): string {
     })
     .join("\n")
     .slice(0, 3000);
-  if (!traceLines) return message.content;
-  return `${message.content}\n\n[Tool executions from this turn]\n${traceLines}`;
+  if (!traceLines) return baseContent;
+  return `${baseContent}\n\n[Tool executions from this turn]\n${traceLines}`;
 }
 
 function applyDraftToContextUsage(
   base: ContextUsage,
   draftInput: string,
+  draftAttachmentTokens = 0,
 ): ContextUsage {
-  if (!draftInput.trim()) return base;
-  const usedTokens = base.usedTokens + estimateTokens(draftInput) + 4;
+  const trimmedDraft = draftInput.trim();
+  if (!trimmedDraft && draftAttachmentTokens <= 0) return base;
+  const draftTokens =
+    (trimmedDraft ? estimateTokens(draftInput) + 4 : 0) +
+    Math.max(0, draftAttachmentTokens);
+  const usedTokens = base.usedTokens + draftTokens;
   const limitTokens = base.limitTokens;
   const reservedTokens = base.reservedTokens;
   const remainingTokens =
@@ -102,9 +129,26 @@ function applyDraftToContextUsage(
   };
 }
 
+function usedResourceChars(drafts: DraftAttachment[]): number {
+  return drafts.reduce((total, draft) => {
+    if (draft.status !== "ready" || draft.attachment?.kind !== "resource") {
+      return total;
+    }
+    return total + draft.attachment.content.length;
+  }, 0);
+}
+
+function usedSkillChars(drafts: DraftAttachment[]): number {
+  return drafts.reduce((total, draft) => {
+    if (draft.attachment?.kind !== "skill") return total;
+    return total + draft.attachment.body.length;
+  }, 0);
+}
+
 const ChatPanelComponent: React.FC<ChatPanelProps> = ({
   onInsertCode,
   onOpenSettings,
+  onRequestClear,
 }) => {
   const { t } = useTranslation();
   const {
@@ -233,8 +277,21 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
   }, [hasConversations, createConversation]);
 
   const [input, setInput] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<
+    DraftAttachment[]
+  >([]);
+  const pendingAttachmentsRef = useRef<DraftAttachment[]>([]);
+  const [modelPickerSignal, setModelPickerSignal] = useState(0);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [compactingId, setCompactingId] = useState<string | null>(null);
+  const updatePendingAttachments = useCallback(
+    (updater: (previous: DraftAttachment[]) => DraftAttachment[]) => {
+      const next = updater(pendingAttachmentsRef.current);
+      pendingAttachmentsRef.current = next;
+      setPendingAttachments(next);
+    },
+    [],
+  );
   const onInsertCodeRef = useRef(onInsertCode);
   onInsertCodeRef.current = onInsertCode;
   const handleInsertCode = useCallback((code: string) => {
@@ -254,21 +311,58 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
   const inFlightRef = useRef(false);
   const previousConversationIdRef = useRef<string | null>(activeConversationId);
 
+  const contextMessages = useMemo(
+    () =>
+      activeMessages.map((message) =>
+        message.attachments?.length
+          ? { ...message, content: buildModelContent(message) }
+          : message,
+      ),
+    [activeMessages],
+  );
+
   const contextBaseUsage = useMemo(
     () =>
       computeContextUsage(
-        activeMessages,
+        contextMessages,
         "",
         modelInfo,
         generation,
         activeSummary,
       ),
-    [activeMessages, modelInfo, generation, activeSummary],
+    [contextMessages, modelInfo, generation, activeSummary],
+  );
+
+  const readyAttachments = useMemo(
+    () =>
+      pendingAttachments
+        .filter(
+          (
+            draft,
+          ): draft is DraftAttachment & { attachment: MessageAttachment } =>
+            draft.status === "ready" && Boolean(draft.attachment),
+        )
+        .map((draft) => draft.attachment),
+    [pendingAttachments],
+  );
+
+  const draftAttachmentTokens = useMemo(
+    () => estimateAttachmentsTokens(readyAttachments),
+    [readyAttachments],
   );
 
   const contextUsage = useMemo(
-    () => applyDraftToContextUsage(contextBaseUsage, input),
-    [contextBaseUsage, input],
+    () =>
+      applyDraftToContextUsage(
+        contextBaseUsage,
+        input,
+        draftAttachmentTokens,
+      ),
+    [contextBaseUsage, input, draftAttachmentTokens],
+  );
+
+  const attachmentsLoading = pendingAttachments.some(
+    (draft) => draft.status === "loading",
   );
 
   // Reset per-conversation UI state and stop an in-flight request when switching chats.
@@ -278,6 +372,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
     setThoughts([]);
     toolTraceRef.current = [];
     setInput("");
+    updatePendingAttachments(() => []);
     nearBottomRef.current = true;
     setShowJump(false);
     if (
@@ -288,7 +383,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
       inFlightRef.current = false;
       void stopCurrentAgentRun();
     }
-  }, [activeConversationId]);
+  }, [activeConversationId, updatePendingAttachments]);
 
   // Listen for Agent Thoughts & Observations
   useEffect(() => {
@@ -554,7 +649,12 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
     keepRecent: number,
   ): Promise<{ kept: Message[]; summary: string } | null> => {
     const split = splitMessagesForCompaction(messages, keepRecent);
-    const summarizable = split.toSummarize.filter((message) => !message.isError);
+    const summarizable = split.toSummarize
+      .filter((message) => !message.isError)
+      .map((message) => ({
+        role: message.role,
+        content: buildModelContent(message),
+      }));
     if (summarizable.length === 0) return null;
 
     const state = useAIStore.getState();
@@ -621,9 +721,293 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
     }
   };
 
+  const handleRemoveAttachment = useCallback(
+    (key: string) => {
+      updatePendingAttachments((previous) =>
+        previous.filter((draft) => draft.key !== key),
+      );
+    },
+    [updatePendingAttachments],
+  );
+
+  const handleSelectResource = useCallback(
+    (suggestion: DatabaseSuggestion) => {
+      const key = `resource:${suggestion.resourceId || suggestion.path}`;
+      const current = pendingAttachmentsRef.current;
+      if (current.some((draft) => draft.key === key)) return;
+      const resourceCount = current.filter(
+        (draft) => draft.kind === "resource",
+      ).length;
+      if (resourceCount >= MAX_RESOURCE_ATTACHMENTS) {
+        notifications.show({
+          title: t("ai.composer.suggestions.attachmentLimitTitle"),
+          message: t("ai.composer.suggestions.attachmentLimit", {
+            count: MAX_RESOURCE_ATTACHMENTS,
+          }),
+          color: "yellow",
+        });
+        return;
+      }
+      updatePendingAttachments((previous) => [
+        ...previous,
+        {
+          key,
+          kind: "resource",
+          status: "loading",
+          label: suggestion.title,
+          meta: suggestion.collection || suggestion.path,
+        },
+      ]);
+      void (async () => {
+        try {
+          const raw = await readDatabaseResourceText(suggestion.path);
+          if (!pendingAttachmentsRef.current.some((draft) => draft.key === key)) {
+            return;
+          }
+          const used = usedResourceChars(
+            pendingAttachmentsRef.current.filter((draft) => draft.key !== key),
+          );
+          const attachment = buildResourceAttachment(suggestion, raw, used);
+          if (!pendingAttachmentsRef.current.some((draft) => draft.key === key)) {
+            return;
+          }
+          updatePendingAttachments((previous) =>
+            previous.map((draft) =>
+              draft.key === key
+                ? {
+                    ...draft,
+                    status: "ready",
+                    label: attachment.title,
+                    meta: [attachment.collection, attachment.path]
+                      .filter(Boolean)
+                      .join(" · "),
+                    attachment,
+                  }
+                : draft,
+            ),
+          );
+        } catch (error) {
+          updatePendingAttachments((previous) =>
+            previous.filter((draft) => draft.key !== key),
+          );
+          const code = String(
+            (error as { message?: string })?.message ?? error,
+          );
+          notifications.show({
+            title: t("ai.composer.suggestions.cannotAttachTitle"),
+            message:
+              code === "budget"
+                ? t("ai.composer.suggestions.budgetLimit")
+                : t("ai.composer.suggestions.cannotRead", {
+                    title: suggestion.title,
+                  }),
+            color: "red",
+          });
+        }
+      })();
+    },
+    [t, updatePendingAttachments],
+  );
+
+  const handleAttachSkill = useCallback(
+    (skill: SkillDefinition) => {
+      const key = `skill:${skill.id}`;
+      const current = pendingAttachmentsRef.current;
+      if (current.some((draft) => draft.key === key)) return;
+      const skillCount = current.filter(
+        (draft) => draft.kind === "skill",
+      ).length;
+      if (skillCount >= MAX_SKILL_ATTACHMENTS) {
+        notifications.show({
+          title: t("ai.composer.suggestions.attachmentLimitTitle"),
+          message: t("ai.composer.suggestions.skillLimit", {
+            count: MAX_SKILL_ATTACHMENTS,
+          }),
+          color: "yellow",
+        });
+        return;
+      }
+      try {
+        const attachment = buildSkillAttachment(skill, usedSkillChars(current));
+        updatePendingAttachments((previous) => [
+          ...previous,
+          {
+            key,
+            kind: "skill",
+            status: "ready",
+            label: skill.name,
+            meta: skill.path,
+            attachment,
+          },
+        ]);
+      } catch {
+        notifications.show({
+          title: t("ai.composer.suggestions.cannotAttachTitle"),
+          message: t("ai.composer.suggestions.skillBudget"),
+          color: "yellow",
+        });
+      }
+    },
+    [t, updatePendingAttachments],
+  );
+
+  const handleRetry = (errorIndex: number) => {
+    if (loading || compacting || !activeConversationId) return;
+    const history = activeMessages
+      .slice(0, errorIndex)
+      .filter((m) => !m.isError);
+    const lastUser = [...history].reverse().find((m) => m.role === "user");
+    if (!lastUser) return;
+
+    deleteMessage(errorIndex);
+    setThoughts([]);
+    setLoadingId(activeConversationId);
+    nearBottomRef.current = true;
+    setShowJump(false);
+
+    const cleanHistory: Message[] = [
+      ...(activeSummary
+        ? [
+            {
+              role: "system" as const,
+              content: `${SUMMARY_HISTORY_PREFIX}\n${activeSummary}`,
+            },
+          ]
+        : []),
+      ...history.map((message) => ({
+        role: message.role,
+        content: contentWithToolHistory(message),
+      })),
+    ];
+    void addResponseFor(
+      activeConversationId,
+      cleanHistory,
+      lastUser.content,
+      false,
+    );
+  };
+
+  const handleRunBuiltInCommand = useCallback(
+    (id: BuiltInCommandId) => {
+      switch (id) {
+        case "new":
+          createConversation();
+          break;
+        case "clear":
+          if (onRequestClear) onRequestClear();
+          else useAIStore.getState().clearMessages();
+          break;
+        case "compact":
+          if (!loading && !compacting && activeMessages.length >= 3) {
+            void handleManualCompact();
+          }
+          break;
+        case "model":
+          setModelPickerSignal((value) => value + 1);
+          break;
+        case "settings":
+          onOpenSettings?.();
+          break;
+        case "retry": {
+          if (loading || compacting) break;
+          const lastIndex = activeMessages.length - 1;
+          const lastMessage = activeMessages[lastIndex];
+          if (
+            lastMessage &&
+            lastMessage.role === "assistant" &&
+            lastMessage.isError
+          ) {
+            handleRetry(lastIndex);
+          }
+          break;
+        }
+      }
+    },
+    [
+      activeMessages,
+      compacting,
+      createConversation,
+      handleManualCompact,
+      handleRetry,
+      loading,
+      onOpenSettings,
+      onRequestClear,
+    ],
+  );
+
   const handleSend = async () => {
-    const text = input.trim();
-    if (!text || loading || compacting) return;
+    if (
+      loading ||
+      compacting ||
+      attachmentsLoading ||
+      input.trim().length === 0
+    ) {
+      return;
+    }
+
+    let attachmentsToSend: MessageAttachment[] =
+      pendingAttachmentsRef.current
+        .filter(
+          (
+            draft,
+          ): draft is DraftAttachment & { attachment: MessageAttachment } =>
+            draft.status === "ready" && Boolean(draft.attachment),
+        )
+        .map((draft) => draft.attachment);
+
+    let text = input;
+    if (/^\s*\//.test(input.trim())) {
+      await useAIAssetsStore.getState().ensureLoaded();
+      const assets = useAIAssetsStore.getState();
+      const resolution = resolveSlashInput(input.trim(), {
+        skills: assets.skills,
+        commands: assets.commands,
+      });
+      if (resolution.type === "builtin") {
+        setInput("");
+        handleRunBuiltInCommand(resolution.id);
+        return;
+      }
+      if (resolution.type === "command") {
+        text = resolution.text;
+      } else if (resolution.type === "skill") {
+        const skill = resolution.skill;
+        if (!resolution.text.trim()) {
+          setInput("");
+          handleAttachSkill(skill);
+          return;
+        }
+        if (
+          !attachmentsToSend.some(
+            (item) => item.kind === "skill" && item.id === skill.id,
+          )
+        ) {
+          try {
+            const usedSkillCharsInMessage = attachmentsToSend.reduce(
+              (total, item) =>
+                total + (item.kind === "skill" ? item.body.length : 0),
+              0,
+            );
+            attachmentsToSend = [
+              ...attachmentsToSend,
+              buildSkillAttachment(skill, usedSkillCharsInMessage),
+            ];
+          } catch {
+            notifications.show({
+              title: t("ai.composer.suggestions.cannotAttachTitle"),
+              message: t("ai.composer.suggestions.skillBudget"),
+              color: "yellow",
+            });
+          }
+        }
+        text = resolution.text;
+      } else {
+        text = resolution.text;
+      }
+    }
+
+    text = text.trim();
+    if (!text) return;
 
     const conversationId = activeConversationId ?? createConversation();
     let workingMessages = activeMessages;
@@ -672,9 +1056,13 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
       role: "user",
       content: text,
       createdAt: Date.now(),
+      ...(attachmentsToSend.length > 0
+        ? { attachments: attachmentsToSend }
+        : {}),
     };
     addMessageToConversation(conversationId, userMsg);
     setInput("");
+    updatePendingAttachments(() => []);
     setThoughts([]);
     setLoadingId(conversationId);
     nearBottomRef.current = true;
@@ -693,49 +1081,13 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
         role: message.role,
         content: contentWithToolHistory(message),
       })),
-      userMsg,
+      { role: userMsg.role, content: contentWithToolHistory(userMsg) },
     ];
     await addResponseFor(
       conversationId,
       history,
       text,
       workingMessages.length === 0,
-    );
-  };
-
-  const handleRetry = (errorIndex: number) => {
-    if (loading || compacting || !activeConversationId) return;
-    const history = activeMessages
-      .slice(0, errorIndex)
-      .filter((m) => !m.isError);
-    const lastUser = [...history].reverse().find((m) => m.role === "user");
-    if (!lastUser) return;
-
-    deleteMessage(errorIndex);
-    setThoughts([]);
-    setLoadingId(activeConversationId);
-    nearBottomRef.current = true;
-    setShowJump(false);
-
-    const cleanHistory: Message[] = [
-      ...(activeSummary
-        ? [
-            {
-              role: "system" as const,
-              content: `${SUMMARY_HISTORY_PREFIX}\n${activeSummary}`,
-            },
-          ]
-        : []),
-      ...history.map((message) => ({
-        role: message.role,
-        content: contentWithToolHistory(message),
-      })),
-    ];
-    void addResponseFor(
-      activeConversationId,
-      cleanHistory,
-      lastUser.content,
-      false,
     );
   };
 
@@ -871,6 +1223,13 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({
         canCompact={!loading && !compacting && activeMessages.length >= 3}
         compacting={compacting}
         onOpenSettings={onOpenSettings}
+        pendingAttachments={pendingAttachments}
+        attachmentsLoading={attachmentsLoading}
+        onRemoveAttachment={handleRemoveAttachment}
+        onSelectResource={handleSelectResource}
+        onAttachSkill={handleAttachSkill}
+        onRunBuiltInCommand={handleRunBuiltInCommand}
+        modelPickerSignal={modelPickerSignal}
       />
     </div>
   );

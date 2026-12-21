@@ -100,7 +100,7 @@
 }
 
 .assistantBubble {
-  background: color-mix(in srgb, var(--ai-surface-hover), transparent 45%);
+  background: color-mix(in srgb, var(--ai-surface-hover), transparent 90%);
   color: var(--ai-text);
 }
 
@@ -705,6 +705,25 @@
   border-color: color-mix(in srgb, var(--ai-error), transparent 55%);
 }
 
+.effortChip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 112px;
+}
+
+.effortChip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.effortChipActive {
+  color: var(--ai-accent);
+  border-color: color-mix(in srgb, var(--ai-accent), transparent 55%);
+  background: color-mix(in srgb, var(--ai-accent), transparent 90%);
+}
+
 .popoverContent {
   width: 270px;
   max-width: calc(100vw - 24px);
@@ -1079,9 +1098,63 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 2px 4px;
+  gap: 2px;
+  padding: 1px 0;
   min-width: 0;
+}
+
+.pickerGroupToggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.pickerGroupToggle:hover {
+  background: var(--ai-surface-hover);
+}
+
+.pickerGroupToggle:focus-visible {
+  outline: 2px solid var(--ai-accent);
+  outline-offset: -2px;
+}
+
+.pickerGroupChevron {
+  flex: 0 0 auto;
+  color: var(--ai-muted);
+  transition: transform 150ms ease;
+}
+
+.pickerGroupChevronCollapsed {
+  transform: rotate(-90deg);
+}
+
+.pickerGroupToggle .pickerGroupTitle {
+  flex: 1;
+  min-width: 0;
+}
+
+.pickerGroupCount {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  line-height: 1.2;
+  color: var(--ai-muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
 .pickerGroupTitle {
@@ -1412,4 +1485,333 @@
   font-family: var(--mantine-font-family-monospace);
   white-space: pre;
   overflow-x: auto;
+}
+
+/* Composer suggestions (@ mentions and / commands & skills) */
+.composer {
+  position: relative;
+}
+
+.suggestionsPanel {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% - 4px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  max-height: min(256px, 42vh);
+  border: 1px solid var(--ai-border);
+  border-radius: 9px;
+  background: var(--ai-bg);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+}
+
+.suggestionsScroll {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.suggestionsGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.suggestionsLabel {
+  padding: 1px 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ai-muted);
+  line-height: 1.35;
+}
+
+.suggestionItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ai-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.suggestionItem:hover {
+  background: var(--ai-surface-hover);
+}
+
+.suggestionItemActive {
+  border-color: color-mix(in srgb, var(--ai-accent), transparent 45%);
+  background: color-mix(in srgb, var(--ai-accent), transparent 88%);
+}
+
+.suggestionItem:focus-visible {
+  outline: 2px solid var(--ai-accent);
+  outline-offset: -2px;
+}
+
+.suggestionIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--ai-muted);
+}
+
+.suggestionText {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.suggestionTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.suggestionTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.suggestionBadge {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--ai-border);
+  border-radius: 999px;
+  background: var(--ai-surface-hover);
+  color: var(--ai-muted);
+  font-size: 9px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.suggestionHint {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--ai-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 45%;
+}
+
+.suggestionDesc,
+.suggestionMeta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--ai-muted);
+}
+
+.suggestionMeta {
+  font-size: 9.5px;
+  opacity: 0.85;
+}
+
+.suggestionsEmpty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--ai-muted);
+}
+
+.suggestionsFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--ai-border);
+  font-size: 9.5px;
+  color: var(--ai-muted);
+  white-space: nowrap;
+}
+
+/* Composer attachment chips */
+.composerAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.attachmentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--ai-accent), transparent 62%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ai-accent), transparent 90%);
+  color: var(--ai-text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.attachmentChip[data-kind="skill"] {
+  border-color: color-mix(in srgb, var(--mantine-color-teal-6, #0ca678), transparent 55%);
+  background: color-mix(in srgb, var(--mantine-color-teal-6, #0ca678), transparent 90%);
+}
+
+.attachmentChipLoading {
+  opacity: 0.8;
+}
+
+.attachmentChipError {
+  border-color: var(--ai-error);
+  color: var(--ai-error);
+}
+
+.attachmentChipIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--ai-accent);
+}
+
+.attachmentChip[data-kind="skill"] .attachmentChipIcon {
+  color: var(--mantine-color-teal-6, #0ca678);
+}
+
+.attachmentChipLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.attachmentChipMeta {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  color: var(--ai-muted);
+  white-space: nowrap;
+}
+
+.attachmentChipRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ai-muted);
+  cursor: pointer;
+}
+
+.attachmentChipRemove:hover {
+  background: var(--ai-surface-hover);
+  color: var(--ai-text);
+}
+
+.attachmentChipRemove:focus-visible {
+  outline: 2px solid var(--ai-accent);
+  outline-offset: 1px;
+}
+
+/* Attachments shown in sent user messages */
+.messageAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.messageAttachmentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--ai-accent), transparent 60%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ai-bg), transparent 25%);
+  color: var(--ai-text);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.messageAttachmentChip[data-kind="skill"] {
+  border-color: color-mix(in srgb, var(--mantine-color-teal-6, #0ca678), transparent 55%);
+}
+
+.messageAttachmentIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--ai-accent);
+}
+
+.messageAttachmentChip[data-kind="skill"] .messageAttachmentIcon {
+  color: var(--mantine-color-teal-6, #0ca678);
+}
+
+.messageAttachmentLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+
+.messageAttachmentMeta {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  color: var(--ai-muted);
+  white-space: nowrap;
+}
+
+@container ai-chat (max-width: 360px) {
+  .suggestionsPanel {
+    left: 8px;
+    right: 8px;
+  }
+
+  .suggestionHint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .suggestionItem,
+  .attachmentChipRemove {
+    transition: none;
+  }
 }

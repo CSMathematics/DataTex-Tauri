@@ -106,7 +106,7 @@ import {
   configureLatexMonaco,
 } from "./services/latexMonaco";
 import { useSettings } from "./hooks/useSettings";
-import { useSettingsStore } from "./stores/settingsStore";
+import { solutionCompileOnSave, useSettingsStore } from "./stores/settingsStore";
 import { useTagStore } from "./stores/tagStore";
 import { useBibliographyWorkspaceStore } from "./stores/bibliographyWorkspaceStore";
 import { resetKindFilterPreference } from "./config/columnConfig";
@@ -252,7 +252,6 @@ type PendingPackageStudioEditReview = PackageStudioEditReview & {
 };
 
 const viewKeepsEditorMounted = (view: ViewType) =>
-  view !== "settings" &&
   view !== "bibliography-workspace" &&
   view !== "package-studio" &&
   view !== "tag-studio" &&
@@ -345,6 +344,7 @@ export default function App() {
     updateCompilationSetting,
     updateTexEngineSetting,
     updateDatabaseSetting,
+    updateSolutionSettings,
     updateAccessibilitySetting,
     updateGeneralSetting,
     setUiTheme,
@@ -401,10 +401,11 @@ export default function App() {
     }
     applyActiveView(next);
   }, []);
-  const editorSurfaceActiveRef = useRef(viewKeepsEditorMounted(activeView));
+  const editorMounted = viewKeepsEditorMounted(activeView);
+  const editorSurfaceActiveRef = useRef(false);
   activeViewRef.current = activeView;
-  editorSurfaceActiveRef.current = viewKeepsEditorMounted(activeView);
-  if (!editorSurfaceActiveRef.current) {
+  editorSurfaceActiveRef.current = editorMounted && activeView !== "settings";
+  if (!editorMounted) {
     latestEditorSourceRef.current = null;
     editorRef.current = null;
   }
@@ -663,13 +664,14 @@ export default function App() {
   const canSolve = canArrange && /\.tex$/i.test(activeTab.title);
   const solving = canSolve && Boolean(activeTab.solutionMode);
   const sourceLocked = solving && Boolean(activeTab.solutionMode?.locked);
-  const workspace = useWorkspaceLayout(solving ? "solution" : "editor");
+  const solutionPrefs = settings.solutions;
+  const workspace = useWorkspaceLayout(solving ? "solution" : "editor", solutionPrefs.initialLayout);
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const managed = canArrange && Boolean(workspace.current);
   const solutions = useSolutionLibrary(canSolve ? activeTabId : null, solving, tabs, () => {
     if (projectData.length) void reloadProjectFiles(projectData.map((node) => node.path));
-  });
+  }, solutionPrefs.copyTags);
   const solutionId = solutions.current?.id;
   const draft = solving && draftSession?.sourceId === activeTabId && draftSession.solutionId === solutionId
     ? draftSession : null;
@@ -687,7 +689,7 @@ export default function App() {
   }, [draft]);
   // Source synchronization always uses editorRef.
   const commandEditor = useCallback(() => draftActive?.editor ?? editorRef.current, [draftActive]);
-  const changeSolutionMode = (toggleLock: boolean) => {
+  const changeSolutionMode = useCallback((toggleLock: boolean) => {
     const state = useTabsStore.getState();
     const tab = state.getActiveTab();
     if (!tab || tab.id !== activeTabId) return;
@@ -697,13 +699,13 @@ export default function App() {
       if (text !== tab.content) state.updateTabContent(tab.id, text);
     }
     if (toggleLock) state.toggleSourceLock(tab.id);
-    else state.toggleSolutionMode(tab.id);
-  };
+    else state.toggleSolutionMode(tab.id, solutionPrefs.lockSource);
+  }, [activeTabId, sourceLocked, solutionPrefs.lockSource]);
   const editorPdfSlot = managed ? workspacePdfSlot : inspectorPdfSlot;
   const inspectorOpen = managed ? workspaceInspector : showRightSidebar;
   const setInspectorOpen = managed ? setWorkspaceInspector : setShowRightSidebar;
   const revealPane = workspace.reveal;
-  const openSolution = useSolutionNavigation(solutions, activeTabId, solving, revealPane, editorRef);
+  const openSolution = useSolutionNavigation(solutions, activeTabId, solving, revealPane, editorRef, solutionPrefs.lockSource);
 
   const runQueuedFileSave = useCallback(
     async (
@@ -1482,14 +1484,14 @@ export default function App() {
     const text = draft.editor.getValue();
     const source = editorRef.current?.getValue() ?? activeTab?.content ?? "";
     setSourceFocused(false);
-    if (text.trim()) revealPane("solutionPdf");
-    else revealPane("solution");
+    if (!text.trim()) revealPane("solution");
+    else if (solutionPrefs.showPdf) revealPane("solutionPdf");
     // The first save can finish before React publishes the new file's settings.
     const metadata = details?.metadata ?? solutionMetadata;
     const engine = resolveLatexEngine(settings.texEngine, metadata?.buildCommand ?? sourceEngine, engineOverride);
     await solutionBuild.compile(text, source, engine.command, metadata?.preambleId, solutionPath);
   }, [activeTab?.content, draft, revealPane, solutionBuild.compile, solutionBuild.isCompiling,
-    settings.texEngine, sourceEngine, engineOverride, solutionMetadata, solutionPath]);
+    settings.texEngine, sourceEngine, engineOverride, solutionMetadata, solutionPath, solutionPrefs.showPdf]);
   const compileSolution = useCallback(() => compileSavedSolution(), [compileSavedSolution]);
   const compileActiveFile = targetSolution ? compileSolution : compileSource;
   const stopActiveBuild = targetSolution ? solutionBuild.stop : handleStopCompile;
@@ -1670,7 +1672,7 @@ export default function App() {
 
   const syncActiveEditorContent = useCallback(() => {
     if (
-      !viewKeepsEditorMounted(activeView) ||
+      !editorSurfaceActiveRef.current ||
       !activeTabId ||
       !editorRef.current
     ) {
@@ -1710,7 +1712,7 @@ export default function App() {
     } catch (e) {
       setPackageStudioSourceFocus(null);
     }
-  }, [activeTabId, activeView, updateTabContent]);
+  }, [activeTabId, updateTabContent]);
 
   // Restoring a history snapshot replaces the document content. The store is
   // the source of truth for `EditorArea`'s `value`, but the Monaco model also
@@ -1760,6 +1762,7 @@ export default function App() {
           setPreambleRequest((previous) => ({ key: (previous?.key ?? 0) + 1 }));
         }
         if (section === "settings") {
+          syncActiveEditorContent();
           setReturnToCompilation(false);
           setActiveActivity("settings");
           applyActiveView("settings");
@@ -1821,7 +1824,7 @@ export default function App() {
   const handleNavigateView = useCallback(
     (view: ViewType, tagId?: string) => {
       const navigate = () => {
-        if (view === "package-studio") syncActiveEditorContent();
+        if (view === "package-studio" || view === "settings") syncActiveEditorContent();
         applyActiveView(view);
         if (view === "database") {
           setActiveActivity("database");
@@ -2295,11 +2298,17 @@ export default function App() {
       const hasModifier = e.ctrlKey || e.altKey || e.metaKey;
       // Keep typing intact: inside inputs and dialogs only modifier shortcuts run.
       const keys = useSettingsStore.getState().settings.shortcuts;
+      const shortcut = getShortcutFromEvent(e);
       const matches = (action: string) => {
         const configured = keys[action];
-        return Boolean(configured) && getShortcutFromEvent(e) === configured;
+        if (!configured) return false;
+        if (shortcut === configured) return true;
+        // Keep Latin shortcuts available when writing Greek text.
+        return hasModifier && /^\p{Script=Greek}$/u.test(e.key) && /^Key[A-Z]$/.test(e.code) &&
+          shortcut.slice(0, -1) + e.code.slice(3) === configured;
       };
-      if (inEditableOrDialog && !hasModifier && !(inMonaco && matches("compilation.build"))) return;
+      if (inEditableOrDialog && !hasModifier &&
+          !(inMonaco && (matches("compilation.build") || matches("editor.toggleSolution")))) return;
 
       if (matches("view.openSettings")) {
         e.preventDefault();
@@ -2314,6 +2323,17 @@ export default function App() {
       if (matches("file.newTemplate")) {
         e.preventDefault();
         setShowTemplateModal(true);
+        return;
+      }
+      if (activeViewRef.current === "settings") {
+        if (matches("file.save") || matches("compilation.build")) e.preventDefault();
+        return;
+      }
+      if (matches("editor.toggleSolution") && canSolve && editorSurfaceActiveRef.current &&
+          !e.getModifierState("AltGraph") && !target?.closest("[role='dialog']") && (!inEditableOrDialog || inMonaco) &&
+          (hasModifier || /^F\d+$/.test(e.key))) {
+        e.preventDefault();
+        if (!e.repeat) changeSolutionMode(false);
         return;
       }
       if (matches("compilation.build")) {
@@ -2356,7 +2376,8 @@ export default function App() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleToggleSidebar, handleSave, handleSaveFromActiveSurface, handleCloseTab, compileActiveFile, commandEditor]);
+  }, [handleToggleSidebar, handleSave, handleSaveFromActiveSurface, handleCloseTab, compileActiveFile, commandEditor,
+    canSolve, changeSolutionMode]);
 
   // Auto SyncTeX forward when "scroll sync" is enabled. Cursor moves are
   // throttled, then debounced so typing does not spam synctex commands.
@@ -4057,6 +4078,7 @@ export default function App() {
                       onUpdateCompilation={updateCompilationSetting}
                       onUpdateTexEngine={updateTexEngineSetting}
                       onUpdateDatabase={updateDatabaseSetting}
+                      onUpdateSolutions={updateSolutionSettings}
                       onUpdateAccessibility={updateAccessibilitySetting}
                       onUpdateGeneral={updateGeneralSetting}
                       onUpdateUi={setUiTheme}
@@ -4210,8 +4232,10 @@ export default function App() {
                       }}
                     />
                   </Suspense>
-                ) : (
+                ) : null}
+                {editorMounted && (
                   <EditorDatabaseLayout
+                    parked={activeView === "settings"}
                     position={databasePanelPosition}
                     onResizeWidth={startResizeDatabase}
                     onResizeHeight={startResizeDatabaseHeight}
@@ -4243,7 +4267,8 @@ export default function App() {
                     <EditorArea
                       layoutSelector={canArrange && (
                         <>
-                          {canSolve && <SolutionToggle active={solving} onClick={() => changeSolutionMode(false)} />}
+                          {canSolve && <SolutionToggle active={solving} shortcut={settings.shortcuts["editor.toggleSolution"]}
+                            onClick={() => changeSolutionMode(false)} />}
                           {solving && <SolutionMenu key={activeTabId} library={solutions} session={draft}
                             dirty={draftDirty} reveal={() => revealPane("solution")} />}
                           <LayoutSelector layout={workspace} />
@@ -4253,7 +4278,8 @@ export default function App() {
                       onSolutionSession={setDraftSession}
                       solutions={solutions}
                       onSolutionDirty={setDraftDirty}
-                      onSolutionSave={settings.compilation.compileOnSave ? compileSavedSolution : undefined}
+                      onSolutionSave={solutionCompileOnSave(solutionPrefs.compileOnSave, settings.compilation.compileOnSave)
+                        ? compileSavedSolution : undefined}
                       compilingSolution={targetSolution}
                       activeDraft={draftActive}
                       sourceLocked={sourceLocked}

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LayoutSelector } from "./LayoutSelector";
 import { WorkspaceLayout } from "./WorkspaceLayout";
 import { WorkspacePane } from "./WorkspacePane";
-import { presets, validLayout, type LayoutMode } from "./layoutPresets";
+import { presets, validLayout, type LayoutMode, type SolutionLayout } from "./layoutPresets";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 
 vi.mock("react-i18next", () => ({
@@ -32,6 +32,29 @@ function Workspace() {
 }
 
 describe("workspace layout", () => {
+  it("applies the configured layout only on entry and keeps saved layouts and editor preferences", () => {
+    const { result, rerender } = renderHook(
+      ({ mode, initial }: { mode: LayoutMode; initial: SolutionLayout }) => useWorkspaceLayout(mode, initial),
+      { initialProps: { mode: "solution" as LayoutMode, initial: "full" as SolutionLayout } },
+    );
+    expect(result.current.current).toEqual(presets.solution.full);
+    act(() => result.current.resize("", 0.65));
+    act(() => result.current.save("Custom"));
+    rerender({ mode: "solution", initial: "focus" });
+    expect(result.current.current?.root).toMatchObject({ ratio: 0.65 });
+    rerender({ mode: "editor", initial: "focus" });
+    expect(result.current.current).toBeNull();
+    act(() => result.current.apply(presets.editor.left));
+    rerender({ mode: "solution", initial: "focus" });
+    expect(result.current.visible).toEqual(["solution", "solutionPdf"]);
+    expect(result.current.saved[0].layout.root).toMatchObject({ ratio: 0.65 });
+    act(() => result.current.apply(presets.solution.wide));
+    rerender({ mode: "editor", initial: "last" });
+    expect(result.current.current).toEqual(presets.editor.left);
+    rerender({ mode: "solution", initial: "last" });
+    expect(result.current.current).toEqual(presets.solution.wide);
+  });
+
   it("keeps both documents alive through nested layouts, swaps, hide and maximize", () => {
     const view = render(<StrictMode><Workspace /></StrictMode>);
     const order = () => Array.from(view.container.querySelectorAll<HTMLElement>("[data-workspace-pane]"),

@@ -672,31 +672,6 @@ export const EditorArea = React.memo<EditorAreaProps>(
         }
       });
 
-      // Handle Save Shortcut (Dynamic)
-      const saveShortcut = shortcuts?.["file.save"] || "Ctrl+S";
-      const saveBinding = getMonacoKeyBinding(saveShortcut, monaco);
-
-      if (saveBinding) {
-        editor.addAction({
-          id: "datatex.saveSource",
-          label: t("menu.file.save"),
-          keybindings: [saveBinding],
-          run: async () => {
-            const { formatOnSave } =
-              useSettingsStore.getState().settings.editorBehavior;
-            if (formatOnSave && !editor.getOption(monaco.editor.EditorOption.readOnly)) {
-              try {
-                const action = editor.getAction?.("editor.action.formatDocument");
-                if (action?.isSupported?.()) await action.run();
-              } catch {
-                // Formatting is best-effort; the save still runs.
-              }
-            }
-            onSaveRef.current?.();
-          },
-        });
-      }
-
       if (onMount) onMount(editor, monaco);
     };
 
@@ -704,6 +679,32 @@ export const EditorArea = React.memo<EditorAreaProps>(
     const [monacoInstance, setMonacoInstance] = React.useState<
       typeof Monaco | null
     >(null);
+
+    // Settings parks both editors. Rebind Save without rebuilding either model.
+    const saveShortcut = shortcuts?.["file.save"] || "Ctrl+S";
+    React.useEffect(() => {
+      if (!sourceEditor || !monacoInstance) return;
+      const saveBinding = getMonacoKeyBinding(saveShortcut, monacoInstance);
+      if (!saveBinding) return;
+      const registration = sourceEditor.addAction({
+        id: "datatex.saveSource",
+        label: t("menu.file.save"),
+        keybindings: [saveBinding],
+        run: async () => {
+          const { formatOnSave } = useSettingsStore.getState().settings.editorBehavior;
+          if (formatOnSave && !sourceEditor.getOption(monacoInstance.editor.EditorOption.readOnly)) {
+            try {
+              const action = sourceEditor.getAction?.("editor.action.formatDocument");
+              if (action?.isSupported?.()) await action.run();
+            } catch {
+              // Formatting is best-effort; the save still runs.
+            }
+          }
+          onSaveRef.current?.();
+        },
+      });
+      return () => registration.dispose();
+    }, [sourceEditor, monacoInstance, saveShortcut, t]);
 
     // Wrap handleEditorMount to capture monaco
     const wrappedEditorMount: OnMount = (editor, monaco) => {
@@ -1896,7 +1897,7 @@ export const EditorArea = React.memo<EditorAreaProps>(
               onDirty={onSolutionDirty}
               options={editorOptions}
               files={files}
-              saveShortcut={shortcuts?.["file.save"] || "Ctrl+S"}
+              saveShortcut={saveShortcut}
               onSession={onSolutionSession}
               onManualSave={onSolutionSave}
             />

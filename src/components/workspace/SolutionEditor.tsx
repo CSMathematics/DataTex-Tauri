@@ -161,8 +161,9 @@ export function SolutionEditor({
       if (!active || editor.getModel() !== model || fileRef.current?.finalized || fileRef.current?.content === null) return false;
       if (content !== model.getValue()) {
         editor.pushUndoStop();
-        editor.executeEdits("solution-history", [{ range: model.getFullModelRange(), text: content, forceMoveMarkers: true }]);
+        const applied = editor.executeEdits("solution-history", [{ range: model.getFullModelRange(), text: content, forceMoveMarkers: true }]);
         editor.pushUndoStop();
+        if (!applied) return false;
         flush();
       }
       return true;

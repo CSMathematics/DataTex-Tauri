@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   panes, presets, resizeSplit, swapPanes, validLayout,
-  type Layout, type LayoutMode, type PaneId,
+  type Layout, type LayoutMode, type PaneId, type SolutionLayout,
 } from "./layoutPresets";
 
 interface Preferences {
@@ -9,28 +9,29 @@ interface Preferences {
   saved: { name: string; layout: Layout }[];
 }
 
-function readPreferences(key: string, mode: LayoutMode): Preferences {
+function readPreferences(key: string, mode: LayoutMode, initial: SolutionLayout): Preferences {
+  const preset = mode === "solution" && initial !== "last" ? presets.solution[initial] : null;
   const fallback = mode === "solution" ? presets.solution.code : null;
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? "null");
     const saved = Array.isArray(data?.saved) ? data.saved.filter((entry: Preferences["saved"][number]) =>
       typeof entry?.name === "string" && entry.name.trim() && validLayout(entry.layout, mode)) : [];
-    return { current: validLayout(data?.current, mode) ? data.current : fallback, saved };
+    return { current: preset ?? (validLayout(data?.current, mode) ? data.current : fallback), saved };
   } catch {
-    return { current: fallback, saved: [] };
+    return { current: preset ?? fallback, saved: [] };
   }
 }
 
 /** One controller per workspace mode. Maximizing is temporary, never persisted. */
-export function useWorkspaceLayout(mode: LayoutMode) {
+export function useWorkspaceLayout(mode: LayoutMode, initial: SolutionLayout = "last") {
   const key = `datatex-workspace-v1:${mode}`;
-  const [preferences, setPreferences] = useState(() => readPreferences(key, mode));
+  const [preferences, setPreferences] = useState(() => readPreferences(key, mode, initial));
   const [loadedKey, setLoadedKey] = useState(key);
   const [maximized, setMaximized] = useState<PaneId | null>(null);
   // Switch before rendering slots or persisting under the other mode's key.
   if (loadedKey !== key) {
     setLoadedKey(key);
-    setPreferences(readPreferences(key, mode));
+    setPreferences(readPreferences(key, mode, initial));
     setMaximized(null);
   }
   const { current, saved } = preferences;
@@ -85,7 +86,7 @@ export function useWorkspaceLayout(mode: LayoutMode) {
 
   return {
     mode, current, saved, available, visible, maximized, apply, toggle, reveal,
-    choices: presets[mode],
+    choices: presets[mode] as Record<string, Layout>,
     splitAxis, rotate,
     maximize(id: PaneId) {
       if (visible.includes(id)) setMaximized((prev) => prev === id ? null : id);

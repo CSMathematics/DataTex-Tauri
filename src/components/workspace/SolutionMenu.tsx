@@ -53,7 +53,7 @@ export function SolutionMenu({ library, session, dirty, reveal }: {
       }
     }
     setQuery("");
-    setCopyTags(false);
+    setCopyTags(mode === "create" && library.copyTags);
     setTitle(mode === "rename" ? current.title : "");
     setKind(mode === "duplicate" ? current.kind : library.defaultKind ?? current.kind);
     setDialog(mode);
